@@ -12,7 +12,7 @@ import { colors } from '@shared/theme';
 import TvHome from './src/TvHome';
 import TvPlayer from './src/TvPlayer';
 
-const TV_VERSION = '0.1.2';
+const TV_VERSION = '0.1.3';
 
 type Fatal = { message: string; stack?: string };
 

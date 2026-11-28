@@ -42,5 +42,8 @@
         "react-native"
       ]
     }
+  },
+  "overrides": {
+    "react-native": "npm:react-native-tvos@0.86.3-0"
   }
 }
