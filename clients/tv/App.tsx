@@ -12,20 +12,9 @@ import { colors } from '@shared/theme';
 import TvHome from './src/TvHome';
 import TvPlayer from './src/TvPlayer';
 
-const TV_VERSION = '0.1.1';
+const TV_VERSION = '0.1.2';
 
-// ---- Diagnóstico: cualquier error de JavaScript se muestra en pantalla en vez de dejarla en negro ----
 type Fatal = { message: string; stack?: string };
-let reportFatal: (f: Fatal) => void = () => {};
-const g = globalThis as unknown as { ErrorUtils?: { getGlobalHandler: () => (e: unknown, fatal?: boolean) => void; setGlobalHandler: (h: (e: unknown, fatal?: boolean) => void) => void } };
-if (g.ErrorUtils) {
-  const prev = g.ErrorUtils.getGlobalHandler();
-  g.ErrorUtils.setGlobalHandler((e, fatal) => {
-    const err = e instanceof Error ? e : new Error(String(e));
-    reportFatal({ message: err.message, stack: err.stack });
-    if (!fatal) prev(e, fatal);
-  });
-}
 
 function ErrorScreen({ f, step }: { f: Fatal; step: string }) {
   return (
@@ -59,7 +48,6 @@ export default function App() {
   const [lastKey, setLastKey] = useState<string | null>(null);
 
   useEffect(() => {
-    reportFatal = setFatal;
     const t = setTimeout(() => setFontsTimeout(true), 8000);
     setStep('base de datos');
     getDb()
