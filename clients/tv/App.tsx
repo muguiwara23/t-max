@@ -2,17 +2,21 @@
 // app del celular (clients/ios/src) y tiene pantallas propias pensadas para control remoto.
 import { Manrope_400Regular, Manrope_500Medium, Manrope_600SemiBold, Manrope_700Bold, useFonts } from '@expo-google-fonts/manrope';
 import { StatusBar } from 'expo-status-bar';
-import { Component, useEffect, useState, type ReactNode } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Component, useEffect, useRef, useState, type ReactNode } from 'react';
+import { ActivityIndicator, BackHandler, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { getDb } from '@shared/data/db';
 import type { ChannelItem } from '@shared/data/queries';
 import { colors } from '@shared/theme';
 
+import { TmaxTv } from './modules/tmax-tv';
+import { handlePhoneForm, makePin, startPhoneServer } from './src/phone';
+import TvAddSource from './src/TvAddSource';
 import TvHome from './src/TvHome';
 import TvPlayer from './src/TvPlayer';
+import TvSettings from './src/TvSettings';
 
-const TV_VERSION = '0.1.3';
+export const TV_VERSION = '0.2.0';
 
 type Fatal = { message: string; stack?: string };
 
@@ -46,6 +50,10 @@ export default function App() {
   const [step, setStep] = useState('arranque');
   const [player, setPlayer] = useState<{ list: ChannelItem[]; index: number } | null>(null);
   const [lastKey, setLastKey] = useState<string | null>(null);
+  const [screen, setScreen] = useState<'home' | 'settings' | 'add'>('home');
+  const [dataVersion, setDataVersion] = useState(0);
+  const [phone, setPhone] = useState({ ok: false, ip: '', pin: '' });
+  const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
     const t = setTimeout(() => setFontsTimeout(true), 8000);
@@ -55,6 +63,54 @@ export default function App() {
       .catch((e: unknown) => setFatal({ message: `Base de datos: ${e instanceof Error ? e.message : String(e)}`, stack: e instanceof Error ? e.stack : undefined }));
     return () => clearTimeout(t);
   }, []);
+
+  // Página para configurar desde el celular (solo red local, con PIN).
+  useEffect(() => {
+    if (!dbReady) return;
+    const pin = makePin();
+    try {
+      const r = startPhoneServer(pin);
+      setPhone({ ...r, pin });
+    } catch {
+      setPhone({ ok: false, ip: '', pin });
+    }
+    const sub = TmaxTv?.addListener('onPhoneForm', (form) => {
+      setNotice('Recibiendo fuente desde el celular…');
+      handlePhoneForm(form, (m) => setNotice(`Desde el celular: ${m}`))
+        .then((msg) => {
+          setNotice(msg);
+          setDataVersion((v) => v + 1);
+        })
+        .catch((e: unknown) => setNotice(`Desde el celular: ${e instanceof Error ? e.message : String(e)}`))
+        .finally(() => setTimeout(() => setNotice(null), 6000));
+    });
+    return () => {
+      sub?.remove();
+      try {
+        TmaxTv?.stopServer();
+      } catch {}
+    };
+  }, [dbReady]);
+
+  // Atrás en la pantalla principal: la primera vez avisa, la segunda sale.
+  const lastBack = useRef(0);
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (player) return false; // lo maneja el reproductor
+      if (screen === 'add') {
+        setScreen('settings');
+        return true;
+      }
+      if (screen !== 'home') return false; // lo maneja Ajustes
+      const t = Date.now();
+      if (t - lastBack.current < 2500) return false; // salir
+      lastBack.current = t;
+      setNotice('Presiona Atrás otra vez para salir');
+      setTimeout(() => setNotice((n) => (n === 'Presiona Atrás otra vez para salir' ? null : n)), 2500);
+      return true;
+    });
+    return () => sub.remove();
+  }, [player, screen]);
 
   const fontsOk = fontsLoaded || !!fontError || fontsTimeout;
 
@@ -75,8 +131,40 @@ export default function App() {
     <View style={styles.root}>
       <StatusBar hidden />
       <Boundary step="inicio">
-        <TvHome hidden={!!player} focusKey={lastKey} onPlay={(list, index) => { setStep('reproductor'); setPlayer({ list, index }); }} />
+        <TvHome
+          hidden={!!player || screen !== 'home'}
+          focusKey={lastKey}
+          extVersion={dataVersion}
+          onPlay={(list, index) => { setStep('reproductor'); setPlayer({ list, index }); }}
+          onSettings={() => setScreen('settings')}
+        />
       </Boundary>
+      {screen === 'settings' && !player && (
+        <Boundary step="ajustes">
+          <View style={StyleSheet.absoluteFill}>
+            <TvSettings
+              version={dataVersion}
+              phone={phone}
+              tvVersion={TV_VERSION}
+              onBack={() => setScreen('home')}
+              onAdd={() => setScreen('add')}
+              onChanged={() => setDataVersion((v) => v + 1)}
+            />
+          </View>
+        </Boundary>
+      )}
+      {screen === 'add' && !player && (
+        <Boundary step="agregar fuente">
+          <View style={[StyleSheet.absoluteFill, { padding: 24, backgroundColor: colors.bg }]}>
+            <TvAddSource canCancel onCancel={() => setScreen('settings')} onSaved={() => { setDataVersion((v) => v + 1); setScreen('settings'); }} />
+          </View>
+        </Boundary>
+      )}
+      {notice && (
+        <View style={styles.notice} pointerEvents="none">
+          <Text style={{ color: colors.text, fontSize: 18, fontFamily: 'Manrope_700Bold' }}>{notice}</Text>
+        </View>
+      )}
       {player && (
         <Boundary step="reproductor">
           <TvPlayer
@@ -97,4 +185,5 @@ export default function App() {
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
   mono: { fontFamily: 'monospace' },
+  notice: { position: 'absolute', bottom: 32, alignSelf: 'center', paddingHorizontal: 22, paddingVertical: 12, borderRadius: 999, backgroundColor: colors.overlayPanel },
 });

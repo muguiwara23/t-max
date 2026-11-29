@@ -49,6 +49,13 @@ Ver ADR-0005. Antes de cada commit se revisa que no haya credenciales, dominios 
 - Guardar exige el PIN de 4 dígitos que se ve en la TV (Ajustes) y cambia en cada arranque; tras 5 PIN incorrectos se bloquea 1 minuto.
 - HTTP sin cifrar dentro de la red local: quien comparta la Wi-Fi podría ver los datos en tránsito. Es la misma exposición que ya tienen las fuentes Xtream/M3U en `http://`.
 
+## T-Max TV: página para configurar desde el celular (TV 0.2)
+
+- Igual que en Roku: servidor HTTP propio en el puerto 8888, solo mientras T-Max TV está abierta y solo en la red local.
+- PIN de 4 dígitos que cambia en cada arranque; tras 5 PIN incorrectos se bloquea 1 minuto. El formulario solo **agrega** fuentes: nunca muestra las que ya están guardadas.
+- Las contraseñas llegan por HTTP sin cifrar dentro de la red de la casa (mismo riesgo aceptado que en Roku). Las credenciales se guardan en el almacén cifrado de Android (SecureStore).
+- "Abrir en reproductor externo" entrega la URL del canal (que puede llevar credenciales del proveedor) a la app que el usuario elija; se avisa en la documentación.
+
 ## Actualizaciones (0.7 / Roku 0.3)
 
 - **Sin servidor propio.** El flujo manual "Publicar versión" crea un Release en este repositorio público con los archivos y un `versions.json`.

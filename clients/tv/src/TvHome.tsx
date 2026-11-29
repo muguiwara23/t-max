@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, View } from 'react-native';
 
 import { hhmm, type ProgrammeRow } from '@shared/data/mapping';
+import { sortChannels, loadTvPrefs, onTvPrefs, type ChannelSort } from './tvPrefs';
 import { channelsIn, listGroups, programmesFor, type ChannelItem, type GroupItem } from '@shared/data/queries';
 import { listSources, type Source } from '@shared/data/sources';
 import { refreshSource } from '@shared/data/sync';
@@ -13,8 +14,15 @@ import { T } from '@shared/ui/kit';
 
 import TvAddSource from './TvAddSource';
 
-export default function TvHome({ hidden, focusKey, onPlay }: { hidden: boolean; focusKey: string | null; onPlay: (list: ChannelItem[], index: number) => void }) {
+export default function TvHome({ hidden, focusKey, extVersion, onPlay, onSettings }: {
+  hidden: boolean;
+  focusKey: string | null;
+  extVersion: number;
+  onPlay: (list: ChannelItem[], index: number) => void;
+  onSettings: () => void;
+}) {
   const [version, setVersion] = useState(0);
+  const [sort, setSort] = useState<ChannelSort>('list');
   const [sources, setSources] = useState<Source[] | null>(null);
   const [groups, setGroups] = useState<GroupItem[]>([]);
   const [group, setGroup] = useState<GroupItem | null>(null);
@@ -28,8 +36,17 @@ export default function TvHome({ hidden, focusKey, onPlay }: { hidden: boolean; 
 
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 30000);
-    return () => clearInterval(t);
+    loadTvPrefs().then((p) => setSort(p.sort)).catch(() => {});
+    const off = onTvPrefs((p) => setSort(p.sort));
+    return () => {
+      clearInterval(t);
+      off();
+    };
   }, []);
+
+  useEffect(() => {
+    if (extVersion) setVersion((v) => v + 1);
+  }, [extVersion]);
 
   useEffect(() => {
     (async () => {
@@ -48,6 +65,7 @@ export default function TvHome({ hidden, focusKey, onPlay }: { hidden: boolean; 
     channelsIn(group.id, null)
       .then(async (chs) => {
         if (!alive) return;
+        chs = sortChannels(chs, sort);
         setChannels(chs);
         const t = Date.now();
         const m = await programmesFor(chs.slice(0, 600), t - 4 * 3600000, t + 4 * 3600000);
@@ -57,7 +75,7 @@ export default function TvHome({ hidden, focusKey, onPlay }: { hidden: boolean; 
     return () => {
       alive = false;
     };
-  }, [group, version]);
+  }, [group, version, sort]);
 
   const nowNext = (key: string) => {
     const list = progs.get(key) ?? [];
@@ -108,6 +126,7 @@ export default function TvHome({ hidden, focusKey, onPlay }: { hidden: boolean; 
         <T kind="label" color={colors.textSecondary} style={{ flex: 1, marginLeft: 16 }}>{busy ?? group?.name ?? ''}</T>
         <TvButton label="Actualizar listas" onPress={() => void refreshAll()} />
         <TvButton label="Agregar fuente" onPress={() => setAdding(true)} />
+        <TvButton label="Ajustes" onPress={onSettings} />
         <T kind="title" weight="semibold" style={{ marginLeft: 16, fontVariant: ['tabular-nums'] }}>{hhmm(now)}</T>
       </View>
 

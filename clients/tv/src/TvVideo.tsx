@@ -1,0 +1,221 @@
+// Video de T-Max TV con dos motores:
+//  - ExoPlayer (Media3, vía expo-video): decodifica con el chip de la TV y deja ajustar el buffer.
+//  - mpv (el de la app del celular): respaldo para formatos que ExoPlayer no abre.
+// En "Automático" se intenta ExoPlayer y, si el canal falla, se reintenta solo con mpv.
+import { useVideoPlayer, VideoView, type VideoPlayer } from 'expo-video';
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+
+import { logEvent } from '@shared/data/diag';
+import { resolvePlayback, type PlaybackTarget } from '@shared/data/playback';
+import type { ChannelItem } from '@shared/data/queries';
+import Video, { type VideoHandle } from '@shared/ui/Video';
+
+import { exoBuffer, mpvBuffer, type BufferLevel, type Engine } from './tvPrefs';
+
+export interface TvVideoStatus {
+  engine: 'exo' | 'mpv';
+  state: 'loading' | 'playing' | 'paused' | 'error';
+  message?: string;
+  info?: string;
+}
+
+export interface Track { id: string; label: string; selected: boolean }
+
+export interface TvVideoHandle {
+  togglePause(): void;
+  tracks(): Promise<{ audio: Track[]; subs: Track[] }>;
+  setAudio(id: string): void;
+  setSub(id: string | null): void;
+  target(): PlaybackTarget | null;
+}
+
+interface Props {
+  channel: ChannelItem;
+  engine: Engine;
+  buffer: BufferLevel;
+  style?: StyleProp<ViewStyle>;
+  onStatus?: (s: TvVideoStatus) => void;
+}
+
+function codecName(mime: string | null | undefined): string {
+  const m = (mime ?? '').toLowerCase();
+  if (m.includes('avc') || m.includes('h264')) return 'H.264';
+  if (m.includes('hevc') || m.includes('h265')) return 'HEVC';
+  if (m.includes('mpeg2')) return 'MPEG-2';
+  if (m.includes('av01') || m.includes('av1')) return 'AV1';
+  if (m.includes('vp9')) return 'VP9';
+  return m.replace('video/', '').toUpperCase();
+}
+
+function exoInfo(p: VideoPlayer, format: string): string {
+  const v = p.videoTrack;
+  const parts = ['ExoPlayer', format.toUpperCase()];
+  if (v) {
+    const c = codecName(v.mimeType);
+    if (c) parts.push(c);
+    if (v.size?.height) parts.push(`${v.size.width}×${v.size.height}`);
+    if (v.frameRate) parts.push(`${Math.round(v.frameRate)} fps`);
+  }
+  return parts.join(' · ');
+}
+
+const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, engine, buffer, style, onStatus }, ref) {
+  // Motor activo para ESTE canal (en automático puede pasar de exo a mpv).
+  const [active, setActive] = useState<'exo' | 'mpv'>(engine === 'mpv' ? 'mpv' : 'exo');
+  const target = useRef<PlaybackTarget | null>(null);
+  const retries = useRef(0);
+  const seq = useRef(0);
+  const mpv = useRef<VideoHandle>(null);
+  const mpvPaused = useRef(false);
+  const statusRef = useRef(onStatus);
+  statusRef.current = onStatus;
+
+  const player = useVideoPlayer(null, (p) => {
+    p.loop = false;
+    p.bufferOptions = exoBuffer(buffer);
+  });
+
+  useEffect(() => {
+    player.bufferOptions = exoBuffer(buffer);
+  }, [buffer, player]);
+
+  // Canal o motor elegido cambian → volver a empezar por el motor preferido.
+  useEffect(() => {
+    retries.current = 0;
+    setActive(engine === 'mpv' ? 'mpv' : 'exo');
+  }, [channel.key, engine]);
+
+  // ---- ExoPlayer ----
+  const loadExo = async () => {
+    const my = ++seq.current;
+    statusRef.current?.({ engine: 'exo', state: 'loading' });
+    try {
+      const t = await resolvePlayback(channel, { forceNewToken: retries.current > 0 });
+      if (my !== seq.current) return;
+      target.current = t;
+      await player.replaceAsync({
+        uri: t.url,
+        headers: t.headers,
+        contentType: t.format === 'm3u8' ? 'hls' : 'progressive',
+      });
+      if (my !== seq.current) return;
+      player.play();
+    } catch (e) {
+      fail(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const fail = (message: string) => {
+    logEvent({ kind: 'error', channel: channel.name, msg: `ExoPlayer: ${message}` });
+    if (engine === 'auto') {
+      statusRef.current?.({ engine: 'exo', state: 'loading', message: `ExoPlayer no pudo (${message}). Probando con mpv…` });
+      player.pause();
+      setActive('mpv');
+      return;
+    }
+    if (retries.current < 3) {
+      retries.current += 1;
+      statusRef.current?.({ engine: 'exo', state: 'loading', message: `Reconectando (${retries.current}/3)…` });
+      setTimeout(() => void loadExo(), 1500);
+      return;
+    }
+    statusRef.current?.({ engine: 'exo', state: 'error', message: `No se pudo abrir con ExoPlayer: ${message}` });
+  };
+
+  useEffect(() => {
+    if (active !== 'exo') {
+      seq.current++;
+      player.pause();
+      return;
+    }
+    void loadExo();
+    const s1 = player.addListener('statusChange', ({ status, error }) => {
+      if (status === 'error') fail(error?.message ?? 'error desconocido');
+      else if (status === 'loading') statusRef.current?.({ engine: 'exo', state: 'loading' });
+    });
+    const s2 = player.addListener('playingChange', ({ isPlaying }) => {
+      if (isPlaying) retries.current = 0;
+      statusRef.current?.({ engine: 'exo', state: isPlaying ? 'playing' : 'paused', info: exoInfo(player, target.current?.format ?? '') });
+    });
+    // En vivo no hay "fin": si el servidor corta, reconectar.
+    const s3 = player.addListener('playToEnd', () => {
+      retries.current = Math.min(retries.current, 2);
+      fail('el servidor cortó la transmisión');
+    });
+    return () => {
+      s1.remove();
+      s2.remove();
+      s3.remove();
+    };
+  }, [active, channel.key]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ---- mpv: aplicar el buffer elegido ----
+  useEffect(() => {
+    if (active !== 'mpv') return;
+    const t = setTimeout(() => {
+      for (const [k, v] of mpvBuffer(buffer)) void mpv.current?.setProp(k, v).catch(() => {});
+    }, 50);
+    return () => clearTimeout(t);
+  }, [active, buffer, channel.key]);
+
+  useImperativeHandle(ref, () => ({
+    togglePause: () => {
+      if (active === 'exo') {
+        if (player.playing) player.pause();
+        else player.play();
+      } else {
+        if (mpvPaused.current) mpv.current?.play();
+        else mpv.current?.pause();
+      }
+    },
+    tracks: async () => {
+      if (active === 'exo') {
+        const a = player.audioTrack;
+        const s = player.subtitleTrack;
+        return {
+          audio: player.availableAudioTracks.map((t, i) => ({ id: String(i), label: t.label || t.language || `Audio ${i + 1}`, selected: !!a && (a.id === t.id && a.language === t.language) })),
+          subs: player.availableSubtitleTracks.map((t, i) => ({ id: String(i), label: t.label || t.language || `Subtítulos ${i + 1}`, selected: !!s && (s.id === t.id && s.language === t.language) })),
+        };
+      }
+      const all = (await mpv.current?.tracks().catch(() => [])) ?? [];
+      return {
+        audio: all.filter((t) => t.type === 'audio').map((t) => ({ id: String(t.id), label: t.title || t.lang || `Audio ${t.id}`, selected: !!t.selected })),
+        subs: all.filter((t) => t.type === 'sub').map((t) => ({ id: String(t.id), label: t.title || t.lang || `Subtítulos ${t.id}`, selected: !!t.selected })),
+      };
+    },
+    setAudio: (id) => {
+      if (active === 'exo') player.audioTrack = player.availableAudioTracks[Number(id)] ?? null;
+      else mpv.current?.setAudio(Number(id));
+    },
+    setSub: (id) => {
+      if (active === 'exo') player.subtitleTrack = id === null ? null : player.availableSubtitleTracks[Number(id)] ?? null;
+      else mpv.current?.setSubtitle(id === null ? null : Number(id));
+    },
+    target: () => target.current,
+  }), [active, player]);
+
+  return (
+    <View style={[styles.box, style]}>
+      {active === 'exo' ? (
+        <VideoView player={player} style={StyleSheet.absoluteFill} nativeControls={false} contentFit="contain" />
+      ) : (
+        <Video
+          ref={mpv}
+          channel={channel}
+          bare
+          style={StyleSheet.absoluteFill}
+          onState={(s) => (mpvPaused.current = s === 'paused', statusRef.current?.({ engine: 'mpv', state: s === 'playing' ? 'playing' : s === 'paused' ? 'paused' : 'loading', info: 'mpv' }))}
+          onStarted={(_ms, format) => statusRef.current?.({ engine: 'mpv', state: 'playing', info: `mpv · ${format.toUpperCase()}` })}
+          onFatal={(msg) => statusRef.current?.({ engine: 'mpv', state: 'error', message: `Tampoco abrió con mpv: ${msg}` })}
+        />
+      )}
+    </View>
+  );
+});
+
+export default TvVideo;
+
+const styles = StyleSheet.create({
+  box: { backgroundColor: '#000', overflow: 'hidden' },
+});

@@ -1,0 +1,14 @@
+// Puente JS del módulo nativo de T-Max TV (opcional: sin él, la app sigue funcionando).
+import { requireOptionalNativeModule } from 'expo-modules-core';
+
+type Sub = { remove(): void };
+interface TmaxTvNative {
+  localIp(): string;
+  startServer(port: number, pin: string, html: string): boolean;
+  setPage(html: string): void;
+  stopServer(): void;
+  addListener(event: 'onDigit', cb: (e: { digit: number }) => void): Sub;
+  addListener(event: 'onPhoneForm', cb: (e: Record<string, string>) => void): Sub;
+}
+
+export const TmaxTv = requireOptionalNativeModule<TmaxTvNative>('TmaxTv');

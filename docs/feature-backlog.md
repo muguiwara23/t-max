@@ -141,3 +141,14 @@ Estado iPad (v0.4): guardar desde la guía, aviso local, lista y borrar. DVR y r
 | Español e inglés | MVP |
 | Opciones de densidad: nombres en dos líneas, mostrar números, resaltar el canal actual | v1 |
 | Transparencia y tiempo de ocultado de los paneles | v1 |
+
+## Reproducción en todas las plataformas (pedido de Arturo, nov 2026)
+
+Estas tres opciones ya existen en T-Max TV 0.2.0 y faltan en el celular/iPad y en Roku.
+
+| Función | TV (Android) | Celular / iPad | Roku |
+|---|---|---|---|
+| Nivel de buffer: sin buffer, bajo, medio, alto | 0.2.0 | pendiente | pendiente (el reproductor de Roku decide; revisar qué se puede ajustar) |
+| Abrir el canal en un reproductor externo | 0.2.0 | pendiente (Android: VLC/MX; iOS: VLC/Infuse por enlace) | no aplica |
+| Ordenar canales: orden de la lista, por nombre, por número | 0.2.0 | pendiente | pendiente |
+| Orden manual de canales (mover con el control o arrastrando) | pendiente | pendiente | pendiente |
