@@ -65,6 +65,7 @@ const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, eng
   const [active, setActive] = useState<'exo' | 'mpv'>(engine === 'mpv' ? 'mpv' : 'exo');
   const target = useRef<PlaybackTarget | null>(null);
   const retries = useRef(0);
+  const played = useRef(false);
   const seq = useRef(0);
   const mpv = useRef<VideoHandle>(null);
   const mpvPaused = useRef(false);
@@ -83,6 +84,7 @@ const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, eng
   // Canal o motor elegido cambian → volver a empezar por el motor preferido.
   useEffect(() => {
     retries.current = 0;
+    played.current = false;
     setActive(engine === 'mpv' ? 'mpv' : 'exo');
   }, [channel.key, engine]);
 
@@ -108,15 +110,17 @@ const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, eng
 
   const fail = (message: string) => {
     logEvent({ kind: 'error', channel: channel.name, msg: `ExoPlayer: ${message}` });
-    if (engine === 'auto') {
+    // En automático se cambia a mpv solo si el canal nunca arrancó con ExoPlayer; si ya se estaba
+    // viendo y se cortó o se congeló, se reconecta con ExoPlayer.
+    if (engine === 'auto' && !played.current) {
       statusRef.current?.({ engine: 'exo', state: 'loading', message: `ExoPlayer no pudo (${message}). Probando con mpv…` });
       player.pause();
       setActive('mpv');
       return;
     }
-    if (retries.current < 3) {
+    if (retries.current < 5) {
       retries.current += 1;
-      statusRef.current?.({ engine: 'exo', state: 'loading', message: `Reconectando (${retries.current}/3)…` });
+      statusRef.current?.({ engine: 'exo', state: 'loading', message: `Reconectando (${retries.current}/5)…` });
       setTimeout(() => void loadExo(), 1500);
       return;
     }
@@ -135,7 +139,10 @@ const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, eng
       else if (status === 'loading') statusRef.current?.({ engine: 'exo', state: 'loading' });
     });
     const s2 = player.addListener('playingChange', ({ isPlaying }) => {
-      if (isPlaying) retries.current = 0;
+      if (isPlaying) {
+        retries.current = 0;
+        played.current = true;
+      }
       statusRef.current?.({ engine: 'exo', state: isPlaying ? 'playing' : 'paused', info: exoInfo(player, target.current?.format ?? '') });
     });
     // En vivo no hay "fin": si el servidor corta, reconectar.

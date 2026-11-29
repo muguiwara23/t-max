@@ -1,22 +1,21 @@
 // T-Max TV (Android TV; Apple TV más adelante). Comparte datos, reproductor y tipografía con la
 // app del celular (clients/ios/src) y tiene pantallas propias pensadas para control remoto.
+import './src/tvTheme'; // tamaños de letra de TV, antes de dibujar nada
 import { Manrope_400Regular, Manrope_500Medium, Manrope_600SemiBold, Manrope_700Bold, useFonts } from '@expo-google-fonts/manrope';
 import { StatusBar } from 'expo-status-bar';
-import { Component, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Component, useEffect, useState, type ReactNode } from 'react';
 import { ActivityIndicator, BackHandler, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { getDb } from '@shared/data/db';
-import type { ChannelItem } from '@shared/data/queries';
 import { colors } from '@shared/theme';
 
 import { TmaxTv } from './modules/tmax-tv';
 import { handlePhoneForm, makePin, startPhoneServer } from './src/phone';
 import TvAddSource from './src/TvAddSource';
-import TvHome from './src/TvHome';
-import TvPlayer from './src/TvPlayer';
+import TvLive from './src/TvLive';
 import TvSettings from './src/TvSettings';
 
-export const TV_VERSION = '0.2.0';
+export const TV_VERSION = '0.3.0';
 
 type Fatal = { message: string; stack?: string };
 
@@ -48,8 +47,6 @@ export default function App() {
   const [dbReady, setDbReady] = useState(false);
   const [fatal, setFatal] = useState<Fatal | null>(null);
   const [step, setStep] = useState('arranque');
-  const [player, setPlayer] = useState<{ list: ChannelItem[]; index: number } | null>(null);
-  const [lastKey, setLastKey] = useState<string | null>(null);
   const [screen, setScreen] = useState<'home' | 'settings' | 'add'>('home');
   const [dataVersion, setDataVersion] = useState(0);
   const [phone, setPhone] = useState({ ok: false, ip: '', pin: '' });
@@ -92,25 +89,17 @@ export default function App() {
     };
   }, [dbReady]);
 
-  // Atrás en la pantalla principal: la primera vez avisa, la segunda sale.
-  const lastBack = useRef(0);
+  // Atrás en "agregar fuente" regresa a Ajustes (Ajustes y TV en vivo manejan su propio Atrás).
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (player) return false; // lo maneja el reproductor
       if (screen === 'add') {
         setScreen('settings');
         return true;
       }
-      if (screen !== 'home') return false; // lo maneja Ajustes
-      const t = Date.now();
-      if (t - lastBack.current < 2500) return false; // salir
-      lastBack.current = t;
-      setNotice('Presiona Atrás otra vez para salir');
-      setTimeout(() => setNotice((n) => (n === 'Presiona Atrás otra vez para salir' ? null : n)), 2500);
-      return true;
+      return false; // en Ajustes lo maneja Ajustes; en TV en vivo, TV en vivo
     });
     return () => sub.remove();
-  }, [player, screen]);
+  }, [screen]);
 
   const fontsOk = fontsLoaded || !!fontError || fontsTimeout;
 
@@ -130,16 +119,12 @@ export default function App() {
   return (
     <View style={styles.root}>
       <StatusBar hidden />
-      <Boundary step="inicio">
-        <TvHome
-          hidden={!!player || screen !== 'home'}
-          focusKey={lastKey}
-          extVersion={dataVersion}
-          onPlay={(list, index) => { setStep('reproductor'); setPlayer({ list, index }); }}
-          onSettings={() => setScreen('settings')}
-        />
-      </Boundary>
-      {screen === 'settings' && !player && (
+      {screen === 'home' && (
+        <Boundary step="TV en vivo">
+          <TvLive extVersion={dataVersion} onSettings={() => setScreen('settings')} />
+        </Boundary>
+      )}
+      {screen === 'settings' && (
         <Boundary step="ajustes">
           <View style={StyleSheet.absoluteFill}>
             <TvSettings
@@ -153,7 +138,7 @@ export default function App() {
           </View>
         </Boundary>
       )}
-      {screen === 'add' && !player && (
+      {screen === 'add' && (
         <Boundary step="agregar fuente">
           <View style={[StyleSheet.absoluteFill, { padding: 24, backgroundColor: colors.bg }]}>
             <TvAddSource canCancel onCancel={() => setScreen('settings')} onSaved={() => { setDataVersion((v) => v + 1); setScreen('settings'); }} />
@@ -164,19 +149,6 @@ export default function App() {
         <View style={styles.notice} pointerEvents="none">
           <Text style={{ color: colors.text, fontSize: 18, fontFamily: 'Manrope_700Bold' }}>{notice}</Text>
         </View>
-      )}
-      {player && (
-        <Boundary step="reproductor">
-          <TvPlayer
-            list={player.list}
-            startIndex={player.index}
-            onClose={(last) => {
-              setLastKey(last.key);
-              setPlayer(null);
-              setStep('inicio');
-            }}
-          />
-        </Boundary>
       )}
     </View>
   );

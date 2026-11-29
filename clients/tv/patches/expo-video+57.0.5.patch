@@ -1,0 +1,84 @@
+diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt
+index 8bae522..5e55f49 100644
+--- a/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt
++++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt
+@@ -78,6 +78,10 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
+     .apply {
+       setLooper(context.mainLooper)
+       setLoadControl(loadControl)
++      // T-Max (IPTV): si el buffer deja de avanzar 12 s, o la imagen se congela 8 s "reproduciendo",
++      // el reproductor avisa con un error y T-Max reconecta. Valores de ARVIO (Apache-2.0).
++      setStuckBufferingDetectionTimeoutMs(12_000)
++      setStuckPlayingDetectionTimeoutMs(8_000)
+       playerBuilderOptions?.seekBackwardIncrement?.let {
+         setSeekBackIncrementMs((it).toLong(DurationUnit.MILLISECONDS).coerceIn(1, 999_000))
+       }
+diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/utils/DataSourceUtils.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/utils/DataSourceUtils.kt
+index 460fb7b..d403113 100644
+--- a/node_modules/expo-video/android/src/main/java/expo/modules/video/utils/DataSourceUtils.kt
++++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/utils/DataSourceUtils.kt
+@@ -14,6 +14,12 @@ import androidx.media3.exoplayer.source.MediaSource
+ import expo.modules.video.records.VideoSource
+ import expo.modules.video.managers.VideoManager
+ import okhttp3.OkHttpClient
++import androidx.media3.common.C
++import androidx.media3.exoplayer.hls.DefaultHlsExtractorFactory
++import androidx.media3.exoplayer.hls.HlsMediaSource
++import androidx.media3.extractor.DefaultExtractorsFactory
++import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
++import java.util.concurrent.TimeUnit
+ 
+ @OptIn(UnstableApi::class)
+ fun buildBaseDataSourceFactory(context: Context, videoSource: VideoSource): DataSource.Factory {
+@@ -26,7 +32,15 @@ fun buildBaseDataSourceFactory(context: Context, videoSource: VideoSource): Data
+ 
+ @OptIn(UnstableApi::class)
+ fun buildOkHttpDataSourceFactory(context: Context, videoSource: VideoSource): OkHttpDataSource.Factory {
+-  val client = OkHttpClient.Builder().build()
++  // T-Max (IPTV): tiempos de conexión como ARVIO (Apache-2.0, github.com/ProdigyV21/ARVIO):
++  // un enlace en vivo que deja de mandar datos debe fallar y reconectar, no quedarse congelado.
++  val client = OkHttpClient.Builder()
++    .connectTimeout(8, TimeUnit.SECONDS)
++    .readTimeout(15, TimeUnit.SECONDS)
++    .followRedirects(true)
++    .followSslRedirects(true)
++    .retryOnConnectionFailure(true)
++    .build()
+ 
+   // If the application name has ANY non-ASCII characters, we need to strip them out. This is because using non-ASCII characters
+   // in the User-Agent header can cause issues with getting the media to play.
+@@ -53,8 +67,21 @@ fun buildCacheDataSourceFactory(context: Context, videoSource: VideoSource): Dat
+   }
+ }
+ 
++// T-Max (IPTV): muchos canales re-codificados de TV nunca mandan un cuadro "IDR"; ExoPlayer por omisión
++// solo arranca el video en uno, así que esos canales se quedan cargando. Con esta opción arranca en
++// cualquier cuadro clave, como VLC. Idea tomada de ARVIO (Apache-2.0, github.com/ProdigyV21/ARVIO).
++@OptIn(UnstableApi::class)
+ fun buildMediaSourceFactory(context: Context, dataSourceFactory: DataSource.Factory): MediaSource.Factory {
+-  return DefaultMediaSourceFactory(context).setDataSourceFactory(dataSourceFactory)
++  val extractors = DefaultExtractorsFactory()
++    .setTsExtractorFlags(DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES)
++  return DefaultMediaSourceFactory(dataSourceFactory, extractors)
++}
++
++@OptIn(UnstableApi::class)
++fun buildHlsMediaSourceFactory(dataSourceFactory: DataSource.Factory): MediaSource.Factory {
++  return HlsMediaSource.Factory(dataSourceFactory)
++    .setExtractorFactory(DefaultHlsExtractorFactory(DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES, true))
++    .setAllowChunklessPreparation(false)
+ }
+ 
+ @OptIn(UnstableApi::class)
+@@ -64,8 +91,10 @@ fun buildExpoVideoMediaSource(context: Context, videoSource: VideoSource): Media
+   } else {
+     buildBaseDataSourceFactory(context, videoSource)
+   }
+-  val mediaSourceFactory = buildMediaSourceFactory(context, dataSourceFactory)
+   val mediaItem = videoSource.toMediaItem(context)
++  val local = mediaItem.localConfiguration
++  val isHls = local != null && Util.inferContentTypeForUriAndMimeType(local.uri, local.mimeType) == C.CONTENT_TYPE_HLS
++  val mediaSourceFactory = if (isHls) buildHlsMediaSourceFactory(dataSourceFactory) else buildMediaSourceFactory(context, dataSourceFactory)
+   return mediaSourceFactory.createMediaSource(mediaItem)
+ }
+ 

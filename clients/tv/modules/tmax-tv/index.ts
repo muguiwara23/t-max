@@ -2,12 +2,14 @@
 import { requireOptionalNativeModule } from 'expo-modules-core';
 
 type Sub = { remove(): void };
+export interface KeyEventNative { key: string; action: 'down' | 'up'; repeat: number }
 interface TmaxTvNative {
   localIp(): string;
   startServer(port: number, pin: string, html: string): boolean;
   setPage(html: string): void;
   stopServer(): void;
-  addListener(event: 'onDigit', cb: (e: { digit: number }) => void): Sub;
+  setCapture(on: boolean): void;
+  addListener(event: 'onKey', cb: (e: KeyEventNative) => void): Sub;
   addListener(event: 'onPhoneForm', cb: (e: Record<string, string>) => void): Sub;
 }
 

@@ -51,16 +51,19 @@ export function cycle<T extends string>(values: readonly T[], cur: T): T {
 
 /** Buffer de ExoPlayer (segundos y bytes) pensado para TVs con poca memoria. */
 export function exoBuffer(level: BufferLevel) {
+  // Valores para TVs con poca memoria, según lo medido por ARVIO (Apache-2.0): un canal en vivo
+  // solo necesita ~30 s de colchón; más que eso llena la memoria de la app y la puede cerrar.
+  // "prioritizeTimeOverSizeThreshold" siempre en false para que el tope en MB se respete.
   const MB = 1024 * 1024;
   switch (level) {
     case 'none':
-      return { preferredForwardBufferDuration: 3, minBufferForPlayback: 0.5, maxBufferBytes: 8 * MB, prioritizeTimeOverSizeThreshold: false };
+      return { preferredForwardBufferDuration: 4, minBufferForPlayback: 0.5, maxBufferBytes: 12 * MB, prioritizeTimeOverSizeThreshold: false };
     case 'low':
-      return { preferredForwardBufferDuration: 8, minBufferForPlayback: 1.5, maxBufferBytes: 16 * MB, prioritizeTimeOverSizeThreshold: false };
+      return { preferredForwardBufferDuration: 12, minBufferForPlayback: 1, maxBufferBytes: 24 * MB, prioritizeTimeOverSizeThreshold: false };
     case 'high':
-      return { preferredForwardBufferDuration: 45, minBufferForPlayback: 5, maxBufferBytes: 64 * MB, prioritizeTimeOverSizeThreshold: true };
+      return { preferredForwardBufferDuration: 40, minBufferForPlayback: 2.5, maxBufferBytes: 48 * MB, prioritizeTimeOverSizeThreshold: false };
     default:
-      return { preferredForwardBufferDuration: 20, minBufferForPlayback: 2.5, maxBufferBytes: 32 * MB, prioritizeTimeOverSizeThreshold: true };
+      return { preferredForwardBufferDuration: 30, minBufferForPlayback: 1, maxBufferBytes: 32 * MB, prioritizeTimeOverSizeThreshold: false };
   }
 }
 

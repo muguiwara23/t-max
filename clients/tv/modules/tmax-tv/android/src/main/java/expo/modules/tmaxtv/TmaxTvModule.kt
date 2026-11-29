@@ -1,10 +1,12 @@
 // Módulo nativo propio de T-Max TV (escrito para T-Max, GPL-3.0):
 //  1) Página web local para agregar fuentes desde el celular (misma red Wi-Fi, con PIN).
 //     Solo entrega el formulario a JavaScript; nunca muestra datos guardados.
-//  2) Teclas numéricas del control (React Native TV no las envía): para ir a un canal por número.
+//  2) Teclas del control leídas directamente de Android (como hacen las apps nativas de TV):
+//     flechas, OK (con "mantener"), Menú, Info, CH+/CH−, números y multimedia.
 package expo.modules.tmaxtv
 
 import android.util.Log
+import android.view.KeyEvent
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.ByteArrayOutputStream
@@ -20,11 +22,57 @@ object TmaxKeys {
   @Volatile
   var module: TmaxTvModule? = null
 
-  /** Llamado desde MainActivity.onKeyDown. Devuelve true si la tecla se usó. */
-  fun digit(d: Int): Boolean {
+  /** true = la app (reproductor a pantalla completa) se queda con las flechas y OK. */
+  @Volatile
+  var capture: Boolean = false
+
+  private val names: Map<Int, String> = mapOf(
+    KeyEvent.KEYCODE_DPAD_UP to "up",
+    KeyEvent.KEYCODE_DPAD_DOWN to "down",
+    KeyEvent.KEYCODE_DPAD_LEFT to "left",
+    KeyEvent.KEYCODE_DPAD_RIGHT to "right",
+    KeyEvent.KEYCODE_DPAD_CENTER to "select",
+    KeyEvent.KEYCODE_ENTER to "select",
+    KeyEvent.KEYCODE_NUMPAD_ENTER to "select",
+    KeyEvent.KEYCODE_MENU to "menu",
+    KeyEvent.KEYCODE_INFO to "info",
+    KeyEvent.KEYCODE_GUIDE to "guide",
+    KeyEvent.KEYCODE_CHANNEL_UP to "chUp",
+    KeyEvent.KEYCODE_CHANNEL_DOWN to "chDown",
+    KeyEvent.KEYCODE_PAGE_UP to "chUp",
+    KeyEvent.KEYCODE_PAGE_DOWN to "chDown",
+    KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE to "playPause",
+    KeyEvent.KEYCODE_MEDIA_PLAY to "play",
+    KeyEvent.KEYCODE_MEDIA_PAUSE to "pause",
+    KeyEvent.KEYCODE_LAST_CHANNEL to "last",
+  )
+
+  private fun nameOf(code: Int): String? {
+    if (code >= KeyEvent.KEYCODE_0 && code <= KeyEvent.KEYCODE_9) return (code - KeyEvent.KEYCODE_0).toString()
+    if (code >= KeyEvent.KEYCODE_NUMPAD_0 && code <= KeyEvent.KEYCODE_NUMPAD_9) return (code - KeyEvent.KEYCODE_NUMPAD_0).toString()
+    return names[code]
+  }
+
+  /**
+   * Llamado desde MainActivity.dispatchKeyEvent ANTES que el resto de la app.
+   * Avisa a JavaScript de cada tecla (bajar/soltar y cuántas repeticiones lleva, para "mantener OK").
+   * Devuelve true si la tecla ya no debe seguir (números siempre; flechas y OK solo en pantalla completa).
+   */
+  fun onKey(event: KeyEvent): Boolean {
+    val name = nameOf(event.keyCode) ?: return false
     val m = module ?: return false
-    m.emitDigit(d)
-    return true
+    val action = when (event.action) {
+      KeyEvent.ACTION_DOWN -> "down"
+      KeyEvent.ACTION_UP -> "up"
+      else -> return false
+    }
+    try {
+      m.emitKey(name, action, event.repeatCount)
+    } catch (e: Exception) {
+      Log.w("TmaxTv", "No se pudo avisar la tecla", e)
+      return false
+    }
+    return capture || name[0].isDigit()
   }
 }
 
@@ -35,13 +83,13 @@ class TmaxTvModule : Module() {
   private var fails = 0
   private var lockUntil = 0L
 
-  fun emitDigit(d: Int) {
-    sendEvent("onDigit", mapOf("digit" to d))
+  fun emitKey(key: String, action: String, repeat: Int) {
+    sendEvent("onKey", mapOf("key" to key, "action" to action, "repeat" to repeat))
   }
 
   override fun definition() = ModuleDefinition {
     Name("TmaxTv")
-    Events("onDigit", "onPhoneForm")
+    Events("onKey", "onPhoneForm")
 
     OnCreate { TmaxKeys.module = this@TmaxTvModule }
     OnDestroy {
@@ -61,6 +109,8 @@ class TmaxTvModule : Module() {
     Function("setPage") { html: String -> page = html }
 
     Function("stopServer") { stopServer() }
+
+    Function("setCapture") { on: Boolean -> TmaxKeys.capture = on }
   }
 
   private fun localIp(): String {

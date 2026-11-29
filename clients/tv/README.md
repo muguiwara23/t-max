@@ -7,17 +7,20 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
-## Estado (0.2.0)
+## Estado (0.3.0)
 
-- **Video:** dos motores. ExoPlayer (Media3, vía `expo-video`) usa el chip de la TV; mpv queda de respaldo.
-  En *Automático* se intenta ExoPlayer y, si el canal no abre, mpv. Buffer: sin buffer, bajo, medio, alto.
-- **Control remoto:** OK = lista de canales · ← = lista, otra vez = grupos · → = info del programa ·
-  mantener OK o Menú = menú rápido · ↑/↓ y CH± = cambiar canal · números = ir al canal ·
-  Atrás = muestra la lista; con la lista abierta, sale del canal · en el inicio, Atrás dos veces = salir.
-- **Menú rápido:** favorito, audio, subtítulos, motor, buffer, abrir en reproductor externo, info técnica.
-- **Ajustes:** motor, buffer, orden de canales (lista / nombre / número), fuentes con su estado
-  (canales, grupos, programas de guía, último error), y **configurar desde el celular**: la TV muestra
-  `http://IP:8888` y un PIN de 4 dígitos; solo red local, se apaga al cerrar la app, 5 PIN fallidos = 1 min de bloqueo.
-- Módulo nativo propio: `modules/tmax-tv` (servidor local y teclas numéricas) + `plugins/tv-keys.js`.
+- **Una sola pantalla, como las apps de TV conocidas:** grupos a la izquierda, vista previa del canal con los datos del
+  programa arriba y la guía por horas abajo. OK en un canal = se ve en la vista previa; OK otra vez = pantalla completa.
+  Atrás en pantalla completa = regresa a la guía y el video sigue en la vista previa. Al abrir la app vuelve el último canal.
+- **Control remoto leído directo de Android** (`MainActivity.dispatchKeyEvent` → `modules/tmax-tv`, plugin `plugins/tv-keys.js`).
+  En pantalla completa: OK o ← = lista de canales (← otra vez = grupos) · → = info · mantener OK o Menú = menú rápido ·
+  ↑/↓ y CH± = cambiar canal · números = ir al canal · Atrás = cerrar / volver a la guía. En la guía: mantener OK o Menú =
+  menú del canal; Atrás dos veces = salir. La info técnica (→) muestra la última tecla recibida.
+- **Video:** ExoPlayer (expo-video) con un parche (`patches/`, aplicado por `patch-package` y compilado desde código con
+  `expo.autolinking.android.buildFromSource`) que arranca canales sin cuadros IDR, corta conexiones muertas y reconecta si
+  el video se congela; valores tomados de ARVIO (Apache-2.0, ver `AVISOS-DE-TERCEROS.md`). mpv queda de respaldo.
+- **Tamaños de TV** (`src/tvTheme.ts`): letra y filas más chicas que en el celular.
+- Ajustes: motor, buffer, orden de canales, estado de fuentes y configurar desde el celular (puerto 8888 + PIN).
 
-Probado en dispositivo real: arranque y reproducción básica (Hisense, 0.1.3). Lo de 0.2.0 está sin probar.
+Probado en dispositivo real: 0.2.0 reproduce con ExoPlayer en la Hisense; los botones dentro del reproductor no
+funcionaban (motivo del cambio a teclas nativas). Lo de 0.3.0 está sin probar.

@@ -34,3 +34,24 @@ OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 ## Componentes de terceros incluidos al compilar
 
 - **libmpv / MPVKit** (LGPL-2.1+ / GPL según configuración), **FFmpeg** (LGPL/GPL), **expo-mpv** (GPL-3.0): reproductor del iPad.
+
+## ARVIO — Apache-2.0
+
+- **Origen:** https://github.com/ProdigyV21/ARVIO (revisado el 2026-11-29, commit `1d7126d`). Copyright 2024 ARVIO.
+- **Qué se tomó (adaptado, en Kotlin dentro de un parche a `expo-video`, y como valores en TypeScript):**
+  - Arranque del video en cualquier cuadro clave de MPEG-TS/HLS (`FLAG_ALLOW_NON_IDR_KEYFRAMES`) y preparación HLS desde el primer segmento.
+  - Tiempos de conexión de red para canales en vivo (conexión 8 s, lectura 15 s) y detección de buffer/imagen congelados (12 s / 8 s).
+  - Perfil de buffer para TVs con poca memoria (≈30 s, tope en MB, prioridad al tamaño y no al tiempo).
+- **Dónde:** `clients/tv/patches/expo-video+57.0.5.patch`, `clients/tv/src/tvPrefs.ts` (`exoBuffer`), `clients/tv/src/TvVideo.tsx`.
+- No se tomaron logotipos, nombre, textos, diseño visual ni sus servicios en la nube.
+
+```
+Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+the License. You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+specific language governing permissions and limitations under the License.
+```

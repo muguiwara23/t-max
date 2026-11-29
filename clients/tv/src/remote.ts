@@ -1,0 +1,86 @@
+// Teclas del control remoto. Se leen directo de Android (módulo nativo de T-Max TV), igual que en
+// las apps nativas de TV: así OK, flechas, Menú, CH± y números llegan aunque no haya botones en
+// pantalla (por ejemplo, con el video a pantalla completa).
+import { useEffect, useRef } from 'react';
+import { useTVEventHandler } from 'react-native';
+
+import { TmaxTv } from '../modules/tmax-tv';
+
+export type RemoteKey =
+  | 'up' | 'down' | 'left' | 'right' | 'select' | 'menu' | 'info' | 'guide'
+  | 'chUp' | 'chDown' | 'playPause' | 'play' | 'pause' | 'last'
+  | '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9';
+
+export interface RemoteEvent {
+  key: RemoteKey;
+  action: 'down' | 'up';
+  /** 0 = primera pulsación; 1 o más = la tecla sigue apretada ("mantener"). */
+  repeat: number;
+}
+
+/** La última tecla recibida, para la información técnica. */
+export let lastKey = '';
+
+/** Con `true`, las flechas y OK son solo de la app (no mueven la selección de Android). */
+export function setCapture(on: boolean): void {
+  try {
+    TmaxTv?.setCapture(on);
+  } catch {
+    // sin módulo nativo: no hay nada que capturar
+  }
+}
+
+const TV_NAMES: Record<string, RemoteKey> = {
+  up: 'up', down: 'down', left: 'left', right: 'right', select: 'select', menu: 'menu', info: 'info',
+  channelUp: 'chUp', channelDown: 'chDown', playPause: 'playPause', play: 'play', pause: 'pause',
+};
+
+export function useRemote(handler: (e: RemoteEvent) => void): void {
+  const ref = useRef(handler);
+  ref.current = handler;
+
+  useEffect(() => {
+    if (!TmaxTv) return;
+    const sub = TmaxTv.addListener('onKey', (e) => {
+      lastKey = `${e.key} ${e.action}${e.repeat ? ` ×${e.repeat}` : ''}`;
+      ref.current({ key: e.key as RemoteKey, action: e.action, repeat: e.repeat });
+    });
+    return () => sub.remove();
+  }, []);
+
+  // Respaldo si el módulo nativo no está (no debería pasar en la TV).
+  useTVEventHandler((e) => {
+    if (TmaxTv) return;
+    const key = TV_NAMES[e.eventType];
+    if (!key) return;
+    const a = (e as { eventKeyAction?: number }).eventKeyAction;
+    ref.current({ key, action: a === 1 ? 'up' : 'down', repeat: 0 });
+  });
+}
+
+/**
+ * Distingue "OK" de "mantener OK" usando las repeticiones de Android (la primera llega ~0.5 s
+ * después de apretar). Ambas acciones se hacen al SOLTAR la tecla, para que ese "soltar" no
+ * active por accidente lo que se acaba de abrir.
+ */
+export function makeHold(onShort: () => void, onLong: () => void, onHoldStart?: () => void) {
+  let long = false;
+  let pressed = false;
+  return (e: RemoteEvent): boolean => {
+    if (e.key !== 'select') return false;
+    if (e.action === 'down') {
+      if (e.repeat === 0) {
+        pressed = true;
+        long = false;
+      } else if (pressed && !long) {
+        long = true;
+        onHoldStart?.();
+      }
+    } else if (pressed) {
+      pressed = false;
+      if (long) onLong();
+      else onShort();
+    }
+    return true;
+  };
+}

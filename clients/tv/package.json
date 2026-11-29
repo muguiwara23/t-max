@@ -1,12 +1,13 @@
 {
   "name": "t-max-tv",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "license": "GPL-3.0-only",
   "main": "index.ts",
   "scripts": {
     "start": "expo start",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "postinstall": "patch-package"
   },
   "dependencies": {
     "@expo-google-fonts/manrope": "^0.4.3",
@@ -35,6 +36,7 @@
   "devDependencies": {
     "@react-native-tvos/config-tv": "0.1.7",
     "@types/react": "~19.2.2",
+    "patch-package": "^8.0.1",
     "typescript": "~6.0.3"
   },
   "expo": {
@@ -42,6 +44,13 @@
       "exclude": [
         "react-native"
       ]
+    },
+    "autolinking": {
+      "android": {
+        "buildFromSource": [
+          "expo-video"
+        ]
+      }
     }
   },
   "overrides": {

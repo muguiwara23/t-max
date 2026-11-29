@@ -7,7 +7,7 @@ import { refreshSource } from '@shared/data/sync';
 import { colors, font, radius } from '@shared/theme';
 import { T } from '@shared/ui/kit';
 
-import { TvButton } from './TvHome';
+import { TvButton } from './ui';
 
 export default function TvAddSource({ canCancel, onCancel, onSaved }: { canCancel: boolean; onCancel: () => void; onSaved: () => void }) {
   const [type, setType] = useState<SourceType>('xtream');
