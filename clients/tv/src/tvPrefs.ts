@@ -14,6 +14,7 @@ export interface TvPrefs {
 }
 
 export const ENGINE_LABEL: Record<Engine, string> = { auto: 'Automático (ExoPlayer, si falla mpv)', exo: 'ExoPlayer', mpv: 'mpv' };
+export const ENGINE_SHORT: Record<Engine, string> = { auto: 'Automático', exo: 'ExoPlayer', mpv: 'mpv' };
 export const BUFFER_LABEL: Record<BufferLevel, string> = { none: 'Sin buffer', low: 'Bajo', mid: 'Medio', high: 'Alto' };
 export const SORT_LABEL: Record<ChannelSort, string> = { list: 'Orden de la lista', name: 'Por nombre', number: 'Por número' };
 

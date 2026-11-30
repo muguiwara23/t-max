@@ -1,9 +1,12 @@
 // TV en vivo de T-Max TV: guía con vista previa y reproductor a pantalla completa en una sola pantalla.
 //
-// Cómo se usa (comportamiento de las apps de TV conocidas; la disposición y el código son de T-Max):
-//  Guía: grupos a la izquierda · vista previa + datos del programa arriba · canales y su programación abajo.
-//   - OK en un canal = se reproduce en la vista previa. OK otra vez en el mismo canal = pantalla completa.
-//   - Mantener OK o Menú = menú del canal. CH± = cambiar el canal de la vista previa.
+// Disposición (casi todo a la izquierda, como las apps de TV conocidas; diseño y código propios de T-Max):
+//  barra de íconos · listas y grupos (cada fuente por separado, se abre y se cierra) · vista previa + programa
+//  arriba y guía por horas abajo. Los menús y paneles salen del lado izquierdo.
+//
+// Control remoto:
+//  Guía: OK en un canal = se ve en la vista previa; OK otra vez = pantalla completa.
+//        Mantener OK o Menú = menú del canal. CH± = cambiar el canal de la vista previa. Atrás dos veces = salir.
 //  Pantalla completa (el mismo video crece, no se vuelve a cargar):
 //   - OK (o Menú) = información del programa y ajustes del canal
 //   - ← = lista de canales, ← otra vez = grupos · → = detalle del programa y del video
@@ -11,47 +14,106 @@
 //   - Atrás = cerrar lo abierto; sin nada abierto, vuelve a la guía y el video sigue en la vista previa.
 import * as IntentLauncher from 'expo-intent-launcher';
 import { useKeepAwake } from 'expo-keep-awake';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, Dimensions, FlatList, Image, Pressable, StyleSheet, View } from 'react-native';
 
 import { getSetting, setSetting } from '@shared/data/db';
 import { hhmm, type ProgrammeRow } from '@shared/data/mapping';
 import { invalidatePlaybackCache, resolvePlayback } from '@shared/data/playback';
-import { channelsIn, listGroups, markWatched, programmesFor, toggleFavorite, type ChannelItem, type GroupItem } from '@shared/data/queries';
+import { channelsIn, listGroups, markWatched, programmesFor, toggleFavorite, type ChannelItem, type GroupItem, type SourceSection } from '@shared/data/queries';
 import { listSources, type Source } from '@shared/data/sources';
 import { refreshSource } from '@shared/data/sync';
 import { colors, radius } from '@shared/theme';
+import Icon, { type IconName } from '@shared/ui/Icon';
 import { T } from '@shared/ui/kit';
 
 import { TmaxTv } from '../modules/tmax-tv';
 import { lastKey, makeHold, setCapture, useRemote, type RemoteEvent } from './remote';
 import TvAddSource from './TvAddSource';
 import { TV } from './tvTheme';
-import { TvButton } from './ui';
 import TvVideo, { type Track, type TvVideoHandle, type TvVideoStatus } from './TvVideo';
-import { BUFFER_LABEL, ENGINE_LABEL, cycle, loadTvPrefs, onTvPrefs, setTvPref, sortChannels, type TvPrefs } from './tvPrefs';
+import { BUFFER_LABEL, ENGINE_LABEL, ENGINE_SHORT, cycle, loadTvPrefs, onTvPrefs, setTvPref, sortChannels, type TvPrefs } from './tvPrefs';
 
 type Layer = 'none' | 'info' | 'list' | 'groups' | 'details' | 'menu' | 'tracks';
 interface Playing { list: ChannelItem[]; index: number; groupId: string | null }
+type GroupEntry =
+  | { kind: 'group'; g: GroupItem; indent: boolean }
+  | { kind: 'source'; id: string; name: string; open: boolean };
 
 const MIN = 60000;
 const HALF = 30 * MIN;
+const ROW_LAYOUT = (_d: unknown, i: number) => ({ length: TV.rowH, offset: TV.rowH * i, index: i });
+const LIST_LAYOUT = (_d: unknown, i: number) => ({ length: 44, offset: 44 * i, index: i });
+const chKey = (c: ChannelItem) => c.key;
 
-function flatGroups(g: Awaited<ReturnType<typeof listGroups>>): GroupItem[] {
-  return [...g.pinned, g.all, ...g.sections.flatMap((s) => s.groups)].filter((x) => x.count > 0 || x.special);
+// ---------- fila de la guía (memorizada: solo se vuelve a dibujar si cambian sus datos) ----------
+const GuideRow = memo(function GuideRow(p: {
+  item: ChannelItem; index: number; ps: ProgrammeRow[] | undefined; on: boolean; fav: boolean; preferred: boolean;
+  now: number; winStart: number; lineW: number;
+  onFocusRow: (c: ChannelItem) => void; onPressRow: (c: ChannelItem, i: number) => void;
+}) {
+  const { item, ps, on, now, winStart, lineW } = p;
+  return (
+    <Pressable
+      hasTVPreferredFocus={p.preferred}
+      onFocus={() => p.onFocusRow(item)}
+      // Con el módulo nativo, OK / mantener OK en un canal se manejan en useRemote.
+      onPress={() => { if (!TmaxTv) p.onPressRow(item, p.index); }}
+      style={styles.gridRow}>
+      {({ focused: f }) => (
+        <>
+          <View style={[styles.chCell, f && styles.focus, !f && on && styles.on]}>
+            <T kind="caption" color={f ? colors.onAccent : colors.textSecondary} style={{ width: 28, textAlign: 'right' }}>{item.number ?? ''}</T>
+            {item.logo ? <Image source={{ uri: item.logo }} style={styles.logo} resizeMode="contain" /> : <View style={styles.logo} />}
+            <T kind="label" weight="semibold" lines={1} style={{ flex: 1 }} color={f ? colors.onAccent : on ? colors.accent : colors.text}>{p.fav ? '★ ' : ''}{item.name}</T>
+          </View>
+          <View style={{ width: lineW, overflow: 'hidden' }}>
+            {!ps || ps.length === 0 ? (
+              <View style={[styles.cell, { left: 0, width: lineW - 4 }, f && styles.cellFocus]}>
+                <T kind="caption" color={colors.textTertiary} lines={1}>Sin información</T>
+              </View>
+            ) : (
+              ps.map((x) => {
+                const l = Math.max(0, ((x.start - winStart) / MIN) * TV.pxPerMin);
+                const r = Math.min(lineW, ((x.end - winStart) / MIN) * TV.pxPerMin);
+                if (r - l < 6) return null;
+                const live = x.start <= now && x.end > now;
+                return (
+                  <View key={x.start} style={[styles.cell, { left: l, width: r - l - 3 }, live && styles.cellLive, f && live && styles.cellFocus]}>
+                    <T kind="caption" weight={live ? 'semibold' : 'medium'} lines={1} color={live ? colors.text : colors.textSecondary}>{x.title}</T>
+                  </View>
+                );
+              })
+            )}
+          </View>
+        </>
+      )}
+    </Pressable>
+  );
+});
+
+function RailButton({ icon, label, active, onPress, onFocus }: { icon: IconName; label: string; active?: boolean; onPress: () => void; onFocus: (label: string) => void }) {
+  return (
+    <Pressable onPress={onPress} onFocus={() => onFocus(label)} style={({ focused }) => [styles.rail, active && styles.railOn, focused && styles.focus]}>
+      {({ focused }) => <Icon name={icon} size={20} color={focused ? colors.onAccent : active ? colors.accent : colors.textSecondary} />}
+    </Pressable>
+  );
 }
 
 export default function TvLive({ extVersion, onSettings }: { extVersion: number; onSettings: () => void }) {
   useKeepAwake();
   const { width: W } = Dimensions.get('window');
-  const rightW = W - TV.pad * 2 - TV.groupsW - TV.gap;
+  const rightW = W - TV.pad * 2 - TV.railW - TV.groupsW - TV.gap * 2;
   const lineW = rightW - TV.chanW;
 
   const [version, setVersion] = useState(0);
   const [sources, setSources] = useState<Source[] | null>(null);
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
-  const [groups, setGroups] = useState<GroupItem[]>([]);
+  const [hint, setHint] = useState<string | null>(null);
+  const [pinned, setPinned] = useState<GroupItem[]>([]);
+  const [sections, setSections] = useState<SourceSection[]>([]);
+  const [openSrc, setOpenSrc] = useState<Record<string, boolean>>({});
   const [group, setGroup] = useState<GroupItem | null>(null);
   const [channels, setChannels] = useState<ChannelItem[]>([]);
   const [progs, setProgs] = useState<Map<string, ProgrammeRow[]>>(new Map());
@@ -65,6 +127,7 @@ export default function TvLive({ extVersion, onSettings }: { extVersion: number;
   const [layer, setLayer] = useState<Layer>('none');
   const [guideMenu, setGuideMenu] = useState<ChannelItem | null>(null);
   const [status, setStatus] = useState<TvVideoStatus | null>(null);
+  const [exoErr, setExoErr] = useState<string | null>(null);
   const [curProgs, setCurProgs] = useState<ProgrammeRow[]>([]);
   const [listChannels, setListChannels] = useState<ChannelItem[]>([]);
   const [listGroupId, setListGroupId] = useState<string | null>(null);
@@ -79,14 +142,31 @@ export default function TvLive({ extVersion, onSettings }: { extVersion: number;
   const groupTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const infoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const numTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [onRow, setOnRow] = useState(false);
   const backAt = useRef(0);
+  const onRow = useRef(false);
   const prevIndex = useRef<number | null>(null);
   const restored = useRef(false);
   const last = useRef<{ groupId: string | null; key: string } | null>(null);
 
   const channel = playing ? playing.list[playing.index] ?? null : null;
   const isFav = (c: ChannelItem) => favs[c.key] ?? c.favorite;
+  const allGroups = useMemo(() => [...pinned, ...sections.flatMap((s) => s.groups)], [pinned, sections]);
+
+  // ---------- qué teclas son solo de la app ----------
+  //  pantalla completa sin listas ni menús: flechas y OK · guía con un canal seleccionado: solo OK
+  //  (para distinguir OK de "mantener OK") · lo demás (íconos, grupos, listas, menús): las maneja Android.
+  const st = useRef({ full, layer, guideMenu });
+  st.current = { full, layer, guideMenu };
+  const applyCapture = useCallback(() => {
+    const s = st.current;
+    if (s.full) setCapture(s.layer === 'none' || s.layer === 'info' || s.layer === 'details' ? 'all' : 'none');
+    else setCapture(onRow.current && !s.guideMenu ? 'select' : 'none');
+  }, []);
+  useEffect(applyCapture, [full, layer, guideMenu, applyCapture]);
+  const leaveRows = useCallback(() => {
+    onRow.current = false;
+    applyCapture();
+  }, [applyCapture]);
 
   // ---------- datos ----------
   useEffect(() => {
@@ -111,12 +191,20 @@ export default function TvLive({ extVersion, onSettings }: { extVersion: number;
     (async () => {
       const src = await listSources();
       setSources(src);
-      const list = flatGroups(await listGroups(null));
-      setGroups(list);
-      if (!group || !list.some((g) => g.id === group.id)) {
-        const saved = last.current?.groupId ? list.find((g) => g.id === last.current!.groupId) : undefined;
-        setGroup(saved ?? list.find((x) => !x.special) ?? list[0] ?? null);
+      const g = await listGroups(null);
+      const pin = [...g.pinned, g.all].filter((x) => x.count > 0 || x.special);
+      setPinned(pin);
+      setSections(g.sections);
+      const flat = [...pin, ...g.sections.flatMap((s) => s.groups)];
+      let cur = group ? flat.find((x) => x.id === group.id) : undefined;
+      if (!cur) {
+        const saved = last.current?.groupId ? flat.find((x) => x.id === last.current!.groupId) : undefined;
+        cur = saved ?? g.sections[0]?.groups[0] ?? pin[0];
+        setGroup(cur ?? null);
       }
+      // Se abre la fuente del grupo actual; las demás quedan cerradas.
+      const sid = cur?.source_id;
+      if (sid) setOpenSrc((o) => (sid in o ? o : { ...o, [sid]: true }));
     })().catch(() => setSources([]));
   }, [version]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -131,6 +219,7 @@ export default function TvLive({ extVersion, onSettings }: { extVersion: number;
         if (!alive) return;
         const sorted = sortChannels(chs, prefs?.sort ?? 'list');
         setChannels(sorted);
+        setProgs(new Map());
         // Al abrir la app: el último canal visto vuelve a la vista previa.
         if (!restored.current && last.current) {
           restored.current = true;
@@ -149,17 +238,22 @@ export default function TvLive({ extVersion, onSettings }: { extVersion: number;
 
   useEffect(() => {
     let alive = true;
-    programmesFor(channels.slice(0, 1000), winStart, winEnd)
-      .then((m) => alive && setProgs(m))
-      .catch(() => {});
+    // Un momento de espera: si se pasa rápido por los grupos no se consulta la guía de cada uno.
+    const t = setTimeout(() => {
+      programmesFor(channels.slice(0, 600), winStart, winEnd)
+        .then((m) => alive && setProgs(m))
+        .catch(() => {});
+    }, 300);
     return () => {
       alive = false;
+      clearTimeout(t);
     };
   }, [channels, winStart, winEnd]);
 
   // Canal que se reproduce: guardar, marcar como visto y traer su programación.
   useEffect(() => {
     if (!channel || !playing) return;
+    setExoErr(null);
     markWatched(channel.key).catch(() => {});
     setSetting('tvLast', JSON.stringify({ groupId: playing.groupId, key: channel.key })).catch(() => {});
     last.current = { groupId: playing.groupId, key: channel.key };
@@ -174,17 +268,8 @@ export default function TvLive({ extVersion, onSettings }: { extVersion: number;
   useEffect(() => {
     if (!full || (layer !== 'list' && layer !== 'groups')) return;
     const t = Date.now();
-    programmesFor(listChannels.slice(0, 1500), t - 4 * 3600000, t + 3600000).then(setListProgs).catch(() => {});
+    programmesFor(listChannels.slice(0, 600), t - 4 * 3600000, t + 3600000).then(setListProgs).catch(() => {});
   }, [full, layer === 'list' || layer === 'groups', listChannels]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Qué teclas son solo de la app:
-  //  - pantalla completa sin listas ni menús: flechas y OK;
-  //  - guía con un canal seleccionado: solo OK (para distinguir OK de "mantener OK");
-  //  - lo demás (grupos, botones, listas, menús): ninguna, las maneja Android.
-  useEffect(() => {
-    if (full) setCapture(layer === 'none' || layer === 'info' || layer === 'details' ? 'all' : 'none');
-    else setCapture(onRow && !guideMenu ? 'select' : 'none');
-  }, [full, layer, onRow, guideMenu]);
 
   // ---------- acciones ----------
   const flash = (msg: string) => {
@@ -221,7 +306,7 @@ export default function TvLive({ extVersion, onSettings }: { extVersion: number;
     if (!playing || !channel) return;
     // La guía vuelve al grupo y al canal que se está viendo.
     if (playing.groupId && playing.groupId !== group?.id) {
-      const g = groups.find((x) => x.id === playing.groupId);
+      const g = allGroups.find((x) => x.id === playing.groupId);
       if (g) setGroup(g);
     }
     setFocusKey(channel.key);
@@ -236,8 +321,6 @@ export default function TvLive({ extVersion, onSettings }: { extVersion: number;
     setLayer('list');
   };
 
-  const openGroups = () => setLayer('groups');
-
   const pickListGroup = async (g: GroupItem) => {
     const chs = sortChannels(await channelsIn(g.id, null).catch(() => []), prefs?.sort ?? 'list');
     setListChannels(chs);
@@ -247,7 +330,7 @@ export default function TvLive({ extVersion, onSettings }: { extVersion: number;
 
   const pickGuideGroup = (g: GroupItem) => {
     if (groupTimer.current) clearTimeout(groupTimer.current);
-    groupTimer.current = setTimeout(() => setGroup(g), 250);
+    groupTimer.current = setTimeout(() => setGroup(g), 400);
   };
 
   const onRowPress = (item: ChannelItem, i: number) => {
@@ -306,7 +389,7 @@ export default function TvLive({ extVersion, onSettings }: { extVersion: number;
   };
 
   // ---------- control remoto ----------
-  const act = useRef({ fullOk: () => {}, guideOk: () => {}, guideLong: () => {} });
+  const act = useRef({ fullOk: () => {}, guideOk: () => {}, guideLong: () => {}, rowPress: (_c: ChannelItem, _i: number) => {} });
   act.current.fullOk = () => setLayer('menu');
   act.current.guideOk = () => {
     if (!focused) return;
@@ -316,6 +399,7 @@ export default function TvLive({ extVersion, onSettings }: { extVersion: number;
   act.current.guideLong = () => {
     if (focused) setGuideMenu(focused);
   };
+  act.current.rowPress = onRowPress;
   // OK y "mantener OK" se deciden al soltar la tecla.
   const holdFull = useMemo(() => makeHold(() => act.current.fullOk(), () => act.current.fullOk()), []);
   const holdGuide = useMemo(() => makeHold(() => act.current.guideOk(), () => act.current.guideLong()), []);
@@ -338,10 +422,11 @@ export default function TvLive({ extVersion, onSettings }: { extVersion: number;
     if (!full) {
       if (guideMenu) return;
       if (e.key === 'select') {
-        if (onRow) holdGuide(e); // en grupos y botones, OK lo maneja Android
+        if (onRow.current) holdGuide(e); // en íconos y grupos, OK lo maneja Android
+        return;
       }
-      else if (!first) return;
-      else if (e.key === 'menu' && focused) setGuideMenu(focused);
+      if (!first) return;
+      if (e.key === 'menu' && focused && onRow.current) setGuideMenu(focused);
       else if (e.key === 'chUp') zap(1);
       else if (e.key === 'chDown') zap(-1);
       else if (e.key === 'playPause' || e.key === 'play' || e.key === 'pause') video.current?.togglePause();
@@ -376,7 +461,7 @@ export default function TvLive({ extVersion, onSettings }: { extVersion: number;
       else if (e.key === 'up') zap(-1);
       else if (e.key === 'down') zap(1);
     } else if (layer === 'list' && e.key === 'left') {
-      openGroups();
+      setLayer('groups');
     } else if (layer === 'groups' && e.key === 'right') {
       setLayer('list');
     }
@@ -406,6 +491,39 @@ export default function TvLive({ extVersion, onSettings }: { extVersion: number;
     return () => sub.remove();
   });
 
+  // ---------- lista de la guía (callbacks estables para que mover la selección no redibuje todo) ----------
+  const onFocusRow = useCallback(
+    (c: ChannelItem) => {
+      setFocused(c);
+      setHint(null);
+      if (!onRow.current) {
+        onRow.current = true;
+        applyCapture();
+      }
+    },
+    [applyCapture],
+  );
+  const onPressRow = useCallback((c: ChannelItem, i: number) => act.current.rowPress(c, i), []);
+  const playingKey = channel?.key ?? null;
+  const renderRow = useCallback(
+    ({ item, index }: { item: ChannelItem; index: number }) => (
+      <GuideRow item={item} index={index} ps={progs.get(item.key)} on={item.key === playingKey} fav={favs[item.key] ?? item.favorite}
+        preferred={focusKey ? item.key === focusKey : index === 0} now={now} winStart={winStart} lineW={lineW}
+        onFocusRow={onFocusRow} onPressRow={onPressRow} />
+    ),
+    [progs, playingKey, favs, focusKey, now, winStart, lineW, onFocusRow, onPressRow],
+  );
+
+  const groupEntries = useMemo<GroupEntry[]>(() => {
+    const out: GroupEntry[] = pinned.map((g) => ({ kind: 'group', g, indent: false }));
+    for (const s of sections) {
+      const open = !!openSrc[s.sourceId];
+      out.push({ kind: 'source', id: s.sourceId, name: s.sourceName, open });
+      if (open) for (const g of s.groups) out.push({ kind: 'group', g, indent: true });
+    }
+    return out;
+  }, [pinned, sections, openSrc]);
+
   // ---------- pantalla ----------
   if (sources === null) return null;
   if (sources.length === 0 || adding) {
@@ -416,10 +534,9 @@ export default function TvLive({ extVersion, onSettings }: { extVersion: number;
     );
   }
 
-  const progsOf = (c: ChannelItem | null, map: Map<string, ProgrammeRow[]>) => (c ? map.get(c.key) ?? [] : []);
   const nowOf = (list: ProgrammeRow[]) => list.find((p) => p.start <= now && p.end > now);
   const shown = focused ?? channel;
-  const shownProgs = shown && channel && shown.key === channel.key && curProgs.length ? curProgs : progsOf(shown, progs);
+  const shownProgs = shown && channel && shown.key === channel.key && curProgs.length ? curProgs : shown ? progs.get(shown.key) ?? [] : [];
   const shownCur = nowOf(shownProgs);
   const shownNext = shownProgs.filter((p) => p.start >= (shownCur?.end ?? now)).slice(0, 2);
   const cur = nowOf(curProgs);
@@ -430,8 +547,14 @@ export default function TvLive({ extVersion, onSettings }: { extVersion: number;
   const nowX = TV.chanW + ((now - winStart) / MIN) * TV.pxPerMin;
   const marks: number[] = [];
   for (let t = winStart; t < winEnd; t += HALF) marks.push(t);
+  const groupSource = group?.source_id ? sections.find((s) => s.sourceId === group.source_id)?.sourceName : null;
 
-  const previewRect = { left: TV.pad + TV.groupsW + TV.gap, top: TV.pad + TV.headerH + TV.gap, width: TV.previewW, height: TV.previewH };
+  const previewRect = {
+    left: TV.pad + TV.railW + TV.gap + TV.groupsW + TV.gap,
+    top: TV.pad + TV.headerH + TV.gap,
+    width: TV.previewW,
+    height: TV.previewH,
+  };
 
   const menuItems = (c: ChannelItem, inFull: boolean): { label: string; run: () => void }[] =>
     inFull && prefs
@@ -439,10 +562,10 @@ export default function TvLive({ extVersion, onSettings }: { extVersion: number;
           { label: isFav(c) ? '★ Quitar de Favoritos' : '☆ Agregar a Favoritos', run: () => void toggleFav(c).then(() => setLayer('none')) },
           { label: 'Audio', run: () => void openTracks('audio') },
           { label: 'Subtítulos', run: () => void openTracks('subs') },
-          { label: `Motor: ${ENGINE_LABEL[prefs.engine]}`, run: () => void setTvPref('engine', cycle(['auto', 'exo', 'mpv'] as const, prefs.engine)) },
+          { label: `Motor: ${ENGINE_SHORT[prefs.engine]}`, run: () => void setTvPref('engine', cycle(['auto', 'exo', 'mpv'] as const, prefs.engine)) },
           { label: `Buffer: ${BUFFER_LABEL[prefs.buffer]}`, run: () => void setTvPref('buffer', cycle(['none', 'low', 'mid', 'high'] as const, prefs.buffer)) },
           { label: 'Abrir en reproductor externo', run: () => void external(c) },
-          { label: 'Información del programa y del video', run: () => setLayer('details') },
+          { label: 'Detalle del programa y del video', run: () => setLayer('details') },
           { label: 'Volver a la guía', run: () => exitFull() },
         ]
       : [
@@ -451,136 +574,117 @@ export default function TvLive({ extVersion, onSettings }: { extVersion: number;
           { label: 'Abrir en reproductor externo', run: () => { setGuideMenu(null); void external(c); } },
         ];
 
+  const railFocus = (l: string) => {
+    leaveRows();
+    setHint(l);
+  };
+
   return (
     <View style={{ flex: 1 }}>
       {/* ===== Guía ===== */}
-      <View style={[StyleSheet.absoluteFill, { padding: TV.pad }, full && { display: 'none' }]}>
-        <View style={[styles.header, { height: TV.headerH }]}>
-          <T kind="title" weight="bold" color={colors.accent}>T-Max TV</T>
-          <T kind="label" color={colors.textSecondary} lines={1} style={{ flex: 1, marginLeft: 12 }}>{busy ?? group?.name ?? ''}</T>
-          <TvButton label="Actualizar listas" onPress={() => void refreshAll()} />
-          <TvButton label="Agregar fuente" onPress={() => setAdding(true)} />
-          <TvButton label="Ajustes" onPress={onSettings} />
-          <T kind="title" weight="semibold" style={{ marginLeft: 10, fontVariant: ['tabular-nums'] }}>{hhmm(now)}</T>
+      <View style={[StyleSheet.absoluteFill, { padding: TV.pad, flexDirection: 'row', gap: TV.gap }, full && { display: 'none' }]}>
+        {/* Barra de íconos */}
+        <View style={{ width: TV.railW, alignItems: 'center', gap: 8 }}>
+          <T kind="body" weight="bold" color={colors.accent} style={{ marginBottom: 6 }}>T</T>
+          <RailButton icon="live" label="TV en vivo" active onPress={() => {}} onFocus={railFocus} />
+          <RailButton icon="refresh" label="Actualizar listas" onPress={() => void refreshAll()} onFocus={railFocus} />
+          <RailButton icon="plus" label="Agregar fuente" onPress={() => setAdding(true)} onFocus={railFocus} />
+          <View style={{ flex: 1 }} />
+          <RailButton icon="settings" label="Ajustes" onPress={onSettings} onFocus={railFocus} />
         </View>
 
-        <View style={{ flex: 1, flexDirection: 'row', gap: TV.gap, marginTop: TV.gap }}>
-          <View style={[styles.panel, { width: TV.groupsW }]}>
-            <FlatList
-              data={groups}
-              keyExtractor={(g) => g.id}
-              renderItem={({ item }) => (
-                <Pressable onFocus={() => pickGuideGroup(item)} onPress={() => setGroup(item)}
-                  style={({ focused: f }) => [styles.gRow, f && styles.focus, !f && group?.id === item.id && styles.on]}>
+        {/* Listas y grupos: cada fuente por separado */}
+        <View style={[styles.panel, { width: TV.groupsW }]}>
+          <FlatList
+            data={groupEntries}
+            keyExtractor={(e) => (e.kind === 'source' ? `s:${e.id}` : e.g.id)}
+            renderItem={({ item: e }) =>
+              e.kind === 'source' ? (
+                <Pressable onFocus={() => railFocus(e.open ? 'OK = cerrar esta lista' : 'OK = ver los grupos de esta lista')}
+                  onPress={() => setOpenSrc((o) => ({ ...o, [e.id]: !o[e.id] }))}
+                  style={({ focused: f }) => [styles.gRow, { marginTop: 6 }, f && styles.focus]}>
                   {({ focused: f }) => (
                     <>
-                      <T kind="label" weight="semibold" lines={1} style={{ flex: 1 }} color={f ? colors.onAccent : colors.text}>{item.name}</T>
-                      <T kind="caption" color={f ? colors.onAccent : colors.textTertiary}>{item.count}</T>
+                      <T kind="label" weight="bold" lines={1} style={{ flex: 1 }} color={f ? colors.onAccent : colors.text}>{e.name}</T>
+                      <Icon name={e.open ? 'chevronDown' : 'chevron'} size={14} color={f ? colors.onAccent : colors.textSecondary} />
                     </>
                   )}
                 </Pressable>
-              )}
-            />
+              ) : (
+                <Pressable onFocus={() => { railFocus(''); setHint(null); pickGuideGroup(e.g); }} onPress={() => setGroup(e.g)}
+                  style={({ focused: f }) => [styles.gRow, e.indent && { paddingLeft: 20 }, f && styles.focus, !f && group?.id === e.g.id && styles.on]}>
+                  {({ focused: f }) => (
+                    <>
+                      <T kind="label" weight="semibold" lines={1} style={{ flex: 1 }} color={f ? colors.onAccent : colors.text}>{e.g.name}</T>
+                      <T kind="caption" color={f ? colors.onAccent : colors.textTertiary}>{e.g.count}</T>
+                    </>
+                  )}
+                </Pressable>
+              )
+            }
+          />
+        </View>
+
+        <View style={{ width: rightW }}>
+          <View style={[styles.header, { height: TV.headerH }]}>
+            <T kind="label" weight="semibold" color={colors.accent} lines={1} style={{ flex: 1 }}>
+              {busy ?? hint ?? `${groupSource ? `${groupSource} · ` : ''}${group?.name ?? ''}`}
+            </T>
+            <T kind="title" weight="semibold" style={{ fontVariant: ['tabular-nums'] }}>{hhmm(now)}</T>
           </View>
 
-          <View style={{ width: rightW }}>
-            {/* Vista previa (el video se dibuja encima, en la misma posición) + datos del programa */}
-            <View style={{ height: TV.previewH, flexDirection: 'row', gap: TV.gap }}>
-              <View style={[styles.preview, { width: TV.previewW, height: TV.previewH }]}>
-                {!channel && <T kind="caption" color={colors.textTertiary} style={{ textAlign: 'center', padding: 12 }}>Elige un canal y presiona OK.{'\n'}OK otra vez = pantalla completa.</T>}
-              </View>
-              <View style={{ flex: 1, gap: 3, paddingTop: 2 }}>
-                {shown ? (
-                  <>
-                    <T kind="title" weight="bold" lines={1}>{shown.number ?? ''}  {shown.name}{isFav(shown) ? '  ★' : ''}</T>
-                    {shownCur ? (
-                      <>
-                        <T kind="body" weight="semibold" lines={1}>{shownCur.title}</T>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                          <T kind="caption" color={colors.textSecondary}>{hhmm(shownCur.start)} – {hhmm(shownCur.end)}</T>
-                          <View style={[styles.bar, { width: 90 }]}><View style={[styles.barFill, { width: `${pct(shownCur)}%` }]} /></View>
-                          <T kind="caption" color={colors.textSecondary}>{Math.max(0, Math.round((shownCur.end - now) / MIN))} min</T>
-                        </View>
-                        {shownCur.description ? <T kind="caption" color={colors.textSecondary} lines={4}>{shownCur.description}</T> : null}
-                      </>
-                    ) : (
-                      <T kind="caption" color={colors.textSecondary}>Sin información de guía.</T>
-                    )}
-                    {shownNext[0] ? <T kind="caption" color={colors.textTertiary} lines={1}>Después · {hhmm(shownNext[0].start)}  {shownNext[0].title}</T> : null}
-                    <T kind="caption" color={colors.textTertiary} style={{ marginTop: 'auto' }}>
-                      {channel && shown.key === channel.key ? 'OK = pantalla completa · Mantener OK = menú' : 'OK = ver aquí · Mantener OK = menú'}
-                    </T>
-                  </>
-                ) : null}
-              </View>
+          {/* Vista previa (el video se dibuja encima, en la misma posición) + datos del programa */}
+          <View style={{ height: TV.previewH, flexDirection: 'row', gap: TV.gap, marginTop: TV.gap }}>
+            <View style={[styles.preview, { width: TV.previewW, height: TV.previewH }]}>
+              {!channel && <T kind="caption" color={colors.textTertiary} style={{ textAlign: 'center', padding: 12 }}>Elige un canal y presiona OK.{'\n'}OK otra vez = pantalla completa.</T>}
             </View>
+            <View style={{ flex: 1, gap: 3, paddingTop: 2, overflow: 'hidden' }}>
+              {shown ? (
+                <>
+                  <T kind="title" weight="bold" lines={1}>{shown.number ?? ''}  {shown.name}{isFav(shown) ? '  ★' : ''}</T>
+                  {shownCur ? (
+                    <>
+                      <T kind="body" weight="semibold" lines={1}>{shownCur.title}</T>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                        <T kind="caption" color={colors.textSecondary}>{hhmm(shownCur.start)} – {hhmm(shownCur.end)}</T>
+                        <View style={[styles.bar, { width: 90 }]}><View style={[styles.barFill, { width: `${pct(shownCur)}%` }]} /></View>
+                        <T kind="caption" color={colors.textSecondary}>{Math.max(0, Math.round((shownCur.end - now) / MIN))} min</T>
+                      </View>
+                      {shownCur.description ? <T kind="caption" color={colors.textSecondary} lines={4}>{shownCur.description}</T> : null}
+                    </>
+                  ) : (
+                    <T kind="caption" color={colors.textSecondary}>Sin información de guía.</T>
+                  )}
+                  {shownNext[0] ? <T kind="caption" color={colors.textTertiary} lines={1}>Después · {hhmm(shownNext[0].start)}  {shownNext[0].title}</T> : null}
+                  <T kind="caption" color={colors.textTertiary} lines={1} style={{ marginTop: 'auto' }}>
+                    {channel && shown.key === channel.key ? 'OK = pantalla completa · Mantener OK = menú' : 'OK = ver aquí · Mantener OK = menú'}
+                  </T>
+                </>
+              ) : null}
+            </View>
+          </View>
 
-            {/* Guía por horas */}
-            <View style={{ flex: 1, marginTop: TV.gap }}>
-              <View style={{ height: TV.timeH, flexDirection: 'row' }}>
-                <T kind="caption" weight="semibold" color={colors.accent} style={{ width: TV.chanW, paddingLeft: 6 }}>{group?.name ?? ''}</T>
-                {marks.map((t) => (
-                  <T key={t} kind="caption" color={colors.textSecondary} style={{ position: 'absolute', left: TV.chanW + ((t - winStart) / MIN) * TV.pxPerMin + 4 }}>{hhmm(t)}</T>
-                ))}
-              </View>
-              <FlatList
-                ref={grid}
-                data={channels}
-                keyExtractor={(c) => c.key}
-                extraData={[progs, focusKey, channel?.key, favs, now]}
-                getItemLayout={(_d, i) => ({ length: TV.rowH, offset: TV.rowH * i, index: i })}
-                initialScrollIndex={focusIdx > 2 ? focusIdx - 2 : undefined}
-                onScrollToIndexFailed={() => {}}
-                windowSize={7}
-                ListEmptyComponent={<T kind="label" color={colors.textSecondary} style={{ padding: 12 }}>Este grupo no tiene canales.</T>}
-                renderItem={({ item, index }) => {
-                  const ps = progs.get(item.key) ?? [];
-                  const on = channel?.key === item.key;
-                  return (
-                    <Pressable
-                      hasTVPreferredFocus={focusKey ? item.key === focusKey : index === 0}
-                      onFocus={() => {
-                        setFocused(item);
-                        setOnRow(true);
-                      }}
-                      onBlur={() => setOnRow(false)}
-                      // Con el módulo nativo, OK / mantener OK en un canal se manejan arriba (useRemote).
-                      onPress={() => { if (!TmaxTv) onRowPress(item, index); }}
-                      style={{ height: TV.rowH, flexDirection: 'row', paddingVertical: 2 }}>
-                      {({ focused: f }) => (
-                        <>
-                          <View style={[styles.chCell, { width: TV.chanW - 4 }, f && styles.focus, !f && on && styles.on]}>
-                            <T kind="caption" color={f ? colors.onAccent : colors.textSecondary} style={{ width: 30, textAlign: 'right' }}>{item.number ?? ''}</T>
-                            {item.logo ? <Image source={{ uri: item.logo }} style={styles.logo} resizeMode="contain" /> : <View style={styles.logo} />}
-                            <T kind="label" weight="semibold" lines={1} style={{ flex: 1 }} color={f ? colors.onAccent : on ? colors.accent : colors.text}>{isFav(item) ? '★ ' : ''}{item.name}</T>
-                          </View>
-                          <View style={{ width: lineW, overflow: 'hidden' }}>
-                            {ps.length === 0 ? (
-                              <View style={[styles.cell, { left: 0, width: lineW - 4 }, f && styles.cellFocus]}>
-                                <T kind="caption" color={colors.textTertiary} lines={1}>Sin información</T>
-                              </View>
-                            ) : (
-                              ps.map((p) => {
-                                const l = Math.max(0, ((p.start - winStart) / MIN) * TV.pxPerMin);
-                                const r = Math.min(lineW, ((p.end - winStart) / MIN) * TV.pxPerMin);
-                                if (r - l < 6) return null;
-                                const live = p.start <= now && p.end > now;
-                                return (
-                                  <View key={p.start} style={[styles.cell, { left: l, width: r - l - 3 }, live && styles.cellLive, f && live && styles.cellFocus]}>
-                                    <T kind="caption" weight={live ? 'semibold' : 'medium'} lines={1} color={live ? colors.text : colors.textSecondary}>{p.title}</T>
-                                  </View>
-                                );
-                              })
-                            )}
-                          </View>
-                        </>
-                      )}
-                    </Pressable>
-                  );
-                }}
-              />
-              {nowX > TV.chanW && <View pointerEvents="none" style={[styles.nowLine, { left: nowX, top: TV.timeH - 4 }]} />}
+          {/* Guía por horas */}
+          <View style={{ flex: 1, marginTop: TV.gap }}>
+            <View style={{ height: TV.timeH, flexDirection: 'row' }}>
+              {marks.map((t) => (
+                <T key={t} kind="caption" color={colors.textSecondary} style={{ position: 'absolute', left: TV.chanW + ((t - winStart) / MIN) * TV.pxPerMin + 4 }}>{hhmm(t)}</T>
+              ))}
             </View>
+            <FlatList
+              ref={grid}
+              data={channels}
+              keyExtractor={chKey}
+              renderItem={renderRow}
+              getItemLayout={ROW_LAYOUT}
+              initialScrollIndex={focusIdx > 2 ? focusIdx - 2 : undefined}
+              onScrollToIndexFailed={() => {}}
+              initialNumToRender={12}
+              maxToRenderPerBatch={8}
+              windowSize={5}
+              ListEmptyComponent={EMPTY}
+            />
+            {nowX > TV.chanW && <View pointerEvents="none" style={[styles.nowLine, { left: nowX, top: TV.timeH - 4 }]} />}
           </View>
         </View>
       </View>
@@ -588,19 +692,20 @@ export default function TvLive({ extVersion, onSettings }: { extVersion: number;
       {/* ===== Video: el mismo en la vista previa y en pantalla completa ===== */}
       {channel && prefs && (
         <View style={full ? StyleSheet.absoluteFill : [styles.previewVideo, previewRect]} pointerEvents="none">
-          <TvVideo ref={video} channel={channel} engine={prefs.engine} buffer={prefs.buffer} style={StyleSheet.absoluteFill} onStatus={setStatus} />
+          <TvVideo ref={video} channel={channel} engine={prefs.engine} buffer={prefs.buffer} style={StyleSheet.absoluteFill}
+            onStatus={(s) => { setStatus(s); if (s.exoError) setExoErr(s.exoError); }} />
           {status && (status.state === 'loading' || status.state === 'error') && (
             <View style={styles.center}>
-              <View style={[styles.msg, !full && { padding: 8 }]}>
+              <View style={[styles.msg, !full && { padding: 8, maxWidth: TV.previewW - 16 }]}>
                 <T kind={full ? 'body' : 'caption'} weight="bold" style={{ textAlign: 'center' }}>{status.message ?? `${channel.name} · conectando…`}</T>
-                {full && status.state === 'error' ? <T kind="caption" color={colors.textSecondary} style={{ textAlign: 'center', marginTop: 4 }}>Mantén OK para cambiar de motor o abrir en un reproductor externo.</T> : null}
+                {full && status.state === 'error' ? <T kind="caption" color={colors.textSecondary} style={{ textAlign: 'center', marginTop: 4 }}>OK = cambiar de motor o abrir en un reproductor externo · → = ver el motivo</T> : null}
               </View>
             </View>
           )}
         </View>
       )}
 
-      {/* ===== Capas de pantalla completa ===== */}
+      {/* ===== Capas de pantalla completa (salen del lado izquierdo) ===== */}
       {full && channel && (layer === 'info' || layer === 'details' || layer === 'menu') && (
         <View style={styles.banner} pointerEvents="none">
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
@@ -621,18 +726,18 @@ export default function TvLive({ extVersion, onSettings }: { extVersion: number;
             <T kind="caption" color={colors.textSecondary}>Sin información de guía</T>
           )}
           {next[0] ? <T kind="caption" color={colors.textSecondary} lines={1}>Después · {hhmm(next[0].start)}  {next[0].title}</T> : null}
-          <T kind="caption" color={colors.textTertiary}>{status?.info ?? ''}   ·   OK = info y ajustes · ← canales (otra vez = grupos) · → programa · Atrás = guía</T>
+          <T kind="caption" color={colors.textTertiary} lines={1}>{status?.info ?? ''}   ·   OK = info y ajustes · ← canales (otra vez = grupos) · → detalle · Atrás = guía</T>
         </View>
       )}
 
       {full && channel && layer === 'details' && (
-        <View style={styles.right}>
-          <T kind="caption" color={colors.textSecondary}>{channel.number ?? ''} · {channel.name}</T>
+        <View style={[styles.leftPanel, { maxHeight: 380, overflow: 'hidden' }]}>
+          <T kind="caption" color={colors.textSecondary} lines={1}>{channel.number ?? ''} · {channel.name}</T>
           {cur ? (
             <>
               <T kind="caption" weight="bold" color={colors.accent}>AHORA · {hhmm(cur.start)} – {hhmm(cur.end)}</T>
-              <T kind="body" weight="bold">{cur.title}</T>
-              {cur.description ? <T kind="caption" color={colors.textSecondary} lines={8}>{cur.description}</T> : null}
+              <T kind="body" weight="bold" lines={2}>{cur.title}</T>
+              {cur.description ? <T kind="caption" color={colors.textSecondary} lines={6}>{cur.description}</T> : null}
             </>
           ) : (
             <T kind="caption" color={colors.textSecondary}>Sin información de guía.</T>
@@ -641,48 +746,29 @@ export default function TvLive({ extVersion, onSettings }: { extVersion: number;
           <View style={{ height: 1, backgroundColor: colors.hover, marginVertical: 6 }} />
           <T kind="caption" color={colors.textSecondary}>{status?.info ?? 'Cargando datos del video…'}</T>
           {prefs ? <T kind="caption" color={colors.textSecondary}>Motor: {ENGINE_LABEL[prefs.engine]} · Buffer: {BUFFER_LABEL[prefs.buffer]}</T> : null}
+          {exoErr ? <T kind="caption" color={colors.warning} lines={5}>ExoPlayer: {exoErr}</T> : null}
           <T kind="caption" color={colors.textTertiary}>Última tecla: {lastKey || '—'}</T>
-          <T kind="caption" color={colors.textTertiary} style={{ marginTop: 'auto' }}>← u OK = cerrar</T>
         </View>
       )}
 
       {full && (layer === 'list' || layer === 'groups') && (
         <View style={styles.side}>
-          {layer === 'groups' && (
-            <View style={[styles.col, { width: 200 }]}>
-              <T kind="caption" weight="bold" color={colors.textSecondary} style={styles.colHead}>GRUPOS</T>
-              <FlatList
-                data={groups}
-                keyExtractor={(g) => g.id}
-                renderItem={({ item, index: i }) => (
-                  <Pressable hasTVPreferredFocus={listGroupId ? item.id === listGroupId : i === 0} onPress={() => void pickListGroup(item)}
-                    style={({ focused: f }) => [styles.gRow, f && styles.focus]}>
-                    {({ focused: f }) => (
-                      <>
-                        <T kind="label" weight="semibold" lines={1} style={{ flex: 1 }} color={f ? colors.onAccent : colors.text}>{item.name}</T>
-                        <T kind="caption" color={f ? colors.onAccent : colors.textTertiary}>{item.count}</T>
-                      </>
-                    )}
-                  </Pressable>
-                )}
-              />
-            </View>
-          )}
           <View style={[styles.col, { width: 320 }]}>
             <T kind="caption" weight="bold" color={colors.textSecondary} style={styles.colHead}>CANALES · ← grupos</T>
             <FlatList
               data={listChannels}
-              keyExtractor={(c) => c.key}
+              keyExtractor={chKey}
               initialScrollIndex={listIdx > 3 ? listIdx - 3 : undefined}
-              getItemLayout={(_d, i) => ({ length: 44, offset: 44 * i, index: i })}
+              getItemLayout={LIST_LAYOUT}
               onScrollToIndexFailed={() => {}}
               extraData={listProgs}
+              windowSize={5}
               renderItem={({ item, index: i }) => {
                 const p = nowOf(listProgs.get(item.key) ?? []);
                 const on = item.key === channel?.key;
                 return (
                   <Pressable focusable={layer === 'list'} hasTVPreferredFocus={layer === 'list' && (listIdx >= 0 ? i === listIdx : i === 0)}
-                    onPress={() => { play(listChannels, i, listGroupId); setLayer('info'); showInfo(); }}
+                    onPress={() => { play(listChannels, i, listGroupId); showInfo(); }}
                     style={({ focused: f }) => [styles.lRow, f && styles.focus]}>
                     {({ focused: f }) => (
                       <>
@@ -698,34 +784,43 @@ export default function TvLive({ extVersion, onSettings }: { extVersion: number;
               }}
             />
           </View>
+          {layer === 'groups' && (
+            <View style={[styles.col, { width: 210 }]}>
+              <T kind="caption" weight="bold" color={colors.textSecondary} style={styles.colHead}>GRUPOS</T>
+              <FlatList
+                data={allGroups}
+                keyExtractor={(g) => g.id}
+                renderItem={({ item, index: i }) => (
+                  <Pressable hasTVPreferredFocus={listGroupId ? item.id === listGroupId : i === 0} onPress={() => void pickListGroup(item)}
+                    style={({ focused: f }) => [styles.gRow, f && styles.focus]}>
+                    {({ focused: f }) => (
+                      <>
+                        <T kind="label" weight="semibold" lines={1} style={{ flex: 1 }} color={f ? colors.onAccent : colors.text}>{item.name}</T>
+                        <T kind="caption" color={f ? colors.onAccent : colors.textTertiary}>{item.count}</T>
+                      </>
+                    )}
+                  </Pressable>
+                )}
+              />
+            </View>
+          )}
         </View>
       )}
 
       {full && channel && layer === 'menu' && (
-        <View style={styles.menu}>
-          <T kind="body" weight="bold" style={{ marginBottom: 6 }}>{channel.name}</T>
-          {menuItems(channel, true).map((m, i) => (
-            <Pressable key={m.label} hasTVPreferredFocus={i === 0} onPress={m.run} style={({ focused: f }) => [styles.mRow, f && styles.focus]}>
-              {({ focused: f }) => <T kind="label" weight="semibold" color={f ? colors.onAccent : colors.text}>{m.label}</T>}
-            </Pressable>
-          ))}
+        <View style={styles.leftPanel}>
+          <T kind="body" weight="bold" lines={1} style={{ marginBottom: 6 }}>{channel.name}</T>
+          {menuItems(channel, true).map((m, i) => <MenuRow key={m.label} label={m.label} run={m.run} first={i === 0} />)}
         </View>
       )}
 
       {full && layer === 'tracks' && tracks && (
-        <View style={styles.menu}>
+        <View style={styles.leftPanel}>
           <T kind="body" weight="bold" style={{ marginBottom: 6 }}>{tracks.kind === 'audio' ? 'Audio' : 'Subtítulos'}</T>
-          {tracks.kind === 'subs' && (
-            <Pressable hasTVPreferredFocus onPress={() => { video.current?.setSub(null); setLayer('none'); }} style={({ focused: f }) => [styles.mRow, f && styles.focus]}>
-              {({ focused: f }) => <T kind="label" weight="semibold" color={f ? colors.onAccent : colors.text}>Sin subtítulos</T>}
-            </Pressable>
-          )}
+          {tracks.kind === 'subs' && <MenuRow first label="Sin subtítulos" run={() => { video.current?.setSub(null); setLayer('none'); }} />}
           {tracks.items.map((t, i) => (
-            <Pressable key={t.id} hasTVPreferredFocus={tracks.kind === 'audio' && i === 0}
-              onPress={() => { if (tracks.kind === 'audio') video.current?.setAudio(t.id); else video.current?.setSub(t.id); setLayer('none'); }}
-              style={({ focused: f }) => [styles.mRow, f && styles.focus]}>
-              {({ focused: f }) => <T kind="label" weight="semibold" color={f ? colors.onAccent : t.selected ? colors.accent : colors.text}>{t.label}{t.selected ? '  ✓' : ''}</T>}
-            </Pressable>
+            <MenuRow key={t.id} first={tracks.kind === 'audio' && i === 0} label={`${t.label}${t.selected ? '  ✓' : ''}`} color={t.selected ? colors.accent : undefined}
+              run={() => { if (tracks.kind === 'audio') video.current?.setAudio(t.id); else video.current?.setSub(t.id); setLayer('none'); }} />
           ))}
           {tracks.items.length === 0 && <T kind="caption" color={colors.textSecondary}>Este canal no tiene {tracks.kind === 'audio' ? 'otras pistas de audio' : 'subtítulos'}.</T>}
         </View>
@@ -733,33 +828,42 @@ export default function TvLive({ extVersion, onSettings }: { extVersion: number;
 
       {/* ===== Menú del canal en la guía ===== */}
       {!full && guideMenu && (
-        <View style={styles.menu}>
-          <T kind="body" weight="bold" style={{ marginBottom: 6 }}>{guideMenu.name}</T>
-          {menuItems(guideMenu, false).map((m, i) => (
-            <Pressable key={m.label} hasTVPreferredFocus={i === 0} onPress={m.run} style={({ focused: f }) => [styles.mRow, f && styles.focus]}>
-              {({ focused: f }) => <T kind="label" weight="semibold" color={f ? colors.onAccent : colors.text}>{m.label}</T>}
-            </Pressable>
-          ))}
+        <View style={styles.leftPanel}>
+          <T kind="body" weight="bold" lines={2} style={{ marginBottom: 6 }}>{guideMenu.name}</T>
+          {menuItems(guideMenu, false).map((m, i) => <MenuRow key={m.label} label={m.label} run={m.run} first={i === 0} />)}
         </View>
       )}
 
       {num ? <View style={styles.num} pointerEvents="none"><T kind="display" weight="bold">{num}</T></View> : null}
-      {toast ? <View style={styles.toast} pointerEvents="none"><T kind="label" weight="bold">{toast}</T></View> : null}
+      {toast ? <View style={styles.toast} pointerEvents="none"><T kind="label" weight="bold" style={{ textAlign: 'center' }}>{toast}</T></View> : null}
     </View>
   );
 }
 
+function MenuRow({ label, run, first, color }: { label: string; run: () => void; first?: boolean; color?: string }) {
+  return (
+    <Pressable hasTVPreferredFocus={first} onPress={run} style={({ focused: f }) => [styles.mRow, f && styles.focus]}>
+      {({ focused: f }) => <T kind="label" weight="semibold" color={f ? colors.onAccent : color ?? colors.text}>{label}</T>}
+    </Pressable>
+  );
+}
+
+const EMPTY = <T kind="label" color={colors.textSecondary} style={{ padding: 12 }}>Este grupo no tiene canales.</T>;
+
 const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   panel: { backgroundColor: colors.panel, borderRadius: radius.md, padding: 4 },
-  gRow: { height: 32, borderRadius: radius.sm, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 1 },
+  rail: { width: 36, height: 36, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
+  railOn: { backgroundColor: colors.raised },
+  gRow: { minHeight: 32, borderRadius: radius.sm, paddingHorizontal: 10, paddingVertical: 4, flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 1 },
   lRow: { height: 42, borderRadius: radius.sm, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 2 },
-  mRow: { height: 34, borderRadius: radius.sm, paddingHorizontal: 12, justifyContent: 'center', marginBottom: 1 },
+  mRow: { minHeight: 34, borderRadius: radius.sm, paddingHorizontal: 12, paddingVertical: 6, justifyContent: 'center', marginBottom: 1 },
   focus: { backgroundColor: colors.accent },
   on: { backgroundColor: colors.raised },
   preview: { backgroundColor: '#000', borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
   previewVideo: { position: 'absolute', borderRadius: radius.md, overflow: 'hidden', backgroundColor: '#000' },
-  chCell: { height: '100%', borderRadius: radius.sm, flexDirection: 'row', alignItems: 'center', gap: 6, paddingRight: 6, backgroundColor: colors.panel, marginRight: 4 },
+  gridRow: { height: TV.rowH, flexDirection: 'row', paddingVertical: 2 },
+  chCell: { width: TV.chanW - 4, height: '100%', borderRadius: radius.sm, flexDirection: 'row', alignItems: 'center', gap: 6, paddingRight: 6, backgroundColor: colors.panel, marginRight: 4 },
   logo: { width: 30, height: 22 },
   cell: { position: 'absolute', top: 0, bottom: 0, borderRadius: 3, backgroundColor: colors.panel, justifyContent: 'center', paddingHorizontal: 6 },
   cellLive: { backgroundColor: colors.raised },
@@ -768,15 +872,14 @@ const styles = StyleSheet.create({
   center: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
   msg: { maxWidth: 560, padding: 14, borderRadius: radius.lg, backgroundColor: colors.overlayPanel },
   banner: { position: 'absolute', left: 24, right: 24, bottom: 20, borderRadius: radius.lg, backgroundColor: colors.overlayPanel, padding: 14, gap: 4 },
-  right: { position: 'absolute', right: 24, top: 24, bottom: 150, width: 300, borderRadius: radius.lg, backgroundColor: colors.overlayPanel, padding: 14, gap: 4 },
+  leftPanel: { position: 'absolute', left: 18, top: 18, width: 300, borderRadius: radius.lg, backgroundColor: colors.overlayPanel, padding: 12, gap: 2 },
   side: { position: 'absolute', left: 18, top: 18, bottom: 18, flexDirection: 'row', gap: 8 },
   col: { borderRadius: radius.lg, backgroundColor: colors.overlayPanel, padding: 6 },
   colHead: { marginLeft: 8, marginBottom: 4 },
-  menu: { position: 'absolute', right: 24, top: 24, width: 300, borderRadius: radius.lg, backgroundColor: colors.overlayPanel, padding: 12 },
   live: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 8, height: 20, borderRadius: radius.pill, backgroundColor: '#FF5A4E33' },
   dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.live },
   bar: { height: 4, borderRadius: 2, backgroundColor: colors.hover, overflow: 'hidden' },
   barFill: { height: 4, backgroundColor: colors.accent },
   num: { position: 'absolute', top: 20, right: 28, paddingHorizontal: 18, paddingVertical: 6, borderRadius: radius.md, backgroundColor: colors.overlayPanel },
-  toast: { position: 'absolute', top: 20, alignSelf: 'center', paddingHorizontal: 16, paddingVertical: 8, borderRadius: radius.pill, backgroundColor: colors.overlayPanel },
+  toast: { position: 'absolute', top: 20, alignSelf: 'center', maxWidth: 600, paddingHorizontal: 16, paddingVertical: 8, borderRadius: radius.pill, backgroundColor: colors.overlayPanel },
 });

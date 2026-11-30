@@ -19,8 +19,9 @@ for (const k of Object.keys(tv)) {
 /** Medidas de la pantalla de TV (en puntos; una TV 1080p mide 960×540). */
 export const TV = {
   pad: 14,
-  headerH: 30,
-  groupsW: 180,
+  railW: 44,
+  headerH: 26,
+  groupsW: 200,
   gap: 10,
   previewW: 304,
   previewH: 171,

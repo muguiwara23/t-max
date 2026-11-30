@@ -7,6 +7,16 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (0.4.0)
+
+- Disposición con casi todo a la izquierda: barra de íconos (TV en vivo, Actualizar, Agregar fuente, Ajustes),
+  listas y grupos con **cada fuente por separado** (se abre y se cierra con OK), y los menús y paneles de pantalla
+  completa salen del lado izquierdo.
+- Más rápida con listas grandes: las filas de la guía se dibujan una sola vez y no se vuelven a dibujar al mover la
+  selección; la guía de un grupo se consulta solo cuando te detienes en él.
+- Arreglado: el ícono de Ajustes (OK lo tomaba la guía); textos que se salían de los menús.
+- Diagnóstico: el detalle (→) muestra el último error de ExoPlayer del canal (para los canales HEVC que no abren).
+
 ## Estado (0.3.0)
 
 - **Una sola pantalla, como las apps de TV conocidas:** grupos a la izquierda, vista previa del canal con los datos del

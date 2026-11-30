@@ -15,7 +15,7 @@ import TvAddSource from './src/TvAddSource';
 import TvLive from './src/TvLive';
 import TvSettings from './src/TvSettings';
 
-export const TV_VERSION = '0.3.1';
+export const TV_VERSION = '0.4.0';
 
 type Fatal = { message: string; stack?: string };
 

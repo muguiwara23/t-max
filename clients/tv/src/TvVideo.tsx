@@ -18,6 +18,8 @@ export interface TvVideoStatus {
   state: 'loading' | 'playing' | 'paused' | 'error';
   message?: string;
   info?: string;
+  /** Último error de ExoPlayer en este canal (para diagnosticar, p. ej. canales HEVC). */
+  exoError?: string;
 }
 
 export interface Track { id: string; label: string; selected: boolean }
@@ -113,18 +115,18 @@ const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, eng
     // En automático se cambia a mpv solo si el canal nunca arrancó con ExoPlayer; si ya se estaba
     // viendo y se cortó o se congeló, se reconecta con ExoPlayer.
     if (engine === 'auto' && !played.current) {
-      statusRef.current?.({ engine: 'exo', state: 'loading', message: `ExoPlayer no pudo (${message}). Probando con mpv…` });
+      statusRef.current?.({ engine: 'exo', state: 'loading', message: 'ExoPlayer no pudo abrir el canal. Probando con mpv…', exoError: message });
       player.pause();
       setActive('mpv');
       return;
     }
     if (retries.current < 5) {
       retries.current += 1;
-      statusRef.current?.({ engine: 'exo', state: 'loading', message: `Reconectando (${retries.current}/5)…` });
+      statusRef.current?.({ engine: 'exo', state: 'loading', message: `Reconectando (${retries.current}/5)…`, exoError: message });
       setTimeout(() => void loadExo(), 1500);
       return;
     }
-    statusRef.current?.({ engine: 'exo', state: 'error', message: `No se pudo abrir con ExoPlayer: ${message}` });
+    statusRef.current?.({ engine: 'exo', state: 'error', message: 'No se pudo abrir el canal con ExoPlayer.', exoError: message });
   };
 
   useEffect(() => {
