@@ -13,9 +13,11 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
   programa arriba y la guía por horas abajo. OK en un canal = se ve en la vista previa; OK otra vez = pantalla completa.
   Atrás en pantalla completa = regresa a la guía y el video sigue en la vista previa. Al abrir la app vuelve el último canal.
 - **Control remoto leído directo de Android** (`MainActivity.dispatchKeyEvent` → `modules/tmax-tv`, plugin `plugins/tv-keys.js`).
-  En pantalla completa: OK o ← = lista de canales (← otra vez = grupos) · → = info · mantener OK o Menú = menú rápido ·
-  ↑/↓ y CH± = cambiar canal · números = ir al canal · Atrás = cerrar / volver a la guía. En la guía: mantener OK o Menú =
-  menú del canal; Atrás dos veces = salir. La info técnica (→) muestra la última tecla recibida.
+  En pantalla completa (0.3.1): OK o Menú = información del programa y ajustes del canal · ← = lista de canales,
+  ← otra vez = grupos · → = detalle del programa y del video · ↑/↓ y CH± = cambiar canal · números = ir al canal ·
+  Atrás = cerrar / volver a la guía. En la guía: OK = ver en la vista previa (otra vez = pantalla completa) ·
+  mantener OK o Menú = menú del canal · Atrás dos veces = salir. En la guía la app solo se queda con OK cuando hay un
+  canal seleccionado (para distinguir OK de mantener OK). La info técnica (→) muestra la última tecla recibida.
 - **Video:** ExoPlayer (expo-video) con un parche (`patches/`, aplicado por `patch-package` y compilado desde código con
   `expo.autolinking.android.buildFromSource`) que arranca canales sin cuadros IDR, corta conexiones muertas y reconecta si
   el video se congela; valores tomados de ARVIO (Apache-2.0, ver `AVISOS-DE-TERCEROS.md`). mpv queda de respaldo.

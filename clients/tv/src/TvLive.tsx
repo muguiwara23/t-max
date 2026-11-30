@@ -5,8 +5,9 @@
 //   - OK en un canal = se reproduce en la vista previa. OK otra vez en el mismo canal = pantalla completa.
 //   - Mantener OK o Menú = menú del canal. CH± = cambiar el canal de la vista previa.
 //  Pantalla completa (el mismo video crece, no se vuelve a cargar):
-//   - OK o ← = lista de canales (← otra vez = grupos) · → = info del programa
-//   - Mantener OK o Menú = menú rápido · ↑/↓ y CH± = cambiar canal · números = ir al canal
+//   - OK (o Menú) = información del programa y ajustes del canal
+//   - ← = lista de canales, ← otra vez = grupos · → = detalle del programa y del video
+//   - ↑/↓ y CH± = cambiar canal · números = ir al canal
 //   - Atrás = cerrar lo abierto; sin nada abierto, vuelve a la guía y el video sigue en la vista previa.
 import * as IntentLauncher from 'expo-intent-launcher';
 import { useKeepAwake } from 'expo-keep-awake';
@@ -22,6 +23,7 @@ import { refreshSource } from '@shared/data/sync';
 import { colors, radius } from '@shared/theme';
 import { T } from '@shared/ui/kit';
 
+import { TmaxTv } from '../modules/tmax-tv';
 import { lastKey, makeHold, setCapture, useRemote, type RemoteEvent } from './remote';
 import TvAddSource from './TvAddSource';
 import { TV } from './tvTheme';
@@ -77,7 +79,7 @@ export default function TvLive({ extVersion, onSettings }: { extVersion: number;
   const groupTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const infoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const numTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const longAt = useRef(0);
+  const [onRow, setOnRow] = useState(false);
   const backAt = useRef(0);
   const prevIndex = useRef<number | null>(null);
   const restored = useRef(false);
@@ -97,7 +99,7 @@ export default function TvLive({ extVersion, onSettings }: { extVersion: number;
     return () => {
       off();
       clearInterval(t);
-      setCapture(false);
+      setCapture('none');
     };
   }, []);
 
@@ -175,10 +177,14 @@ export default function TvLive({ extVersion, onSettings }: { extVersion: number;
     programmesFor(listChannels.slice(0, 1500), t - 4 * 3600000, t + 3600000).then(setListProgs).catch(() => {});
   }, [full, layer === 'list' || layer === 'groups', listChannels]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Las flechas y OK son de la app solo con el video a pantalla completa y sin listas abiertas.
+  // Qué teclas son solo de la app:
+  //  - pantalla completa sin listas ni menús: flechas y OK;
+  //  - guía con un canal seleccionado: solo OK (para distinguir OK de "mantener OK");
+  //  - lo demás (grupos, botones, listas, menús): ninguna, las maneja Android.
   useEffect(() => {
-    setCapture(full && (layer === 'none' || layer === 'info' || layer === 'details'));
-  }, [full, layer]);
+    if (full) setCapture(layer === 'none' || layer === 'info' || layer === 'details' ? 'all' : 'none');
+    else setCapture(onRow && !guideMenu ? 'select' : 'none');
+  }, [full, layer, onRow, guideMenu]);
 
   // ---------- acciones ----------
   const flash = (msg: string) => {
@@ -245,7 +251,6 @@ export default function TvLive({ extVersion, onSettings }: { extVersion: number;
   };
 
   const onRowPress = (item: ChannelItem, i: number) => {
-    if (Date.now() - longAt.current < 1500) return; // venía de "mantener OK"
     if (channel && channel.key === item.key) enterFull();
     else play(channels, i, group?.id ?? null);
   };
@@ -301,14 +306,19 @@ export default function TvLive({ extVersion, onSettings }: { extVersion: number;
   };
 
   // ---------- control remoto ----------
-  const act = useRef({ openList, showLong: () => {}, guideLong: () => {} });
-  act.current.openList = openList;
-  act.current.showLong = () => setLayer('menu');
+  const act = useRef({ fullOk: () => {}, guideOk: () => {}, guideLong: () => {} });
+  act.current.fullOk = () => setLayer('menu');
+  act.current.guideOk = () => {
+    if (!focused) return;
+    const i = channels.findIndex((c) => c.key === focused.key);
+    if (i >= 0) onRowPress(focused, i);
+  };
   act.current.guideLong = () => {
     if (focused) setGuideMenu(focused);
   };
-  const holdFull = useMemo(() => makeHold(() => act.current.openList(), () => act.current.showLong()), []);
-  const holdGuide = useMemo(() => makeHold(() => {}, () => act.current.guideLong(), () => (longAt.current = Date.now())), []);
+  // OK y "mantener OK" se deciden al soltar la tecla.
+  const holdFull = useMemo(() => makeHold(() => act.current.fullOk(), () => act.current.fullOk()), []);
+  const holdGuide = useMemo(() => makeHold(() => act.current.guideOk(), () => act.current.guideLong()), []);
 
   useRemote((e: RemoteEvent) => {
     const first = e.action === 'down' && e.repeat === 0;
@@ -327,7 +337,9 @@ export default function TvLive({ extVersion, onSettings }: { extVersion: number;
 
     if (!full) {
       if (guideMenu) return;
-      if (e.key === 'select') holdGuide(e);
+      if (e.key === 'select') {
+        if (onRow) holdGuide(e); // en grupos y botones, OK lo maneja Android
+      }
       else if (!first) return;
       else if (e.key === 'menu' && focused) setGuideMenu(focused);
       else if (e.key === 'chUp') zap(1);
@@ -527,8 +539,13 @@ export default function TvLive({ extVersion, onSettings }: { extVersion: number;
                   return (
                     <Pressable
                       hasTVPreferredFocus={focusKey ? item.key === focusKey : index === 0}
-                      onFocus={() => setFocused(item)}
-                      onPress={() => onRowPress(item, index)}
+                      onFocus={() => {
+                        setFocused(item);
+                        setOnRow(true);
+                      }}
+                      onBlur={() => setOnRow(false)}
+                      // Con el módulo nativo, OK / mantener OK en un canal se manejan arriba (useRemote).
+                      onPress={() => { if (!TmaxTv) onRowPress(item, index); }}
                       style={{ height: TV.rowH, flexDirection: 'row', paddingVertical: 2 }}>
                       {({ focused: f }) => (
                         <>
@@ -584,7 +601,7 @@ export default function TvLive({ extVersion, onSettings }: { extVersion: number;
       )}
 
       {/* ===== Capas de pantalla completa ===== */}
-      {full && channel && (layer === 'info' || layer === 'details') && (
+      {full && channel && (layer === 'info' || layer === 'details' || layer === 'menu') && (
         <View style={styles.banner} pointerEvents="none">
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
             <T kind="title" weight="bold" style={{ flex: 1 }} lines={1}>{channel.number ?? ''}  {channel.name}{isFav(channel) ? '  ★' : ''}</T>
@@ -604,7 +621,7 @@ export default function TvLive({ extVersion, onSettings }: { extVersion: number;
             <T kind="caption" color={colors.textSecondary}>Sin información de guía</T>
           )}
           {next[0] ? <T kind="caption" color={colors.textSecondary} lines={1}>Después · {hhmm(next[0].start)}  {next[0].title}</T> : null}
-          <T kind="caption" color={colors.textTertiary}>{status?.info ?? ''}   ·   OK = canales · Mantener OK = menú · → info · Atrás = guía</T>
+          <T kind="caption" color={colors.textTertiary}>{status?.info ?? ''}   ·   OK = info y ajustes · ← canales (otra vez = grupos) · → programa · Atrás = guía</T>
         </View>
       )}
 

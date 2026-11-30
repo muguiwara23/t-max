@@ -22,9 +22,12 @@ object TmaxKeys {
   @Volatile
   var module: TmaxTvModule? = null
 
-  /** true = la app (reproductor a pantalla completa) se queda con las flechas y OK. */
+  /**
+   * Qué teclas se queda la app (no siguen a Android):
+   * 0 = ninguna · 1 = solo OK (en la guía, para distinguir OK de "mantener OK") · 2 = flechas y OK (pantalla completa).
+   */
   @Volatile
-  var capture: Boolean = false
+  var capture: Int = 0
 
   private val names: Map<Int, String> = mapOf(
     KeyEvent.KEYCODE_DPAD_UP to "up",
@@ -72,7 +75,7 @@ object TmaxKeys {
       Log.w("TmaxTv", "No se pudo avisar la tecla", e)
       return false
     }
-    return capture || name[0].isDigit()
+    return capture == 2 || (capture == 1 && name == "select") || name[0].isDigit()
   }
 }
 
@@ -110,7 +113,7 @@ class TmaxTvModule : Module() {
 
     Function("stopServer") { stopServer() }
 
-    Function("setCapture") { on: Boolean -> TmaxKeys.capture = on }
+    Function("setCapture") { mode: Int -> TmaxKeys.capture = mode }
   }
 
   private fun localIp(): String {

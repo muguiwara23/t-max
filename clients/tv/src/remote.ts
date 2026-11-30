@@ -21,10 +21,13 @@ export interface RemoteEvent {
 /** La última tecla recibida, para la información técnica. */
 export let lastKey = '';
 
-/** Con `true`, las flechas y OK son solo de la app (no mueven la selección de Android). */
-export function setCapture(on: boolean): void {
+/**
+ * Qué teclas son solo de la app: 'none' · 'select' (solo OK; en la guía, para distinguir OK de
+ * "mantener OK") · 'all' (flechas y OK; pantalla completa, para que no muevan la selección de Android).
+ */
+export function setCapture(mode: 'none' | 'select' | 'all'): void {
   try {
-    TmaxTv?.setCapture(on);
+    TmaxTv?.setCapture(mode === 'all' ? 2 : mode === 'select' ? 1 : 0);
   } catch {
     // sin módulo nativo: no hay nada que capturar
   }

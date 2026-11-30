@@ -8,7 +8,7 @@ interface TmaxTvNative {
   startServer(port: number, pin: string, html: string): boolean;
   setPage(html: string): void;
   stopServer(): void;
-  setCapture(on: boolean): void;
+  setCapture(mode: number): void;
   addListener(event: 'onKey', cb: (e: KeyEventNative) => void): Sub;
   addListener(event: 'onPhoneForm', cb: (e: Record<string, string>) => void): Sub;
 }
