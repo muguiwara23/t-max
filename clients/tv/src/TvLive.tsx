@@ -100,7 +100,11 @@ function RailButton({ icon, label, active, onPress, onFocus }: { icon: IconName;
   );
 }
 
-export default function TvLive({ extVersion, onSettings }: { extVersion: number; onSettings: () => void }) {
+export default function TvLive({ extVersion, onSettings, phone }: {
+  extVersion: number;
+  onSettings: () => void;
+  phone: { ok: boolean; ip: string; pin: string };
+}) {
   useKeepAwake();
   const { width: W } = Dimensions.get('window');
   const rightW = W - TV.pad * 2 - TV.railW - TV.groupsW - TV.gap * 2;
@@ -470,6 +474,10 @@ export default function TvLive({ extVersion, onSettings }: { extVersion: number;
   // ---------- Atrás ----------
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (adding) {
+        setAdding(false);
+        return true;
+      }
       if (guideMenu) {
         setGuideMenu(null);
         return true;
@@ -526,10 +534,11 @@ export default function TvLive({ extVersion, onSettings }: { extVersion: number;
 
   // ---------- pantalla ----------
   if (sources === null) return null;
-  if (sources.length === 0 || adding) {
+  // La app siempre arranca completa; agregar una lista es una opción, no un paso obligatorio.
+  if (adding) {
     return (
       <View style={{ flex: 1, padding: TV.pad * 2 }}>
-        <TvAddSource canCancel={sources.length > 0} onCancel={() => setAdding(false)} onSaved={() => { setAdding(false); setVersion((v) => v + 1); }} />
+        <TvAddSource canCancel onCancel={() => setAdding(false)} onSaved={() => { setAdding(false); setVersion((v) => v + 1); }} />
       </View>
     );
   }
@@ -682,7 +691,25 @@ export default function TvLive({ extVersion, onSettings }: { extVersion: number;
               initialNumToRender={12}
               maxToRenderPerBatch={8}
               windowSize={5}
-              ListEmptyComponent={EMPTY}
+              ListEmptyComponent={sources.length === 0 ? (
+                <View style={styles.welcome}>
+                  <T kind="title" weight="bold">Todavía no hay listas</T>
+                  <T kind="label" color={colors.textSecondary}>Agrega una lista Xtream, M3U o Stalker cuando quieras:</T>
+                  {phone.ok && phone.ip ? (
+                    <T kind="label" color={colors.textSecondary}>
+                      Desde el celular (mismo Wi-Fi): abre <T kind="label" weight="bold" color={colors.accent}>http://{phone.ip}:8888</T>  ·  PIN <T kind="label" weight="bold" color={colors.text}>{phone.pin}</T>
+                    </T>
+                  ) : null}
+                  <View style={{ flexDirection: 'row', gap: 10, marginTop: 6 }}>
+                    <Pressable hasTVPreferredFocus onFocus={() => railFocus('Agregar lista con el control')} onPress={() => setAdding(true)} style={({ focused: f }) => [styles.wBtn, f && styles.focus]}>
+                      {({ focused: f }) => <T kind="label" weight="bold" color={f ? colors.onAccent : colors.text}>Agregar con el control</T>}
+                    </Pressable>
+                    <Pressable onFocus={() => railFocus('Ajustes')} onPress={onSettings} style={({ focused: f }) => [styles.wBtn, f && styles.focus]}>
+                      {({ focused: f }) => <T kind="label" weight="bold" color={f ? colors.onAccent : colors.text}>Ajustes</T>}
+                    </Pressable>
+                  </View>
+                </View>
+              ) : EMPTY}
             />
             {nowX > TV.chanW && <View pointerEvents="none" style={[styles.nowLine, { left: nowX, top: TV.timeH - 4 }]} />}
           </View>
@@ -872,6 +899,8 @@ const styles = StyleSheet.create({
   center: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
   msg: { maxWidth: 560, padding: 14, borderRadius: radius.lg, backgroundColor: colors.overlayPanel },
   banner: { position: 'absolute', left: 24, right: 24, bottom: 20, borderRadius: radius.lg, backgroundColor: colors.overlayPanel, padding: 14, gap: 4 },
+  welcome: { margin: 8, padding: 18, gap: 6, borderRadius: radius.lg, backgroundColor: colors.panel },
+  wBtn: { height: 32, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: colors.raised, justifyContent: 'center' },
   leftPanel: { position: 'absolute', left: 18, top: 18, width: 300, borderRadius: radius.lg, backgroundColor: colors.overlayPanel, padding: 12, gap: 2 },
   side: { position: 'absolute', left: 18, top: 18, bottom: 18, flexDirection: 'row', gap: 8 },
   col: { borderRadius: radius.lg, backgroundColor: colors.overlayPanel, padding: 6 },

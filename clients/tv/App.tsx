@@ -15,7 +15,7 @@ import TvAddSource from './src/TvAddSource';
 import TvLive from './src/TvLive';
 import TvSettings from './src/TvSettings';
 
-export const TV_VERSION = '0.4.0';
+export const TV_VERSION = '0.4.1';
 
 type Fatal = { message: string; stack?: string };
 
@@ -121,7 +121,7 @@ export default function App() {
       <StatusBar hidden />
       {screen === 'home' && (
         <Boundary step="TV en vivo">
-          <TvLive extVersion={dataVersion} onSettings={() => setScreen('settings')} />
+          <TvLive extVersion={dataVersion} phone={phone} onSettings={() => setScreen('settings')} />
         </Boundary>
       )}
       {screen === 'settings' && (
