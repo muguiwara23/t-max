@@ -2,14 +2,14 @@
   "expo": {
     "name": "T-Max TV",
     "slug": "t-max-tv",
-    "version": "0.8.0",
+    "version": "0.8.1",
     "orientation": "landscape",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
     "backgroundColor": "#0A0B0D",
     "android": {
       "package": "com.muguiwara23.tmax.tv",
-      "versionCode": 14,
+      "versionCode": 15,
       "adaptiveIcon": {
         "foregroundImage": "./assets/icon.png",
         "backgroundColor": "#0A0B0D"

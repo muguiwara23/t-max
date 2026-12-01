@@ -169,6 +169,29 @@ const num = (v: unknown): number | undefined => {
 
 const clean = (s: unknown): string => (typeof s === 'string' ? s.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim() : '');
 
+/** Un programa de la guía corta del portal (get_short_epg). Horas en milisegundos. */
+export interface StalkerEpgItem {
+  start: number;
+  end: number;
+  title: string;
+  description: string | null;
+}
+
+/** Guía corta de un canal: lo que pasa ahora y lo que sigue (los portales sin guía XMLTV la traen así). */
+export function parseStalkerShortEpg(json: unknown): StalkerEpgItem[] {
+  const list = js(json);
+  const out: StalkerEpgItem[] = [];
+  for (const raw of Array.isArray(list) ? list : []) {
+    const o = obj(raw);
+    const start = toInt(o.start_timestamp);
+    const end = toInt(o.stop_timestamp);
+    const title = toStr(o.name);
+    if (!start || !end || end <= start || !title) continue;
+    out.push({ start: start * 1000, end: end * 1000, title, description: toStr(o.descr) || null });
+  }
+  return out.sort((a, b) => a.start - b.start);
+}
+
 export class StalkerClient {
   private readonly http: HttpClient;
   private readonly cfg: StalkerConfig;
@@ -349,6 +372,11 @@ export class StalkerClient {
    * Resuelve la URL real (suele caducar: pedirla justo antes de reproducir).
    * Si el token ya no sirve (otro handshake con la misma MAC, sesión vencida), se renueva y se reintenta una vez.
    */
+  /** Guía corta de un canal (ahora y lo que sigue). */
+  async shortEpg(channelId: string, size = 10): Promise<StalkerEpgItem[]> {
+    return parseStalkerShortEpg(await this.call({ type: 'itv', action: 'get_short_epg', ch_id: channelId, size: String(size) }));
+  }
+
   async createLink(cmd: string, opts: { forceNewToken?: boolean } = {}): Promise<{ url: string; headers: Record<string, string> }> {
     if (opts.forceNewToken) this.resetToken();
     const attempt = async (): Promise<string | null> => {

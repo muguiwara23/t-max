@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AppError } from '../src/errors.ts';
 import { redact, redactHeaders } from '../src/redact.ts';
-import { parseStalkerChannels, resolveStalkerApi, StalkerClient, stalkerHeaders, stripCmd } from '../src/stalker.ts';
+import { parseStalkerChannels, parseStalkerShortEpg, resolveStalkerApi, StalkerClient, stalkerHeaders, stripCmd } from '../src/stalker.ts';
 import { fakeHttp, fixtureJson, query } from './helpers.ts';
 
 const cfg = { portalUrl: 'http://stalker.example.test/stalker_portal/c/', mac: '00:1A:79:00:00:00', timezone: 'America/Mexico_City', lang: 'es' };
@@ -231,4 +231,20 @@ test('Stalker: bloqueo y conflicto de aparato con el texto del portal; "Authoriz
   await assert.rejects(new StalkerClient(blocked, cfg).genres(), (e: unknown) => e instanceof AppError && /otro aparato/.test(e.message));
   const plain = fakeHttp((req) => (query(req.url).action === 'handshake' ? { body: 'Authorization failed.' } : undefined));
   await assert.rejects(new StalkerClient(plain, cfg).genres(), (e: unknown) => e instanceof AppError && e.code === 'AUTH_INVALID');
+});
+
+test('parseStalkerShortEpg: guía corta del portal (datos inventados)', () => {
+  const r = parseStalkerShortEpg({
+    js: [
+      { id: '2', name: 'Noticias de la noche', descr: 'Resumen', start_timestamp: '1800003600', stop_timestamp: '1800007200' },
+      { id: '1', name: 'Película', descr: '', start_timestamp: 1800000000, stop_timestamp: 1800003600 },
+      { id: '3', name: '', start_timestamp: 1800007200, stop_timestamp: 1800010800 },
+      { id: '4', name: 'Sin fin', start_timestamp: 1800010800, stop_timestamp: 0 },
+    ],
+  });
+  assert.equal(r.length, 2);
+  assert.deepEqual(r[0], { start: 1800000000000, end: 1800003600000, title: 'Película', description: null });
+  assert.equal(r[1]!.title, 'Noticias de la noche');
+  assert.equal(r[1]!.description, 'Resumen');
+  assert.deepEqual(parseStalkerShortEpg({ js: null }), []);
 });

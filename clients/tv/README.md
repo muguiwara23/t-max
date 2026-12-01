@@ -7,6 +7,13 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (0.8.1)
+
+- Guía de canales **Stalker** sin XMLTV: se pide al portal la guía corta (`get_short_epg`, `StalkerClient.shortEpg`) de
+  los canales que se ven en pantalla, de uno en uno, y se guarda 20 min en memoria (`src/stalkerEpg.ts`).
+- Pantalla completa: los grupos (← otra vez) salen a la izquierda de los canales; paneles más opacos.
+- Más fluida: la columna de grupos ya no se vuelve a dibujar al moverse por la guía.
+
 ## Estado (0.8.0)
 
 - **Programación de un canal** (→ sobre un canal en la guía): programas pasados, el de ahora y lo que sigue (24 h).
