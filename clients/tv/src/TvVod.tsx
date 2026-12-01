@@ -25,7 +25,7 @@ const CAT_W = 180;
 type Entry = { kind: 'header'; name: string } | { kind: 'cat'; id: string; name: string; count: number | null };
 
 export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'series'; nav: Nav; extVersion: number }) {
-  const { width: W } = Dimensions.get('window');
+  const { width: W, height: H } = Dimensions.get('window');
   const areaW = W - TV.pad * 2 - TV.railW - CAT_W - TV.gap * 2;
   const cols = 6;
   const posterW = Math.floor((areaW - (cols - 1) * 12) / cols);
@@ -185,7 +185,7 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
           </View>
           <FlatList
             key={`${cols}`}
-            style={{ flex: 1, marginTop: TV.gap }}
+            style={{ height: H - TV.pad * 2 - TV.headerH - TV.gap, marginTop: TV.gap }} // altura fija (con flex no se dibujaba)
             data={data}
             numColumns={cols}
             columnWrapperStyle={{ gap: 12 }}
@@ -337,7 +337,7 @@ export function SeriesDetail({ item, onPlay, onChanged }: { item: VodItem; onPla
           </ScrollView>
         ) : null}
         <FlatList
-          style={{ flex: 1 }}
+          style={{ height: Math.max(140, Dimensions.get('window').height - 64 - 210) }}
           data={list}
           keyExtractor={(e) => e.sourceItemId}
           renderItem={({ item: e }) => {

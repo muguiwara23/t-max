@@ -15,7 +15,8 @@ import TvAddSource from './src/TvAddSource';
 import TvLive from './src/TvLive';
 import TvVod from './src/TvVod';
 import TvSearch from './src/TvSearch';
-import type { ChannelItem } from '@shared/data/queries';
+import { getChannelByKey, type ChannelItem } from '@shared/data/queries';
+import { listReminders, type Reminder } from '@shared/data/reminders';
 import { loadTvPrefs } from './src/tvPrefs';
 import type { Nav, Section } from './src/ui';
 import { invalidatePlaybackCache } from '@shared/data/playback';
@@ -64,6 +65,7 @@ export default function App() {
   const section = useRef<Section>('live'); // a dónde regresar desde Ajustes o "agregar lista"
   const [busy, setBusy] = useState<string | null>(null);
   const [watch, setWatch] = useState<ChannelItem | null>(null);
+  const [alarm, setAlarm] = useState<Reminder | null>(null);
   const [dataVersion, setDataVersion] = useState(0);
   const [phone, setPhone] = useState({ ok: false, ip: '', pin: '' });
   const [notice, setNotice] = useState<string | null>(null);
@@ -135,6 +137,33 @@ export default function App() {
   useEffect(() => {
     if (update) setCapture('none'); // que OK llegue a los botones del aviso
   }, [update]);
+
+  // Recordatorios de la guía: cuando empieza el programa, la TV avisa (si la app está abierta).
+  useEffect(() => {
+    if (!dbReady) return;
+    const shown = new Set<string>();
+    const tick = async () => {
+      const t = Date.now();
+      const due = (await listReminders(false)).find((x) => x.start <= t + 60000 && x.start > t - 10 * 60000 && !shown.has(x.id));
+      if (due) {
+        shown.add(due.id);
+        setCapture('none');
+        setAlarm(due);
+      }
+    };
+    void tick().catch(() => {});
+    const every = setInterval(() => void tick().catch(() => {}), 30000);
+    return () => clearInterval(every);
+  }, [dbReady]);
+
+  const watchAlarm = async () => {
+    const a = alarm;
+    setAlarm(null);
+    if (!a) return;
+    const ch = await getChannelByKey(a.channel_key).catch(() => null);
+    if (ch) nav.watch(ch);
+    else setNotice('Ese canal ya no está en tus listas.');
+  };
 
   const checkNow = async () => {
     setNotice('Buscando actualización…');
@@ -277,6 +306,25 @@ export default function App() {
       {busy && screen !== 'live' && (
         <View style={styles.notice} pointerEvents="none">
           <Text style={{ color: colors.text, fontSize: 14, fontFamily: 'Manrope_600SemiBold' }}>{busy}</Text>
+        </View>
+      )}
+      {alarm && (
+        <View style={styles.dialogWrap}>
+          <View style={styles.dialog}>
+            <Text style={{ color: colors.accent, fontSize: 14, fontFamily: 'Manrope_700Bold' }}>RECORDATORIO</Text>
+            <Text style={{ color: colors.text, fontSize: 20, fontFamily: 'Manrope_700Bold' }}>{alarm.title}</Text>
+            <Text style={{ color: colors.textSecondary, fontSize: 14, fontFamily: 'Manrope_500Medium' }}>
+              {alarm.start > Date.now() ? 'Está por empezar' : 'Ya empezó'} en {alarm.channel_name}.
+            </Text>
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 6 }}>
+              <Pressable hasTVPreferredFocus onPress={() => void watchAlarm()} style={({ focused }) => [styles.dBtn, focused && styles.dBtnFocus]}>
+                {({ focused }) => <Text style={{ color: focused ? colors.onAccent : colors.text, fontSize: 14, fontFamily: 'Manrope_700Bold' }}>Verlo ahora</Text>}
+              </Pressable>
+              <Pressable onPress={() => setAlarm(null)} style={({ focused }) => [styles.dBtn, focused && styles.dBtnFocus]}>
+                {({ focused }) => <Text style={{ color: focused ? colors.onAccent : colors.text, fontSize: 14, fontFamily: 'Manrope_700Bold' }}>Cerrar</Text>}
+              </Pressable>
+            </View>
+          </View>
         </View>
       )}
       {update && (

@@ -7,6 +7,14 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (0.8.0)
+
+- **Programación de un canal** (→ sobre un canal en la guía): programas pasados, el de ahora y lo que sigue (24 h).
+  OK en uno de ahora = verlo · en uno que sigue = recordatorio (la TV avisa al empezar, con la app abierta) ·
+  en uno pasado = verlo, si el canal lo guarda (catch-up; por ahora listas Xtream, `src/catchup.ts`).
+- Arreglado: la lista de canales de pantalla completa salía vacía (las listas usan altura fija; con `flex` no se
+  dibujaban en la TV). Mismo arreglo en Películas/Series.
+
 ## Estado (0.7.0)
 
 - **Se actualiza desde la TV** (0.6): el flujo publica el `.apk` y el aviso `tv-latest`; Ajustes → Buscar actualización.

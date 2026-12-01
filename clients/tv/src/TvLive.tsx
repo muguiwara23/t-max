@@ -19,7 +19,8 @@ import { BackHandler, Dimensions, FlatList, Image, Pressable, ScrollView, StyleS
 
 import { getSetting, setSetting } from '@shared/data/db';
 import { hhmm, type ProgrammeRow } from '@shared/data/mapping';
-import { resolvePlayback } from '@shared/data/playback';
+import { resolvePlayback, type PlaybackTarget } from '@shared/data/playback';
+import { addReminder, reminderId, reminderKeys, removeReminder } from '@shared/data/reminders';
 import { channelsIn, listGroups, markWatched, programmesFor, saveChannelOrder, saveManualOrder, setChannelHidden, setGroupHidden, setGroupSortMode, toggleFavorite, type ChannelItem, type GroupItem, type SourceSection } from '@shared/data/queries';
 import { listSources, type Source } from '@shared/data/sources';
 import { colors, radius } from '@shared/theme';
@@ -27,6 +28,7 @@ import Icon from '@shared/ui/Icon';
 import { T } from '@shared/ui/kit';
 
 import { TmaxTv } from '../modules/tmax-tv';
+import { canCatchup, catchupTarget } from './catchup';
 import { lastKey, makeHold, setCapture, useRemote, type RemoteEvent } from './remote';
 import { TV } from './tvTheme';
 import { TvRail, type Nav } from './ui';
@@ -100,7 +102,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   busy: string | null;
 }) {
   useKeepAwake();
-  const { width: W } = Dimensions.get('window');
+  const { width: W, height: H } = Dimensions.get('window');
   const rightW = W - TV.pad * 2 - TV.railW - TV.groupsW - TV.gap * 2;
   const lineW = rightW - TV.chanW;
 
@@ -123,6 +125,11 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   const [layer, setLayer] = useState<Layer>('none');
   const [guideMenu, setGuideMenu] = useState<ChannelItem | null>(null);
   const [groupMenu, setGroupMenu] = useState<GroupItem | null>(null);
+  // Programación de un canal (→ en la guía): pasados (si el canal los guarda), ahora y lo que sigue.
+  const [progCh, setProgCh] = useState<ChannelItem | null>(null);
+  const [progList, setProgList] = useState<ProgrammeRow[] | null>(null);
+  const [remKeys, setRemKeys] = useState<Set<string>>(new Set());
+  const [catchup, setCatchup] = useState<{ key: string; p: ProgrammeRow; target: PlaybackTarget } | null>(null);
   const [status, setStatus] = useState<TvVideoStatus | null>(null);
   const [exoErr, setExoErr] = useState<string | null>(null);
   const [tech, setTech] = useState<string | null>(null);
@@ -155,14 +162,14 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   // ---------- qué teclas son solo de la app ----------
   //  pantalla completa sin listas ni menús: flechas y OK · guía con un canal seleccionado: solo OK
   //  (para distinguir OK de "mantener OK") · lo demás (íconos, grupos, listas, menús): las maneja Android.
-  const st = useRef({ full, layer, guideMenu, groupMenu });
-  st.current = { full, layer, guideMenu, groupMenu };
+  const st = useRef({ full, layer, guideMenu, groupMenu, progCh });
+  st.current = { full, layer, guideMenu, groupMenu, progCh };
   const applyCapture = useCallback(() => {
     const s = st.current;
     if (s.full) setCapture(s.layer === 'none' || s.layer === 'info' || s.layer === 'details' ? 'all' : 'none');
-    else setCapture((onRow.current || onGroup.current) && !s.guideMenu && !s.groupMenu ? 'select' : 'none');
+    else setCapture((onRow.current || onGroup.current) && !s.guideMenu && !s.groupMenu && !s.progCh ? 'select' : 'none');
   }, []);
-  useEffect(applyCapture, [full, layer, guideMenu, groupMenu, applyCapture]);
+  useEffect(applyCapture, [full, layer, guideMenu, groupMenu, progCh, applyCapture]);
   const leaveRows = useCallback(() => {
     onRow.current = false;
     onGroup.current = null;
@@ -263,6 +270,11 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
       .then((m) => setCurProgs(m.get(channel.key) ?? []))
       .catch(() => setCurProgs([]));
     if (full) showInfo();
+  }, [channel?.key]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Cambiar de canal regresa al vivo.
+  useEffect(() => {
+    if (catchup && catchup.key !== channel?.key) setCatchup(null);
   }, [channel?.key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Un canal elegido en Buscar: se abre directo a pantalla completa.
@@ -380,6 +392,58 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     }
   };
 
+  // ---------- programación, recordatorios y programas pasados ----------
+  const openProgs = async (c: ChannelItem) => {
+    setGuideMenu(null);
+    setProgCh(c);
+    setProgList(null);
+    const t = Date.now();
+    const back = Math.max(2 * 3600000, (c.catchup_days || 0) * 86400000);
+    const [m, keys] = await Promise.all([programmesFor([c], t - back, t + 24 * 3600000).catch(() => new Map()), reminderKeys().catch(() => new Set<string>())]);
+    setProgList(m.get(c.key) ?? []);
+    setRemKeys(keys);
+  };
+
+  const onProg = async (c: ChannelItem, p: ProgrammeRow) => {
+    const t = Date.now();
+    if (p.start > t) {
+      const id = reminderId(c.key, p.start);
+      if (remKeys.has(id)) {
+        await removeReminder(id).catch(() => {});
+        setRemKeys((k) => new Set([...k].filter((x) => x !== id)));
+        flash('Recordatorio quitado');
+      } else {
+        await addReminder(c, p).catch(() => {});
+        setRemKeys((k) => new Set([...k, id]));
+        flash(`Te aviso cuando empiece: ${p.title}`);
+      }
+      return;
+    }
+    const i = channels.findIndex((x) => x.key === c.key);
+    if (p.end > t) {
+      // Lo que pasa ahora: verlo.
+      setProgCh(null);
+      setCatchup(null);
+      if (i >= 0) play(channels, i, group?.id ?? null);
+      enterFull();
+      return;
+    }
+    if (!canCatchup(c, p, t)) {
+      flash(c.catchup_days > 0 ? 'Ese programa ya no está guardado en el servidor' : 'Este canal no guarda programas pasados');
+      return;
+    }
+    flash('Abriendo programa pasado…');
+    try {
+      const target = await catchupTarget(c, p);
+      setProgCh(null);
+      if (i >= 0) play(channels, i, group?.id ?? null);
+      setCatchup({ key: c.key, p, target });
+      enterFull();
+    } catch (e: unknown) {
+      flash(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   // ---------- ocultar y ordenar ----------
   const moveChannel = async (c: ChannelItem, d: number) => {
     const i = channels.findIndex((x) => x.key === c.key);
@@ -482,13 +546,14 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     }
 
     if (!full) {
-      if (guideMenu || groupMenu) return;
+      if (guideMenu || groupMenu || progCh) return;
       if (e.key === 'select') {
         if (onRow.current || onGroup.current) holdGuide(e); // en íconos y encabezados, OK lo maneja Android
         return;
       }
       if (!first) return;
-      if (e.key === 'menu' && onGroup.current) setGroupMenu(onGroup.current);
+      if (e.key === 'right' && onRow.current && focused) void openProgs(focused);
+      else if (e.key === 'menu' && onGroup.current) setGroupMenu(onGroup.current);
       else if (e.key === 'menu' && focused && onRow.current) setGuideMenu(focused);
       else if (e.key === 'chUp') zap(1);
       else if (e.key === 'chDown') zap(-1);
@@ -533,9 +598,10 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   // ---------- Atrás ----------
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (guideMenu || groupMenu) {
+      if (guideMenu || groupMenu || progCh) {
         setGuideMenu(null);
         setGroupMenu(null);
+        setProgCh(null);
         return true;
       }
       if (!full) {
@@ -549,7 +615,10 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
       if (layer === 'tracks') setLayer('menu');
       else if (layer === 'groups') setLayer('list');
       else if (layer === 'list' || layer === 'details' || layer === 'menu') setLayer('none');
-      else exitFull();
+      else if (catchup) {
+        setCatchup(null);
+        flash('De vuelta al vivo');
+      } else exitFull();
       return true;
     });
     return () => sub.remove();
@@ -629,6 +698,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
       : [
           { label: 'Ver en pantalla completa', run: () => { const i = channels.findIndex((x) => x.key === c.key); if (i >= 0) play(channels, i, group?.id ?? null); enterFull(); } },
           { label: isFav(c) ? '★ Quitar de Favoritos' : '☆ Agregar a Favoritos', run: () => void toggleFav(c).then(() => setGuideMenu(null)) },
+          { label: 'Programación (→)', run: () => void openProgs(c) },
           { label: 'Mover arriba', run: () => void moveChannel(c, -1) },
           { label: 'Mover abajo', run: () => void moveChannel(c, 1) },
           { label: 'Ocultar canal', run: () => void hideChannel(c) },
@@ -722,7 +792,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
                   )}
                   {shownNext[0] ? <T kind="caption" color={colors.textTertiary} lines={1}>Después · {hhmm(shownNext[0].start)}  {shownNext[0].title}</T> : null}
                   <T kind="caption" color={colors.textTertiary} lines={1} style={{ marginTop: 'auto' }}>
-                    {channel && shown.key === channel.key ? 'OK = pantalla completa · Mantener OK = menú' : 'OK = seleccionar canal · Mantener OK = menú'}
+                    {channel && shown.key === channel.key ? 'OK = pantalla completa · → programación · Mantener OK = menú' : 'OK = seleccionar canal · → programación · Mantener OK = menú'}
                   </T>
                 </>
               ) : null}
@@ -775,7 +845,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
       {/* ===== Video: el mismo en la vista previa y en pantalla completa ===== */}
       {channel && prefs && (
         <View style={full ? StyleSheet.absoluteFill : [styles.previewVideo, previewRect]} pointerEvents="none">
-          <TvVideo ref={video} channel={channel} engine={prefs.engine} buffer={prefs.buffer} style={StyleSheet.absoluteFill}
+          <TvVideo ref={video} channel={channel} engine={prefs.engine} buffer={prefs.buffer} style={StyleSheet.absoluteFill} override={catchup?.target ?? null}
             onStatus={(s) => { setStatus(s); if (s.exoError) setExoErr(s.exoError); }} />
           {status && (status.state === 'loading' || status.state === 'error') && (
             <View style={styles.center}>
@@ -796,7 +866,10 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
             <View style={styles.live}><View style={styles.dot} /><T kind="caption" weight="bold">EN VIVO</T></View>
             <T kind="title" weight="semibold">{hhmm(now)}</T>
           </View>
-          {cur ? (
+          {catchup ? (
+            <T kind="label" weight="bold" color={colors.accent} lines={1}>PROGRAMA PASADO · {hhmm(catchup.p.start)} – {hhmm(catchup.p.end)}  {catchup.p.title}  ·  Atrás = volver al vivo</T>
+          ) : null}
+          {cur && !catchup ? (
             <>
               <T kind="body" weight="bold" lines={1}>{cur.title}</T>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -866,7 +939,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
           <View style={[styles.col, { width: 320 }]}>
             <T kind="caption" weight="bold" color={colors.textSecondary} style={styles.colHead}>CANALES · ← grupos</T>
             <FlatList
-              style={{ flex: 1 }}
+              style={{ height: H - 76 }} // altura fija: con flex la lista no se dibujaba en la TV
               data={listChannels}
               keyExtractor={chKey}
               initialScrollIndex={listIdx > 3 ? listIdx - 3 : undefined}
@@ -899,7 +972,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
             <View style={[styles.col, { width: 210 }]}>
               <T kind="caption" weight="bold" color={colors.textSecondary} style={styles.colHead}>GRUPOS</T>
               <FlatList
-                style={{ flex: 1 }}
+                style={{ height: H - 76 }} // altura fija: con flex la lista no se dibujaba en la TV
                 data={allGroups}
                 keyExtractor={(g) => g.id}
                 renderItem={({ item, index: i }) => (
@@ -920,6 +993,51 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
       )}
 
       {/* ===== Menú del canal en la guía ===== */}
+      {!full && progCh && (
+        <View style={[styles.leftPanel, { bottom: 18, width: 380 }]}>
+          <T kind="body" weight="bold" lines={1}>{progCh.number ?? ''}  {progCh.name}</T>
+          <T kind="caption" color={colors.textSecondary} style={{ marginBottom: 6 }}>
+            OK: ahora = ver · después = recordatorio{progCh.catchup_days > 0 && progCh.source_type === 'xtream' ? ` · antes = ver programa pasado (${progCh.catchup_days} días)` : ''}
+          </T>
+          {progList === null ? <T kind="caption" color={colors.textSecondary}>Cargando…</T> : progList.length === 0 ? (
+            <T kind="caption" color={colors.textSecondary}>Este canal no tiene guía.</T>
+          ) : (
+            <FlatList
+              style={{ height: H - 100 }}
+              data={progList}
+              keyExtractor={(p) => String(p.start)}
+              initialScrollIndex={Math.max(0, progList.findIndex((p) => p.end > now) - 2)}
+              getItemLayout={(_d, i) => ({ length: 46, offset: 46 * i, index: i })}
+              onScrollToIndexFailed={() => {}}
+              renderItem={({ item: p, index: i }) => {
+                const liveP = p.start <= now && p.end > now;
+                const past = p.end <= now;
+                const rem = remKeys.has(reminderId(progCh.key, p.start));
+                const cu = past && canCatchup(progCh, p, now);
+                const firstLive = progList.findIndex((x) => x.end > now);
+                const day = new Date(p.start).toLocaleDateString('es-MX', { weekday: 'short', day: 'numeric' });
+                return (
+                  <Pressable hasTVPreferredFocus={i === firstLive} onPress={() => void onProg(progCh, p)} style={({ focused: f }) => [styles.pRow, f && styles.focus]}>
+                    {({ focused: f }) => (
+                      <>
+                        <View style={{ width: 62 }}>
+                          <T kind="caption" color={f ? colors.onAccent : colors.textTertiary}>{day}</T>
+                          <T kind="label" weight="bold" color={f ? colors.onAccent : past && !cu ? colors.textTertiary : colors.text}>{hhmm(p.start)}</T>
+                        </View>
+                        <T kind="label" weight={liveP ? 'bold' : 'semibold'} lines={2} style={{ flex: 1 }} color={f ? colors.onAccent : past && !cu ? colors.textTertiary : colors.text}>{p.title}</T>
+                        {liveP ? <T kind="caption" weight="bold" color={f ? colors.onAccent : colors.live}>AHORA</T> : null}
+                        {cu ? <T kind="caption" weight="bold" color={f ? colors.onAccent : colors.accent}>VER</T> : null}
+                        {rem ? <T kind="caption" weight="bold" color={f ? colors.onAccent : colors.accent}>AVISO</T> : null}
+                      </>
+                    )}
+                  </Pressable>
+                );
+              }}
+            />
+          )}
+        </View>
+      )}
+
       {!full && groupMenu && (
         <View style={styles.leftPanel}>
           <T kind="body" weight="bold" lines={2} style={{ marginBottom: 6 }}>Grupo: {groupMenu.name}</T>
@@ -967,6 +1085,7 @@ const styles = StyleSheet.create({
   railOn: { backgroundColor: colors.raised },
   gRow: { minHeight: 32, borderRadius: radius.sm, paddingHorizontal: 10, paddingVertical: 4, flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 1 },
   lRow: { height: 42, borderRadius: radius.sm, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 2 },
+  pRow: { height: 44, borderRadius: radius.sm, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 2 },
   mRow: { minHeight: 34, borderRadius: radius.sm, paddingHorizontal: 12, paddingVertical: 6, justifyContent: 'center', marginBottom: 1 },
   focus: { backgroundColor: colors.accent },
   on: { backgroundColor: colors.raised },

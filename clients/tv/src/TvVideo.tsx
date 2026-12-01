@@ -40,6 +40,8 @@ interface Props {
   buffer: BufferLevel;
   style?: StyleProp<ViewStyle>;
   onStatus?: (s: TvVideoStatus) => void;
+  /** Otro enlace en lugar del canal en vivo (programas pasados). Solo con ExoPlayer. */
+  override?: PlaybackTarget | null;
 }
 
 function codecName(mime: string | null | undefined): string {
@@ -64,7 +66,8 @@ function exoInfo(p: VideoPlayer, format: string): string {
   return parts.join(' · ');
 }
 
-const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, engine, buffer, style, onStatus }, ref) {
+const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, engine: chosen, buffer, style, onStatus, override }, ref) {
+  const engine: Engine = override ? 'exo' : chosen;
   // Motor activo para ESTE canal (en automático puede pasar de exo a mpv).
   const [active, setActive] = useState<'exo' | 'mpv'>(engine === 'mpv' ? 'mpv' : 'exo');
   const target = useRef<PlaybackTarget | null>(null);
@@ -90,14 +93,14 @@ const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, eng
     retries.current = 0;
     played.current = false;
     setActive(engine === 'mpv' ? 'mpv' : 'exo');
-  }, [channel.key, engine]);
+  }, [channel.key, engine, override?.url]);
 
   // ---- ExoPlayer ----
   const loadExo = async () => {
     const my = ++seq.current;
     statusRef.current?.({ engine: 'exo', state: 'loading' });
     try {
-      const t = await resolvePlayback(channel, { forceNewToken: retries.current > 0 });
+      const t = override ?? (await resolvePlayback(channel, { forceNewToken: retries.current > 0 }));
       if (my !== seq.current) return;
       target.current = t;
       await player.replaceAsync({
@@ -159,7 +162,7 @@ const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, eng
       s2.remove();
       s3.remove();
     };
-  }, [active, channel.key]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [active, channel.key, override?.url]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- mpv: aplicar el buffer elegido ----
   useEffect(() => {
