@@ -3,7 +3,7 @@
 import './src/tvTheme'; // tamaños de letra de TV, antes de dibujar nada
 import { Manrope_400Regular, Manrope_500Medium, Manrope_600SemiBold, Manrope_700Bold, useFonts } from '@expo-google-fonts/manrope';
 import { StatusBar } from 'expo-status-bar';
-import { Component, useEffect, useState, type ReactNode } from 'react';
+import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, BackHandler, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { getDb } from '@shared/data/db';
@@ -13,9 +13,14 @@ import { TmaxTv } from './modules/tmax-tv';
 import { handlePhoneForm, makePin, startPhoneServer } from './src/phone';
 import TvAddSource from './src/TvAddSource';
 import TvLive from './src/TvLive';
+import TvVod from './src/TvVod';
+import type { Nav, Section } from './src/ui';
+import { invalidatePlaybackCache } from '@shared/data/playback';
+import { listSources } from '@shared/data/sources';
+import { refreshSource } from '@shared/data/sync';
 import TvSettings from './src/TvSettings';
 
-export const TV_VERSION = '0.4.1';
+export const TV_VERSION = '0.5.0';
 
 type Fatal = { message: string; stack?: string };
 
@@ -47,7 +52,9 @@ export default function App() {
   const [dbReady, setDbReady] = useState(false);
   const [fatal, setFatal] = useState<Fatal | null>(null);
   const [step, setStep] = useState('arranque');
-  const [screen, setScreen] = useState<'home' | 'settings' | 'add'>('home');
+  const [screen, setScreen] = useState<Section | 'settings' | 'add'>('live');
+  const section = useRef<Section>('live'); // a dónde regresar desde Ajustes o "agregar lista"
+  const [busy, setBusy] = useState<string | null>(null);
   const [dataVersion, setDataVersion] = useState(0);
   const [phone, setPhone] = useState({ ok: false, ip: '', pin: '' });
   const [notice, setNotice] = useState<string | null>(null);
@@ -89,17 +96,46 @@ export default function App() {
     };
   }, [dbReady]);
 
-  // Atrás en "agregar fuente" regresa a Ajustes (Ajustes y TV en vivo manejan su propio Atrás).
+  // Atrás en "agregar lista" regresa a donde estabas (Ajustes y las secciones manejan su propio Atrás).
+  const addFrom = useRef<Section | 'settings'>('live');
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (screen === 'add') {
-        setScreen('settings');
+        setScreen(addFrom.current);
         return true;
       }
-      return false; // en Ajustes lo maneja Ajustes; en TV en vivo, TV en vivo
+      return false;
     });
     return () => sub.remove();
   }, [screen]);
+
+  const refreshAll = async () => {
+    if (busy) return;
+    for (const s of await listSources()) {
+      if (!s.enabled) continue;
+      setBusy(`Actualizando ${s.name}…`);
+      await refreshSource(s, (m) => setBusy(`${s.name}: ${m}`)).catch(() => {});
+    }
+    invalidatePlaybackCache();
+    setBusy(null);
+    setDataVersion((v) => v + 1);
+  };
+
+  const nav: Nav = useMemo(
+    () => ({
+      go: (s) => {
+        section.current = s;
+        setScreen(s);
+      },
+      refresh: () => void refreshAll(),
+      add: () => {
+        addFrom.current = section.current;
+        setScreen('add');
+      },
+      settings: () => setScreen('settings'),
+    }),
+    [busy], // eslint-disable-line react-hooks/exhaustive-deps
+  );
 
   const fontsOk = fontsLoaded || !!fontError || fontsTimeout;
 
@@ -119,9 +155,14 @@ export default function App() {
   return (
     <View style={styles.root}>
       <StatusBar hidden />
-      {screen === 'home' && (
+      {screen === 'live' && (
         <Boundary step="TV en vivo">
-          <TvLive extVersion={dataVersion} phone={phone} onSettings={() => setScreen('settings')} />
+          <TvLive extVersion={dataVersion} phone={phone} nav={nav} busy={busy} />
+        </Boundary>
+      )}
+      {(screen === 'movies' || screen === 'series') && (
+        <Boundary step={screen === 'movies' ? 'Películas' : 'Series'}>
+          <TvVod key={screen} kind={screen === 'movies' ? 'movie' : 'series'} nav={nav} extVersion={dataVersion} />
         </Boundary>
       )}
       {screen === 'settings' && (
@@ -131,8 +172,8 @@ export default function App() {
               version={dataVersion}
               phone={phone}
               tvVersion={TV_VERSION}
-              onBack={() => setScreen('home')}
-              onAdd={() => setScreen('add')}
+              onBack={() => setScreen(section.current)}
+              onAdd={() => { addFrom.current = 'settings'; setScreen('add'); }}
               onChanged={() => setDataVersion((v) => v + 1)}
             />
           </View>
@@ -141,9 +182,14 @@ export default function App() {
       {screen === 'add' && (
         <Boundary step="agregar fuente">
           <View style={[StyleSheet.absoluteFill, { padding: 24, backgroundColor: colors.bg }]}>
-            <TvAddSource canCancel onCancel={() => setScreen('settings')} onSaved={() => { setDataVersion((v) => v + 1); setScreen('settings'); }} />
+            <TvAddSource canCancel onCancel={() => setScreen(addFrom.current)} onSaved={() => { setDataVersion((v) => v + 1); setScreen(addFrom.current); }} />
           </View>
         </Boundary>
+      )}
+      {busy && screen !== 'live' && (
+        <View style={styles.notice} pointerEvents="none">
+          <Text style={{ color: colors.text, fontSize: 14, fontFamily: 'Manrope_600SemiBold' }}>{busy}</Text>
+        </View>
       )}
       {notice && (
         <View style={styles.notice} pointerEvents="none">

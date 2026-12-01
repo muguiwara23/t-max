@@ -1,0 +1,259 @@
+// Reproductor de películas y episodios en T-Max TV (ExoPlayer). Guarda el avance para "Continuar viendo".
+// Control: OK = pausa/sigue · ← → = retroceder/adelantar (más rápido si se mantiene) · ↓ o mantener OK =
+// opciones abajo (audio, subtítulos, siguiente episodio, reproductor externo) · Atrás = salir.
+import * as IntentLauncher from 'expo-intent-launcher';
+import { useKeepAwake } from 'expo-keep-awake';
+import { useVideoPlayer, VideoView } from 'expo-video';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { BackHandler, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+
+import { playUrl, saveProgress, type VodPlayRequest } from '@shared/data/vod';
+import { clock } from '@shared/data/vod-mapping';
+import { colors, radius } from '@shared/theme';
+import { T } from '@shared/ui/kit';
+
+import { makeHold, setCapture, useRemote } from './remote';
+import { exoBuffer } from './tvPrefs';
+
+type Opt = { label: string; run: () => void; on?: boolean };
+
+export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onClose: () => void }) {
+  useKeepAwake();
+  const [index, setIndex] = useState(req.index);
+  const [bar, setBar] = useState(true);
+  const [opts, setOpts] = useState<{ title: string; items: Opt[] } | null>(null);
+  const [pos, setPos] = useState(0);
+  const [dur, setDur] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [msg, setMsg] = useState<string | null>('Cargando…');
+  const [url, setUrl] = useState<string | null>(null);
+  const item = req.queue[index]!;
+  const startAt = useRef<number | null>(req.startAt);
+  const live = useRef({ pos: 0, dur: 0, item, lastSave: 0 });
+  live.current.item = item;
+  const barTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const player = useVideoPlayer(null, (p) => {
+    p.loop = false;
+    p.timeUpdateEventInterval = 1;
+    p.bufferOptions = exoBuffer('mid');
+  });
+
+  const save = async (ended = false) => {
+    const { pos: p, dur: d, item: it } = live.current;
+    if (!ended && p < 5) return;
+    live.current.lastSave = Date.now();
+    await saveProgress({
+      key: it.key, kind: it.kind, position: ended ? d : p, duration: d || it.durationSec || 0,
+      parentKey: it.parentKey, title: it.title, subtitle: it.subtitle, poster: it.poster, ended,
+    }).catch(() => {});
+  };
+
+  const showBar = () => {
+    setBar(true);
+    if (barTimer.current) clearTimeout(barTimer.current);
+    barTimer.current = setTimeout(() => setBar(false), 4000);
+  };
+
+  // Cargar el elemento actual.
+  useEffect(() => {
+    let alive = true;
+    setMsg('Cargando…');
+    setPos(0);
+    setDur(0);
+    live.current.pos = 0;
+    live.current.dur = 0;
+    playUrl(item)
+      .then(async (u) => {
+        if (!alive) return;
+        setUrl(u);
+        await player.replaceAsync({ uri: u });
+        player.play();
+      })
+      .catch((e: unknown) => alive && setMsg(`No se pudo abrir: ${e instanceof Error ? e.message : String(e)}`));
+    return () => {
+      alive = false;
+    };
+  }, [index]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const s1 = player.addListener('statusChange', ({ status, error }) => {
+      if (status === 'readyToPlay') {
+        setMsg(null);
+        if (startAt.current) {
+          player.currentTime = startAt.current;
+          startAt.current = null;
+        }
+      } else if (status === 'loading') setMsg('Cargando…');
+      else if (status === 'error') setMsg(`No se pudo reproducir: ${error?.message ?? 'error desconocido'}. Presiona ↓ para abrirlo en un reproductor externo.`);
+    });
+    const s2 = player.addListener('timeUpdate', ({ currentTime }) => {
+      live.current.pos = currentTime;
+      live.current.dur = player.duration || live.current.dur;
+      setPos(currentTime);
+      setDur(player.duration || 0);
+      if (Date.now() - live.current.lastSave > 15000) void save();
+    });
+    const s3 = player.addListener('playingChange', ({ isPlaying }) => {
+      setPlaying(isPlaying);
+      if (!isPlaying) setBar(true);
+      else showBar();
+    });
+    const s4 = player.addListener('playToEnd', () => {
+      void save(true);
+      if (index + 1 < req.queue.length) setIndex(index + 1);
+      else onClose();
+    });
+    return () => {
+      s1.remove();
+      s2.remove();
+      s3.remove();
+      s4.remove();
+    };
+  }, [player, index]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Las flechas y OK son del reproductor, salvo cuando están abiertas las opciones de abajo.
+  useEffect(() => {
+    setCapture(opts ? 'none' : 'all');
+  }, [opts]);
+  useEffect(() => () => setCapture('none'), []);
+
+  const openOptions = () => {
+    const items: Opt[] = [
+      { label: 'Audio', run: () => tracks('audio') },
+      { label: 'Subtítulos', run: () => tracks('subs') },
+    ];
+    if (index + 1 < req.queue.length) items.push({ label: 'Siguiente episodio', run: () => { void save(); setOpts(null); setIndex(index + 1); } });
+    if (index > 0) items.push({ label: 'Episodio anterior', run: () => { void save(); setOpts(null); setIndex(index - 1); } });
+    items.push({ label: 'Reproductor externo', run: () => void external() });
+    items.push({ label: 'Salir', run: () => void close() });
+    setOpts({ title: 'Opciones', items });
+  };
+
+  const tracks = (kind: 'audio' | 'subs') => {
+    const list = kind === 'audio' ? player.availableAudioTracks : player.availableSubtitleTracks;
+    const cur = kind === 'audio' ? player.audioTrack : player.subtitleTrack;
+    const items: Opt[] = list.map((t, i) => ({
+      label: t.label || t.language || `${kind === 'audio' ? 'Audio' : 'Subtítulos'} ${i + 1}`,
+      on: !!cur && cur.id === t.id,
+      run: () => {
+        if (kind === 'audio') player.audioTrack = t;
+        else player.subtitleTrack = t;
+        setOpts(null);
+      },
+    }));
+    if (kind === 'subs') items.unshift({ label: 'Sin subtítulos', on: !cur, run: () => { player.subtitleTrack = null; setOpts(null); } });
+    if (items.length === 0) items.push({ label: 'No hay otras pistas', run: () => setOpts(null) });
+    setOpts({ title: kind === 'audio' ? 'Audio' : 'Subtítulos', items });
+  };
+
+  const external = async () => {
+    try {
+      const u = url ?? (await playUrl(item));
+      await IntentLauncher.startActivityAsync('android.intent.action.VIEW', { data: u, type: 'video/*', extra: { title: item.title } });
+    } catch {
+      setMsg('No hay un reproductor externo instalado que abra este video.');
+    }
+  };
+
+  const close = async () => {
+    await save();
+    player.pause();
+    onClose();
+  };
+
+  const act = useRef({ openOptions });
+  act.current.openOptions = openOptions;
+  const hold = useMemo(
+    () => makeHold(
+      () => {
+        if (player.playing) player.pause();
+        else player.play();
+      },
+      () => act.current.openOptions(),
+    ),
+    [], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+
+  useRemote((e) => {
+    if (opts) return; // con las opciones abiertas, Android mueve la selección
+    if (e.key === 'select') {
+      showBar();
+      hold(e); // OK = pausa/sigue; mantener OK = opciones (al soltar)
+      return;
+    }
+    if (e.action !== 'down') return;
+    showBar();
+    // Retroceder/adelantar: 10 s; si se mantiene la tecla, 30 s y luego 60 s por paso.
+    const step = e.repeat > 12 ? 60 : e.repeat > 4 ? 30 : 10;
+    if (e.key === 'left') player.seekBy(-step);
+    else if (e.key === 'right') player.seekBy(step);
+    else if (e.repeat === 0 && (e.key === 'down' || e.key === 'menu')) act.current.openOptions();
+    else if (e.repeat === 0 && (e.key === 'playPause' || e.key === 'play' || e.key === 'pause')) {
+      if (player.playing) player.pause();
+      else player.play();
+    }
+  });
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (opts) {
+        setOpts(null);
+        return true;
+      }
+      void close();
+      return true;
+    });
+    return () => sub.remove();
+  }); // se vuelve a registrar para ver el estado actual
+
+  const pct = dur > 0 ? Math.min(100, (pos / dur) * 100) : 0;
+
+  return (
+    <View style={[StyleSheet.absoluteFill, { backgroundColor: '#000' }]}>
+      <VideoView player={player} style={StyleSheet.absoluteFill} nativeControls={false} contentFit="contain" />
+      {msg ? (
+        <View style={styles.center} pointerEvents="none">
+          <View style={styles.msg}><T kind="body" weight="bold" style={{ textAlign: 'center' }}>{msg}</T></View>
+        </View>
+      ) : null}
+      {(bar || opts || !playing) && (
+        <View style={[styles.bar, opts && { bottom: 78 }]} pointerEvents="none">
+          <T kind="title" weight="bold" lines={1}>{item.title}</T>
+          {item.subtitle ? <T kind="label" color={colors.textSecondary} lines={1}>{item.subtitle}</T> : null}
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 4 }}>
+            <T kind="caption" color={colors.textSecondary}>{clock(pos)}</T>
+            <View style={styles.track}><View style={[styles.fill, { width: `${pct}%` }]} /></View>
+            <T kind="caption" color={colors.textSecondary}>{dur > 0 ? `-${clock(dur - pos)}` : ''}</T>
+          </View>
+          {!opts ? <T kind="caption" color={colors.textTertiary} lines={1}>{playing ? 'OK = pausa' : 'OK = seguir'} · ← → = retroceder / adelantar · ↓ = opciones · Atrás = salir</T> : null}
+        </View>
+      )}
+      {opts && (
+        <View style={styles.optBar}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.optRow}>
+            <T kind="caption" weight="bold" color={colors.textSecondary} style={{ marginRight: 4 }}>{opts.title.toUpperCase()}</T>
+            {opts.items.map((o, i) => (
+              <Pressable key={o.label} hasTVPreferredFocus={i === 0} onPress={o.run} style={({ focused }) => [styles.chip, o.on && styles.on, focused && styles.focus]}>
+                {({ focused }) => <T kind="label" weight="semibold" lines={1} color={focused ? colors.onAccent : o.on ? colors.accent : colors.text}>{o.label}{o.on ? '  ✓' : ''}</T>}
+              </Pressable>
+            ))}
+          </ScrollView>
+        </View>
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  center: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
+  msg: { maxWidth: 560, padding: 14, borderRadius: radius.lg, backgroundColor: colors.overlayPanel },
+  bar: { position: 'absolute', left: 24, right: 24, bottom: 20, borderRadius: radius.lg, backgroundColor: colors.overlayPanel, padding: 14, gap: 3 },
+  track: { flex: 1, height: 5, borderRadius: 3, backgroundColor: colors.hover, overflow: 'hidden' },
+  fill: { height: 5, backgroundColor: colors.accent },
+  optBar: { position: 'absolute', left: 24, right: 24, bottom: 20, height: 50, borderRadius: radius.lg, backgroundColor: colors.overlayPanel, justifyContent: 'center' },
+  optRow: { alignItems: 'center', gap: 8, paddingHorizontal: 10 },
+  chip: { height: 34, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: colors.raised, justifyContent: 'center' },
+  on: { backgroundColor: colors.raised },
+  focus: { backgroundColor: colors.accent },
+});

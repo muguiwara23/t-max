@@ -15,22 +15,21 @@
 import * as IntentLauncher from 'expo-intent-launcher';
 import { useKeepAwake } from 'expo-keep-awake';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BackHandler, Dimensions, FlatList, Image, Pressable, StyleSheet, View } from 'react-native';
+import { BackHandler, Dimensions, FlatList, Image, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { getSetting, setSetting } from '@shared/data/db';
 import { hhmm, type ProgrammeRow } from '@shared/data/mapping';
-import { invalidatePlaybackCache, resolvePlayback } from '@shared/data/playback';
+import { resolvePlayback } from '@shared/data/playback';
 import { channelsIn, listGroups, markWatched, programmesFor, toggleFavorite, type ChannelItem, type GroupItem, type SourceSection } from '@shared/data/queries';
 import { listSources, type Source } from '@shared/data/sources';
-import { refreshSource } from '@shared/data/sync';
 import { colors, radius } from '@shared/theme';
-import Icon, { type IconName } from '@shared/ui/Icon';
+import Icon from '@shared/ui/Icon';
 import { T } from '@shared/ui/kit';
 
 import { TmaxTv } from '../modules/tmax-tv';
 import { lastKey, makeHold, setCapture, useRemote, type RemoteEvent } from './remote';
-import TvAddSource from './TvAddSource';
 import { TV } from './tvTheme';
+import { TvRail, type Nav } from './ui';
 import TvVideo, { type Track, type TvVideoHandle, type TvVideoStatus } from './TvVideo';
 import { BUFFER_LABEL, ENGINE_LABEL, ENGINE_SHORT, cycle, loadTvPrefs, onTvPrefs, setTvPref, sortChannels, type TvPrefs } from './tvPrefs';
 
@@ -92,18 +91,11 @@ const GuideRow = memo(function GuideRow(p: {
   );
 });
 
-function RailButton({ icon, label, active, onPress, onFocus }: { icon: IconName; label: string; active?: boolean; onPress: () => void; onFocus: (label: string) => void }) {
-  return (
-    <Pressable onPress={onPress} onFocus={() => onFocus(label)} style={({ focused }) => [styles.rail, active && styles.railOn, focused && styles.focus]}>
-      {({ focused }) => <Icon name={icon} size={20} color={focused ? colors.onAccent : active ? colors.accent : colors.textSecondary} />}
-    </Pressable>
-  );
-}
-
-export default function TvLive({ extVersion, onSettings, phone }: {
+export default function TvLive({ extVersion, nav, phone, busy }: {
   extVersion: number;
-  onSettings: () => void;
+  nav: Nav;
   phone: { ok: boolean; ip: string; pin: string };
+  busy: string | null;
 }) {
   useKeepAwake();
   const { width: W } = Dimensions.get('window');
@@ -112,8 +104,6 @@ export default function TvLive({ extVersion, onSettings, phone }: {
 
   const [version, setVersion] = useState(0);
   const [sources, setSources] = useState<Source[] | null>(null);
-  const [adding, setAdding] = useState(false);
-  const [busy, setBusy] = useState<string | null>(null);
   const [hint, setHint] = useState<string | null>(null);
   const [pinned, setPinned] = useState<GroupItem[]>([]);
   const [sections, setSections] = useState<SourceSection[]>([]);
@@ -364,17 +354,6 @@ export default function TvLive({ extVersion, onSettings, phone }: {
     }
   };
 
-  const refreshAll = async () => {
-    for (const s of sources ?? []) {
-      if (!s.enabled) continue;
-      setBusy(`Actualizando ${s.name}…`);
-      await refreshSource(s, (m) => setBusy(`${s.name}: ${m}`)).catch(() => {});
-    }
-    invalidatePlaybackCache();
-    setBusy(null);
-    setVersion((v) => v + 1);
-  };
-
   const goNumber = (n: string) => {
     const list = full && playing ? playing.list : channels;
     const i = list.findIndex((c) => String(c.number ?? '') === n);
@@ -474,10 +453,6 @@ export default function TvLive({ extVersion, onSettings, phone }: {
   // ---------- Atrás ----------
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (adding) {
-        setAdding(false);
-        return true;
-      }
       if (guideMenu) {
         setGuideMenu(null);
         return true;
@@ -534,14 +509,6 @@ export default function TvLive({ extVersion, onSettings, phone }: {
 
   // ---------- pantalla ----------
   if (sources === null) return null;
-  // La app siempre arranca completa; agregar una lista es una opción, no un paso obligatorio.
-  if (adding) {
-    return (
-      <View style={{ flex: 1, padding: TV.pad * 2 }}>
-        <TvAddSource canCancel onCancel={() => setAdding(false)} onSaved={() => { setAdding(false); setVersion((v) => v + 1); }} />
-      </View>
-    );
-  }
 
   const nowOf = (list: ProgrammeRow[]) => list.find((p) => p.start <= now && p.end > now);
   const shown = focused ?? channel;
@@ -568,13 +535,13 @@ export default function TvLive({ extVersion, onSettings, phone }: {
   const menuItems = (c: ChannelItem, inFull: boolean): { label: string; run: () => void }[] =>
     inFull && prefs
       ? [
-          { label: isFav(c) ? '★ Quitar de Favoritos' : '☆ Agregar a Favoritos', run: () => void toggleFav(c).then(() => setLayer('none')) },
+          { label: isFav(c) ? '★ Quitar de Favoritos' : '☆ Favorito', run: () => void toggleFav(c).then(() => setLayer('none')) },
           { label: 'Audio', run: () => void openTracks('audio') },
           { label: 'Subtítulos', run: () => void openTracks('subs') },
           { label: `Motor: ${ENGINE_SHORT[prefs.engine]}`, run: () => void setTvPref('engine', cycle(['auto', 'exo', 'mpv'] as const, prefs.engine)) },
           { label: `Buffer: ${BUFFER_LABEL[prefs.buffer]}`, run: () => void setTvPref('buffer', cycle(['none', 'low', 'mid', 'high'] as const, prefs.buffer)) },
-          { label: 'Abrir en reproductor externo', run: () => void external(c) },
-          { label: 'Detalle del programa y del video', run: () => setLayer('details') },
+          { label: 'Reproductor externo', run: () => void external(c) },
+          { label: 'Detalle', run: () => setLayer('details') },
           { label: 'Volver a la guía', run: () => exitFull() },
         ]
       : [
@@ -592,19 +559,13 @@ export default function TvLive({ extVersion, onSettings, phone }: {
     <View style={{ flex: 1 }}>
       {/* ===== Guía ===== */}
       <View style={[StyleSheet.absoluteFill, { padding: TV.pad, flexDirection: 'row', gap: TV.gap }, full && { display: 'none' }]}>
-        {/* Barra de íconos */}
-        <View style={{ width: TV.railW, alignItems: 'center', gap: 8 }}>
-          <T kind="body" weight="bold" color={colors.accent} style={{ marginBottom: 6 }}>T</T>
-          <RailButton icon="live" label="TV en vivo" active onPress={() => {}} onFocus={railFocus} />
-          <RailButton icon="refresh" label="Actualizar listas" onPress={() => void refreshAll()} onFocus={railFocus} />
-          <RailButton icon="plus" label="Agregar fuente" onPress={() => setAdding(true)} onFocus={railFocus} />
-          <View style={{ flex: 1 }} />
-          <RailButton icon="settings" label="Ajustes" onPress={onSettings} onFocus={railFocus} />
-        </View>
+        {/* Barra de íconos: TV en vivo, Películas, Series, Actualizar, Agregar lista y Ajustes, todos juntos */}
+        <TvRail active="live" nav={nav} onFocusItem={railFocus} />
 
         {/* Listas y grupos: cada fuente por separado */}
         <View style={[styles.panel, { width: TV.groupsW }]}>
           <FlatList
+            style={{ flex: 1 }}
             data={groupEntries}
             keyExtractor={(e) => (e.kind === 'source' ? `s:${e.id}` : e.g.id)}
             renderItem={({ item: e }) =>
@@ -621,7 +582,7 @@ export default function TvLive({ extVersion, onSettings, phone }: {
                 </Pressable>
               ) : (
                 <Pressable onFocus={() => { railFocus(''); setHint(null); pickGuideGroup(e.g); }} onPress={() => setGroup(e.g)}
-                  style={({ focused: f }) => [styles.gRow, e.indent && { paddingLeft: 20 }, f && styles.focus, !f && group?.id === e.g.id && styles.on]}>
+                  style={({ focused: f }) => [styles.gRow, e.indent && { paddingLeft: 14 }, f && styles.focus, !f && group?.id === e.g.id && styles.on]}>
                   {({ focused: f }) => (
                     <>
                       <T kind="label" weight="semibold" lines={1} style={{ flex: 1 }} color={f ? colors.onAccent : colors.text}>{e.g.name}</T>
@@ -666,7 +627,7 @@ export default function TvLive({ extVersion, onSettings, phone }: {
                   )}
                   {shownNext[0] ? <T kind="caption" color={colors.textTertiary} lines={1}>Después · {hhmm(shownNext[0].start)}  {shownNext[0].title}</T> : null}
                   <T kind="caption" color={colors.textTertiary} lines={1} style={{ marginTop: 'auto' }}>
-                    {channel && shown.key === channel.key ? 'OK = pantalla completa · Mantener OK = menú' : 'OK = ver aquí · Mantener OK = menú'}
+                    {channel && shown.key === channel.key ? 'OK = pantalla completa · Mantener OK = menú' : 'OK = seleccionar canal · Mantener OK = menú'}
                   </T>
                 </>
               ) : null}
@@ -701,10 +662,10 @@ export default function TvLive({ extVersion, onSettings, phone }: {
                     </T>
                   ) : null}
                   <View style={{ flexDirection: 'row', gap: 10, marginTop: 6 }}>
-                    <Pressable hasTVPreferredFocus onFocus={() => railFocus('Agregar lista con el control')} onPress={() => setAdding(true)} style={({ focused: f }) => [styles.wBtn, f && styles.focus]}>
+                    <Pressable hasTVPreferredFocus onFocus={() => railFocus('Agregar lista con el control')} onPress={nav.add} style={({ focused: f }) => [styles.wBtn, f && styles.focus]}>
                       {({ focused: f }) => <T kind="label" weight="bold" color={f ? colors.onAccent : colors.text}>Agregar con el control</T>}
                     </Pressable>
-                    <Pressable onFocus={() => railFocus('Ajustes')} onPress={onSettings} style={({ focused: f }) => [styles.wBtn, f && styles.focus]}>
+                    <Pressable onFocus={() => railFocus('Ajustes')} onPress={nav.settings} style={({ focused: f }) => [styles.wBtn, f && styles.focus]}>
                       {({ focused: f }) => <T kind="label" weight="bold" color={f ? colors.onAccent : colors.text}>Ajustes</T>}
                     </Pressable>
                   </View>
@@ -733,8 +694,8 @@ export default function TvLive({ extVersion, onSettings, phone }: {
       )}
 
       {/* ===== Capas de pantalla completa (salen del lado izquierdo) ===== */}
-      {full && channel && (layer === 'info' || layer === 'details' || layer === 'menu') && (
-        <View style={styles.banner} pointerEvents="none">
+      {full && channel && (layer === 'info' || layer === 'details' || layer === 'menu' || layer === 'tracks') && (
+        <View style={[styles.banner, (layer === 'menu' || layer === 'tracks') && { bottom: 78 }]} pointerEvents="none">
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
             <T kind="title" weight="bold" style={{ flex: 1 }} lines={1}>{channel.number ?? ''}  {channel.name}{isFav(channel) ? '  ★' : ''}</T>
             <View style={styles.live}><View style={styles.dot} /><T kind="caption" weight="bold">EN VIVO</T></View>
@@ -753,7 +714,30 @@ export default function TvLive({ extVersion, onSettings, phone }: {
             <T kind="caption" color={colors.textSecondary}>Sin información de guía</T>
           )}
           {next[0] ? <T kind="caption" color={colors.textSecondary} lines={1}>Después · {hhmm(next[0].start)}  {next[0].title}</T> : null}
-          <T kind="caption" color={colors.textTertiary} lines={1}>{status?.info ?? ''}   ·   OK = info y ajustes · ← canales (otra vez = grupos) · → detalle · Atrás = guía</T>
+          {layer === 'menu' || layer === 'tracks' ? null : (
+            <T kind="caption" color={colors.textTertiary} lines={1}>{status?.info ?? ''}   ·   OK = info y ajustes · ← canales (otra vez = grupos) · → detalle · Atrás = guía</T>
+          )}
+        </View>
+      )}
+
+      {/* Ajustes del canal: una sola línea abajo, se recorre con ← → */}
+      {full && channel && (layer === 'menu' || (layer === 'tracks' && tracks)) && (
+        <View style={styles.optBar}>
+          {layer === 'tracks' && tracks ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.optRow}>
+              <T kind="caption" weight="bold" color={colors.textSecondary} style={{ marginRight: 4 }}>{tracks.kind === 'audio' ? 'AUDIO' : 'SUBTÍTULOS'}</T>
+              {tracks.kind === 'subs' && <OptChip first label="Sin subtítulos" run={() => { video.current?.setSub(null); setLayer('none'); }} />}
+              {tracks.items.map((t, i) => (
+                <OptChip key={t.id} first={tracks.kind === 'audio' && i === 0} on={t.selected} label={t.label}
+                  run={() => { if (tracks.kind === 'audio') video.current?.setAudio(t.id); else video.current?.setSub(t.id); setLayer('none'); }} />
+              ))}
+              {tracks.items.length === 0 && <T kind="caption" color={colors.textSecondary}>Este canal no tiene {tracks.kind === 'audio' ? 'otras pistas de audio' : 'subtítulos'}.</T>}
+            </ScrollView>
+          ) : (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.optRow}>
+              {menuItems(channel, true).map((m, i) => <OptChip key={m.label} label={m.label} run={m.run} first={i === 0} />)}
+            </ScrollView>
+          )}
         </View>
       )}
 
@@ -783,6 +767,7 @@ export default function TvLive({ extVersion, onSettings, phone }: {
           <View style={[styles.col, { width: 320 }]}>
             <T kind="caption" weight="bold" color={colors.textSecondary} style={styles.colHead}>CANALES · ← grupos</T>
             <FlatList
+              style={{ flex: 1 }}
               data={listChannels}
               keyExtractor={chKey}
               initialScrollIndex={listIdx > 3 ? listIdx - 3 : undefined}
@@ -815,6 +800,7 @@ export default function TvLive({ extVersion, onSettings, phone }: {
             <View style={[styles.col, { width: 210 }]}>
               <T kind="caption" weight="bold" color={colors.textSecondary} style={styles.colHead}>GRUPOS</T>
               <FlatList
+                style={{ flex: 1 }}
                 data={allGroups}
                 keyExtractor={(g) => g.id}
                 renderItem={({ item, index: i }) => (
@@ -834,25 +820,6 @@ export default function TvLive({ extVersion, onSettings, phone }: {
         </View>
       )}
 
-      {full && channel && layer === 'menu' && (
-        <View style={styles.leftPanel}>
-          <T kind="body" weight="bold" lines={1} style={{ marginBottom: 6 }}>{channel.name}</T>
-          {menuItems(channel, true).map((m, i) => <MenuRow key={m.label} label={m.label} run={m.run} first={i === 0} />)}
-        </View>
-      )}
-
-      {full && layer === 'tracks' && tracks && (
-        <View style={styles.leftPanel}>
-          <T kind="body" weight="bold" style={{ marginBottom: 6 }}>{tracks.kind === 'audio' ? 'Audio' : 'Subtítulos'}</T>
-          {tracks.kind === 'subs' && <MenuRow first label="Sin subtítulos" run={() => { video.current?.setSub(null); setLayer('none'); }} />}
-          {tracks.items.map((t, i) => (
-            <MenuRow key={t.id} first={tracks.kind === 'audio' && i === 0} label={`${t.label}${t.selected ? '  ✓' : ''}`} color={t.selected ? colors.accent : undefined}
-              run={() => { if (tracks.kind === 'audio') video.current?.setAudio(t.id); else video.current?.setSub(t.id); setLayer('none'); }} />
-          ))}
-          {tracks.items.length === 0 && <T kind="caption" color={colors.textSecondary}>Este canal no tiene {tracks.kind === 'audio' ? 'otras pistas de audio' : 'subtítulos'}.</T>}
-        </View>
-      )}
-
       {/* ===== Menú del canal en la guía ===== */}
       {!full && guideMenu && (
         <View style={styles.leftPanel}>
@@ -864,6 +831,14 @@ export default function TvLive({ extVersion, onSettings, phone }: {
       {num ? <View style={styles.num} pointerEvents="none"><T kind="display" weight="bold">{num}</T></View> : null}
       {toast ? <View style={styles.toast} pointerEvents="none"><T kind="label" weight="bold" style={{ textAlign: 'center' }}>{toast}</T></View> : null}
     </View>
+  );
+}
+
+function OptChip({ label, run, first, on }: { label: string; run: () => void; first?: boolean; on?: boolean }) {
+  return (
+    <Pressable hasTVPreferredFocus={first} onPress={run} style={({ focused: f }) => [styles.chip, on && styles.on, f && styles.focus]}>
+      {({ focused: f }) => <T kind="label" weight="semibold" lines={1} color={f ? colors.onAccent : on ? colors.accent : colors.text}>{label}{on ? '  ✓' : ''}</T>}
+    </Pressable>
   );
 }
 
@@ -879,7 +854,7 @@ const EMPTY = <T kind="label" color={colors.textSecondary} style={{ padding: 12 
 
 const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  panel: { backgroundColor: colors.panel, borderRadius: radius.md, padding: 4 },
+  panel: { backgroundColor: colors.panel, borderRadius: radius.md, padding: 4, overflow: 'hidden' },
   rail: { width: 36, height: 36, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
   railOn: { backgroundColor: colors.raised },
   gRow: { minHeight: 32, borderRadius: radius.sm, paddingHorizontal: 10, paddingVertical: 4, flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 1 },
@@ -901,9 +876,12 @@ const styles = StyleSheet.create({
   banner: { position: 'absolute', left: 24, right: 24, bottom: 20, borderRadius: radius.lg, backgroundColor: colors.overlayPanel, padding: 14, gap: 4 },
   welcome: { margin: 8, padding: 18, gap: 6, borderRadius: radius.lg, backgroundColor: colors.panel },
   wBtn: { height: 32, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: colors.raised, justifyContent: 'center' },
+  optBar: { position: 'absolute', left: 24, right: 24, bottom: 20, height: 50, borderRadius: radius.lg, backgroundColor: colors.overlayPanel, justifyContent: 'center' },
+  optRow: { alignItems: 'center', gap: 8, paddingHorizontal: 10 },
+  chip: { height: 34, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: colors.raised, justifyContent: 'center' },
   leftPanel: { position: 'absolute', left: 18, top: 18, width: 300, borderRadius: radius.lg, backgroundColor: colors.overlayPanel, padding: 12, gap: 2 },
   side: { position: 'absolute', left: 18, top: 18, bottom: 18, flexDirection: 'row', gap: 8 },
-  col: { borderRadius: radius.lg, backgroundColor: colors.overlayPanel, padding: 6 },
+  col: { borderRadius: radius.lg, backgroundColor: colors.overlayPanel, padding: 6, overflow: 'hidden' },
   colHead: { marginLeft: 8, marginBottom: 4 },
   live: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 8, height: 20, borderRadius: radius.pill, backgroundColor: '#FF5A4E33' },
   dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.live },

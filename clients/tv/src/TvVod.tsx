@@ -1,0 +1,389 @@
+// Películas y Series en T-Max TV: categorías a la izquierda, carteles en cuadrícula, ficha y reproductor.
+// Usa el mismo catálogo y el mismo avance ("Continuar viendo") que la app del celular.
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { BackHandler, Dimensions, FlatList, Image, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+
+import type { Episode, SeriesDetail, VodMovieDetail } from '@tmax/core';
+import { hhmm } from '@shared/data/mapping';
+import {
+  VOD_ALL, VOD_FAV, continueWatching, getVodItem, listVodCategories, listVodItems, movieDetail, seriesDetail,
+  toggleVodFavorite, userVodFor, vodSources, type UserVod, type VodCategory, type VodItem, type VodPlayItem, type VodPlayRequest,
+} from '@shared/data/vod';
+import { clock, continueEpisode, episodeKey, episodeLabel, humanDuration, orderEpisodes, resumeFrom } from '@shared/data/vod-mapping';
+import { colors, radius } from '@shared/theme';
+import { T } from '@shared/ui/kit';
+import Poster, { TONES } from '@shared/ui/Poster';
+
+import { TV } from './tvTheme';
+import TvVodPlayer from './TvVodPlayer';
+import { TvRail, type Nav } from './ui';
+
+const CONT = '__cont';
+const PAGE = 120;
+const CAT_W = 180;
+
+type Entry = { kind: 'header'; name: string } | { kind: 'cat'; id: string; name: string; count: number | null };
+
+export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'series'; nav: Nav; extVersion: number }) {
+  const { width: W } = Dimensions.get('window');
+  const areaW = W - TV.pad * 2 - TV.railW - CAT_W - TV.gap * 2;
+  const cols = 6;
+  const posterW = Math.floor((areaW - (cols - 1) * 12) / cols);
+
+  const [cats, setCats] = useState<Entry[]>([]);
+  const [cat, setCat] = useState<string>(CONT);
+  const [items, setItems] = useState<VodItem[]>([]);
+  const [cont, setCont] = useState<UserVod[]>([]);
+  const [more, setMore] = useState(true);
+  const [open, setOpen] = useState<VodItem | null>(null);
+  const [play, setPlay] = useState<VodPlayRequest | null>(null);
+  const [version, setVersion] = useState(0);
+  const [now, setNow] = useState(Date.now());
+  const label = kind === 'movie' ? 'Películas' : 'Series';
+
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 30000);
+    return () => clearInterval(t);
+  }, []);
+
+  // Categorías: Continuar viendo, Favoritos, Todas y, por cada lista, sus categorías.
+  useEffect(() => {
+    (async () => {
+      const [srcs, list, c] = await Promise.all([vodSources(kind), listVodCategories(kind, null), continueWatching(kind, null, 40)]);
+      setCont(c);
+      const out: Entry[] = [
+        { kind: 'cat', id: CONT, name: 'Continuar viendo', count: c.length },
+        { kind: 'cat', id: VOD_FAV, name: 'Favoritos', count: null },
+        { kind: 'cat', id: VOD_ALL, name: 'Todas', count: null },
+      ];
+      for (const s of srcs) {
+        const mine = list.filter((x) => x.id.startsWith(`${s.id}:`));
+        if (mine.length === 0) continue;
+        out.push({ kind: 'header', name: s.name });
+        for (const x of mine) out.push({ kind: 'cat', id: x.id, name: x.name, count: x.count });
+      }
+      setCats(out);
+      if (c.length === 0) setCat((v) => (v === CONT ? VOD_ALL : v));
+    })().catch(() => setCats([]));
+  }, [kind, extVersion, version]);
+
+  // Carteles de la categoría elegida (de 120 en 120).
+  useEffect(() => {
+    if (cat === CONT) return;
+    let alive = true;
+    setItems([]);
+    setMore(true);
+    listVodItems(kind, null, cat, PAGE, 0)
+      .then((r) => {
+        if (!alive) return;
+        setItems(r);
+        setMore(r.length === PAGE);
+      })
+      .catch(() => setItems([]));
+    return () => {
+      alive = false;
+    };
+  }, [kind, cat, extVersion, version]);
+
+  const loadMore = () => {
+    if (!more || cat === CONT) return;
+    listVodItems(kind, null, cat, PAGE, items.length)
+      .then((r) => {
+        setItems((x) => [...x, ...r]);
+        setMore(r.length === PAGE);
+      })
+      .catch(() => setMore(false));
+  };
+
+  const openCont = async (u: UserVod) => {
+    const it = await getVodItem(kind === 'movie' ? u.key : u.parent_key ?? u.key).catch(() => null);
+    if (it) setOpen(it);
+  };
+
+  // Atrás: cierra la ficha; en la cuadrícula, regresa a TV en vivo.
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (play) return false; // lo maneja el reproductor
+      if (open) {
+        setOpen(null);
+        return true;
+      }
+      nav.go('live');
+      return true;
+    });
+    return () => sub.remove();
+  }, [open, play, nav]);
+
+  const pickTimer = useMemo(() => ({ t: null as ReturnType<typeof setTimeout> | null }), []);
+  const focusCat = (id: string) => {
+    if (pickTimer.t) clearTimeout(pickTimer.t);
+    pickTimer.t = setTimeout(() => setCat(id), 350);
+  };
+
+  const catName = (cats.find((c) => c.kind === 'cat' && c.id === cat) as { name: string } | undefined)?.name ?? '';
+  const data: (VodItem | UserVod)[] = cat === CONT ? cont : items;
+
+  const renderPoster = useCallback(
+    ({ item, index }: { item: VodItem | UserVod; index: number }) => {
+      const isCont = !('source_id' in item);
+      const pct = 'duration' in item && item.duration > 0 && item.position > 0 ? Math.min(100, (item.position / item.duration) * 100) : 0;
+      const title = (item.title ?? '') as string;
+      const sub = isCont ? (item as UserVod).subtitle : null;
+      return (
+        <Pressable
+          onPress={() => (isCont ? void openCont(item as UserVod) : setOpen(item as VodItem))}
+          style={({ focused }) => [{ width: posterW, marginBottom: 12 }, focused && { transform: [{ scale: 1.06 }] }]}>
+          {({ focused }) => (
+            <>
+              <View style={[{ borderRadius: radius.sm, borderWidth: 2, borderColor: focused ? colors.accent : 'transparent' }]}>
+                <Poster uri={item.poster} title={title} width={posterW - 4} tone={TONES[index % TONES.length]!} radiusPx={radius.sm - 2} />
+                {pct > 0 && !(item as VodItem).completed ? (
+                  <View style={styles.pbar}><View style={[styles.pfill, { width: `${pct}%` }]} /></View>
+                ) : null}
+              </View>
+              <T kind="caption" weight={focused ? 'bold' : 'medium'} lines={1} color={focused ? colors.text : colors.textSecondary} style={{ marginTop: 4 }}>{title}</T>
+              {sub ? <T kind="caption" lines={1} color={colors.textTertiary}>{sub}</T> : null}
+            </>
+          )}
+        </Pressable>
+      );
+    },
+    [posterW, kind], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+
+  return (
+    <View style={{ flex: 1 }}>
+      <View style={[StyleSheet.absoluteFill, { padding: TV.pad, flexDirection: 'row', gap: TV.gap }, (open || play) && { display: 'none' }]}>
+        <TvRail active={kind === 'movie' ? 'movies' : 'series'} nav={nav} />
+
+        <View style={[styles.panel, { width: CAT_W }]}>
+          <FlatList
+            style={{ flex: 1 }}
+            data={cats}
+            keyExtractor={(e, i) => (e.kind === 'cat' ? e.id : `h${i}`)}
+            renderItem={({ item: e }) =>
+              e.kind === 'header' ? (
+                <T kind="caption" weight="bold" color={colors.textTertiary} lines={1} style={{ marginTop: 10, marginBottom: 2, marginLeft: 10 }}>{e.name.toUpperCase()}</T>
+              ) : (
+                <Pressable hasTVPreferredFocus={e.id === cat} onFocus={() => focusCat(e.id)} onPress={() => setCat(e.id)}
+                  style={({ focused }) => [styles.cRow, focused && styles.focus, !focused && cat === e.id && styles.on]}>
+                  {({ focused }) => (
+                    <>
+                      <T kind="label" weight="semibold" lines={1} style={{ flex: 1 }} color={focused ? colors.onAccent : colors.text}>{e.name}</T>
+                      {e.count !== null ? <T kind="caption" color={focused ? colors.onAccent : colors.textTertiary}>{e.count}</T> : null}
+                    </>
+                  )}
+                </Pressable>
+              )
+            }
+          />
+        </View>
+
+        <View style={{ width: areaW }}>
+          <View style={[styles.header, { height: TV.headerH }]}>
+            <T kind="label" weight="semibold" color={colors.accent} lines={1} style={{ flex: 1 }}>{label}{catName ? ` · ${catName}` : ''}</T>
+            <T kind="title" weight="semibold">{hhmm(now)}</T>
+          </View>
+          <FlatList
+            key={`${cols}`}
+            style={{ flex: 1, marginTop: TV.gap }}
+            data={data}
+            numColumns={cols}
+            columnWrapperStyle={{ gap: 12 }}
+            keyExtractor={(x) => x.key}
+            renderItem={renderPoster}
+            onEndReached={loadMore}
+            onEndReachedThreshold={0.6}
+            windowSize={5}
+            initialNumToRender={18}
+            ListEmptyComponent={
+              <T kind="label" color={colors.textSecondary} style={{ padding: 12 }}>
+                {cat === CONT ? `Aquí aparecen las ${kind === 'movie' ? 'películas' : 'series'} que dejes a medias.` : cats.length <= 3 ? `Todavía no hay ${label.toLowerCase()}. Las listas Xtream traen películas y series al actualizarlas.` : 'Esta categoría está vacía.'}
+              </T>
+            }
+          />
+        </View>
+      </View>
+
+      {open && !play && (kind === 'movie'
+        ? <MovieDetail item={open} onPlay={setPlay} onChanged={() => setVersion((v) => v + 1)} />
+        : <SeriesDetail item={open} onPlay={setPlay} onChanged={() => setVersion((v) => v + 1)} />)}
+
+      {play && <TvVodPlayer req={play} onClose={() => { setPlay(null); setVersion((v) => v + 1); }} />}
+    </View>
+  );
+}
+
+// ---------- ficha de película ----------
+function MovieDetail({ item, onPlay, onChanged }: { item: VodItem; onPlay: (r: VodPlayRequest) => void; onChanged: () => void }) {
+  const [d, setD] = useState<VodMovieDetail | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [fav, setFav] = useState(item.favorite);
+  const [u, setU] = useState<UserVod | null>(null);
+
+  useEffect(() => {
+    movieDetail(item).then(setD).catch((e: unknown) => setErr(e instanceof Error ? e.message : String(e)));
+    userVodFor([item.key]).then((m) => setU(m.get(item.key) ?? null)).catch(() => {});
+  }, [item]);
+
+  const title = d?.title || item.title;
+  const poster = d?.poster ?? item.poster;
+  const durationSec = d?.durationSec ?? (u?.duration || null);
+  const resume = u && !u.completed ? resumeFrom(u.position, u.duration) : null;
+  const meta = [d?.year ?? item.year, humanDuration(durationSec), (d?.rating ?? item.rating) ? `★ ${d?.rating ?? item.rating}` : null, d?.genres.slice(0, 3).join(', ')]
+    .filter(Boolean)
+    .join('  ·  ');
+
+  const start = (from: number | null) =>
+    onPlay({
+      queue: [{
+        key: item.key, kind: 'movie', sourceId: item.source_id, streamId: item.source_item_id, ext: d?.containerExtension ?? item.ext,
+        title, subtitle: [d?.year ?? item.year, humanDuration(durationSec)].filter(Boolean).join(' · ') || null, poster, durationSec,
+      }],
+      index: 0,
+      startAt: from,
+    });
+
+  return (
+    <View style={[StyleSheet.absoluteFill, styles.detail]}>
+      {d?.backdrop ? <Image source={{ uri: d.backdrop }} style={[StyleSheet.absoluteFill, { opacity: 0.18 }]} resizeMode="cover" /> : null}
+      <Poster uri={poster} title={title} width={170} tone={TONES[0]!} radiusPx={radius.md} />
+      <View style={{ flex: 1, gap: 8 }}>
+        <T kind="display" weight="bold" lines={2}>{title}</T>
+        {meta ? <T kind="label" color={colors.textSecondary}>{meta}</T> : null}
+        <View style={{ flexDirection: 'row', gap: 10, marginVertical: 6 }}>
+          {resume !== null ? (
+            <>
+              <Btn first label={`Continuar (${clock(resume)})`} onPress={() => start(resume)} primary />
+              <Btn label="Desde el inicio" onPress={() => start(null)} />
+            </>
+          ) : (
+            <Btn first label="Reproducir" onPress={() => start(null)} primary />
+          )}
+          <Btn label={fav ? '★ En Favoritos' : '☆ Favorito'} onPress={() => { void toggleVodFavorite({ key: item.key, kind: 'movie', title, poster }, !fav).then(onChanged); setFav(!fav); }} />
+        </View>
+        {d?.synopsis ? <T kind="body" color={colors.textSecondary} lines={7}>{d.synopsis}</T> : null}
+        {d?.director ? <T kind="caption" color={colors.textTertiary} lines={1}>Dirección: {d.director}</T> : null}
+        {d?.cast.length ? <T kind="caption" color={colors.textTertiary} lines={2}>Reparto: {d.cast.slice(0, 8).join(', ')}</T> : null}
+        {err ? <T kind="caption" color={colors.warning}>No se pudo cargar la ficha completa: {err}</T> : null}
+        <T kind="caption" color={colors.textTertiary} style={{ marginTop: 'auto' }}>Atrás = regresar</T>
+      </View>
+    </View>
+  );
+}
+
+// ---------- ficha de serie ----------
+function SeriesDetail({ item, onPlay, onChanged }: { item: VodItem; onPlay: (r: VodPlayRequest) => void; onChanged: () => void }) {
+  const [d, setD] = useState<SeriesDetail | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [fav, setFav] = useState(item.favorite);
+  const [progress, setProgress] = useState<Map<string, UserVod>>(new Map());
+  const [season, setSeason] = useState<number | null>(null);
+
+  useEffect(() => {
+    seriesDetail(item).then(setD).catch((e: unknown) => setErr(e instanceof Error ? e.message : String(e)));
+  }, [item]);
+
+  const episodes = useMemo(() => orderEpisodes(d?.episodes ?? []), [d]);
+  const keyOf = (e: Episode) => episodeKey(item.source_id, e.sourceItemId);
+  useEffect(() => {
+    if (episodes.length) userVodFor(episodes.map(keyOf)).then(setProgress).catch(() => {});
+  }, [episodes]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const title = d?.summary.title || item.title;
+  const poster = d?.summary.poster ?? item.poster;
+  const seasons = useMemo(() => {
+    const nums = [...new Set(episodes.map((e) => e.season))].sort((a, b) => a - b);
+    return nums.map((n) => ({ number: n, name: d?.seasons.find((s) => s.number === n)?.name || `Temporada ${n}` }));
+  }, [episodes, d]);
+  const cont = useMemo(
+    () => continueEpisode(episodes, (e) => {
+      const p = progress.get(keyOf(e));
+      return p && p.updated > 0 ? { position: p.position, duration: p.duration, completed: p.completed, updated: p.updated } : undefined;
+    }),
+    [episodes, progress], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const shown = season ?? cont?.episode.season ?? seasons[0]?.number ?? 1;
+  const list = episodes.filter((e) => e.season === shown);
+
+  const playItem = (e: Episode): VodPlayItem => ({
+    key: keyOf(e), kind: 'episode', sourceId: item.source_id, streamId: e.sourceItemId, ext: e.containerExtension, title,
+    subtitle: `${episodeLabel(e)}${e.title && !/^episod/i.test(e.title) ? ` · ${e.title}` : ''}`, poster, parentKey: item.key, durationSec: e.durationSec,
+  });
+  const playEp = (e: Episode) => {
+    const p = progress.get(keyOf(e));
+    onPlay({ queue: episodes.map(playItem), index: Math.max(0, episodes.indexOf(e)), startAt: p && !p.completed ? resumeFrom(p.position, p.duration) : null });
+  };
+
+  return (
+    <View style={[StyleSheet.absoluteFill, styles.detail]}>
+      <View style={{ width: 170, gap: 10 }}>
+        <Poster uri={poster} title={title} width={170} tone={TONES[1]!} radiusPx={radius.md} />
+      </View>
+      <View style={{ flex: 1, gap: 8 }}>
+        <T kind="display" weight="bold" lines={1}>{title}</T>
+        {d?.summary.synopsis ? <T kind="label" color={colors.textSecondary} lines={3}>{d.summary.synopsis}</T> : null}
+        <View style={{ flexDirection: 'row', gap: 10, marginVertical: 4 }}>
+          {cont ? <Btn first primary label={`${cont.resume ? 'Continuar' : 'Ver'} ${episodeLabel(cont.episode)}`} onPress={() => playEp(cont.episode)} /> : null}
+          <Btn first={!cont} label={fav ? '★ En Favoritos' : '☆ Favorito'} onPress={() => { void toggleVodFavorite({ key: item.key, kind: 'series', title, poster }, !fav).then(onChanged); setFav(!fav); }} />
+        </View>
+        {seasons.length > 1 ? (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }} style={{ flexGrow: 0 }}>
+            {seasons.map((s) => (
+              <Pressable key={s.number} onFocus={() => setSeason(s.number)} onPress={() => setSeason(s.number)}
+                style={({ focused }) => [styles.chip, shown === s.number && styles.on, focused && styles.focus]}>
+                {({ focused }) => <T kind="label" weight="semibold" color={focused ? colors.onAccent : shown === s.number ? colors.accent : colors.text}>{s.name}</T>}
+              </Pressable>
+            ))}
+          </ScrollView>
+        ) : null}
+        <FlatList
+          style={{ flex: 1 }}
+          data={list}
+          keyExtractor={(e) => e.sourceItemId}
+          renderItem={({ item: e }) => {
+            const p = progress.get(keyOf(e));
+            const pct = p && p.duration > 0 ? Math.min(100, (p.position / p.duration) * 100) : 0;
+            return (
+              <Pressable onPress={() => playEp(e)} style={({ focused }) => [styles.epRow, focused && styles.focus]}>
+                {({ focused }) => (
+                  <>
+                    <T kind="label" weight="bold" color={focused ? colors.onAccent : colors.textSecondary} style={{ width: 70 }}>{episodeLabel(e)}</T>
+                    <View style={{ flex: 1 }}>
+                      <T kind="label" weight="semibold" lines={1} color={focused ? colors.onAccent : colors.text}>{e.title || `Episodio ${e.episode}`}</T>
+                      {pct > 0 ? <View style={[styles.pbar, { position: 'relative', marginTop: 4, left: 0, right: 0 }]}><View style={[styles.pfill, { width: `${p?.completed ? 100 : pct}%` }]} /></View> : null}
+                    </View>
+                    <T kind="caption" color={focused ? colors.onAccent : colors.textTertiary}>{p?.completed ? 'Visto' : humanDuration(e.durationSec) ?? ''}</T>
+                  </>
+                )}
+              </Pressable>
+            );
+          }}
+          ListEmptyComponent={<T kind="label" color={colors.textSecondary}>{err ? `No se pudo cargar la serie: ${err}` : d ? 'Esta temporada no tiene episodios.' : 'Cargando episodios…'}</T>}
+        />
+      </View>
+    </View>
+  );
+}
+
+function Btn({ label, onPress, primary, first }: { label: string; onPress: () => void; primary?: boolean; first?: boolean }) {
+  return (
+    <Pressable hasTVPreferredFocus={first} onPress={onPress} style={({ focused }) => [styles.btn, primary && styles.on, focused && styles.focus]}>
+      {({ focused }) => <T kind="label" weight="bold" color={focused ? colors.onAccent : primary ? colors.accent : colors.text}>{label}</T>}
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  panel: { backgroundColor: colors.panel, borderRadius: radius.md, padding: 4, overflow: 'hidden' },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  cRow: { minHeight: 32, borderRadius: radius.sm, paddingHorizontal: 10, paddingVertical: 4, flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 1 },
+  focus: { backgroundColor: colors.accent },
+  on: { backgroundColor: colors.raised },
+  pbar: { position: 'absolute', left: 6, right: 6, bottom: 6, height: 4, borderRadius: 2, backgroundColor: '#00000088', overflow: 'hidden' },
+  pfill: { height: 4, backgroundColor: colors.accent },
+  detail: { padding: 32, flexDirection: 'row', gap: 24, backgroundColor: colors.bg },
+  btn: { height: 36, paddingHorizontal: 16, borderRadius: radius.pill, backgroundColor: colors.panel, justifyContent: 'center' },
+  chip: { height: 32, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: colors.panel, justifyContent: 'center' },
+  epRow: { minHeight: 44, borderRadius: radius.sm, paddingHorizontal: 10, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 2 },
+});

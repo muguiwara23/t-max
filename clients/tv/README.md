@@ -7,6 +7,15 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (0.5.0)
+
+- **Películas y Series** (`src/TvVod.tsx`, `src/TvVodPlayer.tsx`): categorías por lista, Continuar viendo, Favoritos,
+  carteles, ficha de película y de serie (temporadas y episodios) y reproductor con avance guardado (el mismo que el
+  celular). Reproductor: OK = pausa · ← → = retroceder/adelantar (más rápido si se mantiene) · ↓ o mantener OK = opciones.
+- Barra de íconos con todo junto arriba: TV en vivo, Películas, Series, Actualizar, Agregar lista, Ajustes (diseño de Arturo).
+- En pantalla completa, OK abre los ajustes del canal en **una sola línea abajo** (← → para recorrerla).
+- Arreglado: listas que se salían de su cuadro.
+
 ## Estado (0.4.0)
 
 - Disposición con casi todo a la izquierda: barra de íconos (TV en vivo, Actualizar, Agregar fuente, Ajustes),

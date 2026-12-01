@@ -1,18 +1,66 @@
 // Piezas de interfaz de T-Max TV.
-import { Pressable, StyleSheet } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 
 import { colors, radius } from '@shared/theme';
+import Icon, { type IconName } from '@shared/ui/Icon';
 import { T } from '@shared/ui/kit';
 
-export function TvButton({ label, onPress, primary }: { label: string; onPress: () => void; primary?: boolean }) {
+import { TV } from './tvTheme';
+
+export function TvButton({ label, onPress, primary, onFocus, first }: { label: string; onPress: () => void; primary?: boolean; onFocus?: () => void; first?: boolean }) {
   return (
-    <Pressable onPress={onPress} style={({ focused }) => [styles.btn, primary && { backgroundColor: colors.accent }, focused && styles.btnFocus]}>
+    <Pressable hasTVPreferredFocus={first} onFocus={onFocus} onPress={onPress} style={({ focused }) => [styles.btn, primary && { backgroundColor: colors.accent }, focused && styles.btnFocus]}>
       {({ focused }) => <T kind="caption" weight="bold" color={focused || primary ? colors.onAccent : colors.text}>{label}</T>}
     </Pressable>
   );
 }
 
+export type Section = 'live' | 'movies' | 'series';
+
+/** Lo que la barra de íconos necesita de la app. */
+export interface Nav {
+  go: (s: Section) => void;
+  refresh: () => void;
+  add: () => void;
+  settings: () => void;
+}
+
+const ITEMS: { id: Section | 'refresh' | 'add' | 'settings'; icon: IconName; label: string }[] = [
+  { id: 'live', icon: 'live', label: 'TV en vivo' },
+  { id: 'movies', icon: 'movies', label: 'Películas' },
+  { id: 'series', icon: 'series', label: 'Series' },
+  { id: 'refresh', icon: 'refresh', label: 'Actualizar listas' },
+  { id: 'add', icon: 'plus', label: 'Agregar lista' },
+  { id: 'settings', icon: 'settings', label: 'Ajustes' },
+];
+
+/** Barra de íconos de la izquierda: todo junto arriba, para llegar rápido a cualquier sección. */
+export function TvRail({ active, nav, onFocusItem }: { active: Section; nav: Nav; onFocusItem?: (label: string) => void }) {
+  const run = (id: (typeof ITEMS)[number]['id']) => {
+    if (id === 'refresh') nav.refresh();
+    else if (id === 'add') nav.add();
+    else if (id === 'settings') nav.settings();
+    else if (id !== active) nav.go(id);
+  };
+  return (
+    <View style={{ width: TV.railW, alignItems: 'center', gap: 6 }}>
+      <T kind="body" weight="bold" color={colors.accent} style={{ marginBottom: 4 }}>T</T>
+      {ITEMS.map((it) => {
+        const on = it.id === active;
+        return (
+          <Pressable key={it.id} accessibilityLabel={it.label} onFocus={() => onFocusItem?.(it.label)} onPress={() => run(it.id)}
+            style={({ focused }) => [styles.rail, on && styles.railOn, focused && styles.btnFocus]}>
+            {({ focused }) => <Icon name={it.icon} size={19} color={focused ? colors.onAccent : on ? colors.accent : colors.textSecondary} />}
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   btn: { height: 26, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: colors.raised, justifyContent: 'center' },
-  btnFocus: { backgroundColor: colors.accent, transform: [{ scale: 1.05 }] },
+  btnFocus: { backgroundColor: colors.accent },
+  rail: { width: 36, height: 36, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
+  railOn: { backgroundColor: colors.raised },
 });

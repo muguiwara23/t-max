@@ -21,7 +21,7 @@ export const TV = {
   pad: 14,
   railW: 44,
   headerH: 26,
-  groupsW: 200,
+  groupsW: 146,
   gap: 10,
   previewW: 304,
   previewH: 171,
