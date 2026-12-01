@@ -7,6 +7,15 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (0.9.0)
+
+- **Películas y series de Stalker** (`src/stalkerVod.ts`; núcleo: `StalkerClient.vodCategories/vodPage/vodSeasons/vodLink`).
+  El catálogo no se descarga: categorías y páginas (≈14 títulos) se piden al portal al entrar y al bajar. Películas usa
+  el módulo `vod` del portal (incluye series, que abren su ficha de serie); Series usa el módulo `series` si el portal lo
+  tiene. Un título abierto se guarda en `vod_items` (BD v6, columna `extra` con el comando del portal) para Continuar
+  viendo y Favoritos. Los enlaces se piden al portal al reproducir (son temporales).
+- Pendiente: películas y series de listas M3U; buscar dentro del catálogo Stalker (solo encuentra lo ya abierto).
+
 ## Estado (0.8.1)
 
 - Guía de canales **Stalker** sin XMLTV: se pide al portal la guía corta (`get_short_epg`, `StalkerClient.shortEpg`) de

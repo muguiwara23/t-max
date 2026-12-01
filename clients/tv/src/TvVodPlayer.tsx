@@ -7,12 +7,13 @@ import { useVideoPlayer, VideoView } from 'expo-video';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
-import { playUrl, saveProgress, type VodPlayRequest } from '@shared/data/vod';
+import { saveProgress, type VodPlayRequest } from '@shared/data/vod';
 import { clock } from '@shared/data/vod-mapping';
 import { colors, radius } from '@shared/theme';
 import { T } from '@shared/ui/kit';
 
 import { makeHold, setCapture, useRemote } from './remote';
+import { resolveVod } from './stalkerVod';
 import { exoBuffer } from './tvPrefs';
 
 type Opt = { label: string; run: () => void; on?: boolean };
@@ -63,11 +64,11 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
     setDur(0);
     live.current.pos = 0;
     live.current.dur = 0;
-    playUrl(item)
-      .then(async (u) => {
+    resolveVod(item)
+      .then(async (t) => {
         if (!alive) return;
-        setUrl(u);
-        await player.replaceAsync({ uri: u });
+        setUrl(t.uri);
+        await player.replaceAsync({ uri: t.uri, headers: t.headers });
         player.play();
       })
       .catch((e: unknown) => alive && setMsg(`No se pudo abrir: ${e instanceof Error ? e.message : String(e)}`));
@@ -149,7 +150,7 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
 
   const external = async () => {
     try {
-      const u = url ?? (await playUrl(item));
+      const u = url ?? (await resolveVod(item)).uri;
       await IntentLauncher.startActivityAsync('android.intent.action.VIEW', { data: u, type: 'video/*', extra: { title: item.title } });
     } catch {
       setMsg('No hay un reproductor externo instalado que abra este video.');

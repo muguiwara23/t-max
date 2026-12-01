@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AppError } from '../src/errors.ts';
 import { redact, redactHeaders } from '../src/redact.ts';
-import { parseStalkerChannels, parseStalkerShortEpg, resolveStalkerApi, StalkerClient, stalkerHeaders, stripCmd } from '../src/stalker.ts';
+import { parseStalkerChannels, parseStalkerSeasons, parseStalkerShortEpg, parseStalkerVodPage, resolveStalkerApi, StalkerClient, stalkerHeaders, stripCmd } from '../src/stalker.ts';
 import { fakeHttp, fixtureJson, query } from './helpers.ts';
 
 const cfg = { portalUrl: 'http://stalker.example.test/stalker_portal/c/', mac: '00:1A:79:00:00:00', timezone: 'America/Mexico_City', lang: 'es' };
@@ -247,4 +247,34 @@ test('parseStalkerShortEpg: guía corta del portal (datos inventados)', () => {
   assert.equal(r[1]!.title, 'Noticias de la noche');
   assert.equal(r[1]!.description, 'Resumen');
   assert.deepEqual(parseStalkerShortEpg({ js: null }), []);
+});
+
+test('Stalker VOD: página del catálogo y temporadas (datos inventados)', () => {
+  const page = parseStalkerVodPage({
+    js: {
+      total_items: '30', max_page_items: '14', data: [
+        { id: '10', name: 'Película de prueba', description: 'Una historia', year: '2021-05-01', time: '95', rating_imdb: '7.1', screenshot_uri: '/stalker_portal/screenshots/10.jpg', cmd: '/media/10.mpg', is_series: '0' },
+        { id: '11', name: 'Serie de prueba', cmd: '/media/11.mpg', is_series: 1, screenshot_uri: 'http://img.example.test/11.jpg', rating_imdb: 'N/A' },
+        { id: '', name: 'sin id', cmd: 'x' },
+      ],
+    },
+  }, 'http://stalker.example.test/stalker_portal/c/');
+  assert.equal(page.total, 30);
+  assert.equal(page.perPage, 14);
+  assert.equal(page.items.length, 2);
+  assert.equal(page.items[0]!.poster, 'http://stalker.example.test/stalker_portal/screenshots/10.jpg');
+  assert.equal(page.items[0]!.year, 2021);
+  assert.equal(page.items[0]!.durationMin, 95);
+  assert.equal(page.items[0]!.isSeries, false);
+  assert.equal(page.items[1]!.isSeries, true);
+  assert.equal(page.items[1]!.rating, null);
+
+  const seasons = parseStalkerSeasons({
+    js: { data: [
+      { id: '11:2', name: 'Temporada 2', series: [1, 2, 3], cmd: 'eyJ0eXBlIjoic2VyaWVzIn0=' },
+      { id: '11:1', name: 'Temporada 1', series: ['1', '2'], cmd: 'eyJzZWFzb24iOjF9' },
+    ] },
+  });
+  assert.deepEqual(seasons.map((x) => x.number), [1, 2]);
+  assert.deepEqual(seasons[1]!.episodes, [1, 2, 3]);
 });

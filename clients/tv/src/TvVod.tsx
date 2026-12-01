@@ -15,6 +15,10 @@ import { T } from '@shared/ui/kit';
 import Poster, { TONES } from '@shared/ui/Poster';
 
 import { TV } from './tvTheme';
+import {
+  isStalkerCat, isStalkerItem, rememberStalkerItem, stalkerCategories, stalkerEpisodeStream, stalkerInfo, stalkerItems,
+  stalkerSeriesDetail, stalkerVodSources,
+} from './stalkerVod';
 import TvVodPlayer from './TvVodPlayer';
 import { TvRail, type Nav } from './ui';
 
@@ -35,6 +39,8 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
   const [items, setItems] = useState<VodItem[]>([]);
   const [cont, setCont] = useState<UserVod[]>([]);
   const [more, setMore] = useState(true);
+  const [page, setPage] = useState(1);
+  const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState<VodItem | null>(null);
   const [play, setPlay] = useState<VodPlayRequest | null>(null);
   const [version, setVersion] = useState(0);
@@ -63,6 +69,14 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
         for (const x of mine) out.push({ kind: 'cat', id: x.id, name: x.name, count: x.count });
       }
       setCats(out);
+      // Listas Stalker: sus categorías se piden al portal (el catálogo no se descarga completo).
+      for (const s of await stalkerVodSources()) {
+        const sc = await stalkerCategories(s.id, kind).catch(() => []);
+        if (sc.length === 0) continue;
+        out.push({ kind: 'header', name: s.name });
+        for (const x of sc) out.push({ kind: 'cat', id: x.id, name: x.name, count: null });
+        setCats([...out]);
+      }
       if (c.length === 0) setCat((v) => (v === CONT ? VOD_ALL : v));
     })().catch(() => setCats([]));
   }, [kind, extVersion, version]);
@@ -73,20 +87,46 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
     let alive = true;
     setItems([]);
     setMore(true);
-    listVodItems(kind, null, cat, PAGE, 0)
-      .then((r) => {
-        if (!alive) return;
-        setItems(r);
-        setMore(r.length === PAGE);
-      })
-      .catch(() => setItems([]));
+    setPage(1);
+    if (isStalkerCat(cat)) {
+      setLoading(true);
+      stalkerItems(cat, 1)
+        .then((r) => {
+          if (!alive) return;
+          setItems(r.items);
+          setMore(r.more);
+        })
+        .catch(() => alive && setItems([]))
+        .finally(() => alive && setLoading(false));
+    } else {
+      listVodItems(kind, null, cat, PAGE, 0)
+        .then((r) => {
+          if (!alive) return;
+          setItems(r);
+          setMore(r.length === PAGE);
+        })
+        .catch(() => setItems([]));
+    }
     return () => {
       alive = false;
     };
   }, [kind, cat, extVersion, version]);
 
   const loadMore = () => {
-    if (!more || cat === CONT) return;
+    if (!more || cat === CONT || loading) return;
+    if (isStalkerCat(cat)) {
+      // Stalker: siguientes páginas del portal (≈14 títulos cada una).
+      setLoading(true);
+      stalkerItems(cat, page + 1)
+        .then((r) => {
+          setItems((x) => [...x, ...r.items.filter((n) => !x.some((o) => o.key === n.key))]);
+          setMore(r.more);
+          setPage((p) => p + 1);
+        })
+        .catch(() => setMore(false))
+        .finally(() => setLoading(false));
+      return;
+    }
     listVodItems(kind, null, cat, PAGE, items.length)
       .then((r) => {
         setItems((x) => [...x, ...r]);
@@ -131,7 +171,12 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
       const sub = isCont ? (item as UserVod).subtitle : null;
       return (
         <Pressable
-          onPress={() => (isCont ? void openCont(item as UserVod) : setOpen(item as VodItem))}
+          onPress={() => {
+            if (isCont) return void openCont(item as UserVod);
+            const it = item as VodItem;
+            if (isStalkerItem(it)) void rememberStalkerItem(it);
+            setOpen(it);
+          }}
           style={({ focused }) => [{ width: posterW, marginBottom: 12 }, focused && { transform: [{ scale: 1.06 }] }]}>
           {({ focused }) => (
             <>
@@ -197,14 +242,14 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
             initialNumToRender={18}
             ListEmptyComponent={
               <T kind="label" color={colors.textSecondary} style={{ padding: 12 }}>
-                {cat === CONT ? `Aquí aparecen las ${kind === 'movie' ? 'películas' : 'series'} que dejes a medias.` : cats.length <= 3 ? `Todavía no hay ${label.toLowerCase()}. Las listas Xtream traen películas y series al actualizarlas.` : 'Esta categoría está vacía.'}
+                {loading ? 'Cargando del portal…' : cat === CONT ? `Aquí aparecen las ${kind === 'movie' ? 'películas' : 'series'} que dejes a medias.` : cats.length <= 3 ? `Todavía no hay ${label.toLowerCase()}. Las listas Xtream traen películas y series al actualizarlas.` : 'Esta categoría está vacía.'}
               </T>
             }
           />
         </View>
       </View>
 
-      {open && !play && (kind === 'movie'
+      {open && !play && (open.kind === 'movie'
         ? <MovieDetail item={open} onPlay={setPlay} onChanged={() => setVersion((v) => v + 1)} />
         : <SeriesDetail item={open} onPlay={setPlay} onChanged={() => setVersion((v) => v + 1)} />)}
 
@@ -220,10 +265,18 @@ export function MovieDetail({ item, onPlay, onChanged }: { item: VodItem; onPlay
   const [fav, setFav] = useState(item.favorite);
   const [u, setU] = useState<UserVod | null>(null);
 
+  const stk = stalkerInfo(item);
   useEffect(() => {
-    movieDetail(item).then(setD).catch((e: unknown) => setErr(e instanceof Error ? e.message : String(e)));
+    if (stk) {
+      // Stalker: la ficha viene con el catálogo; no hay que pedir nada más.
+      setD({
+        sourceItemId: item.source_item_id, title: item.title, poster: item.poster, categoryId: item.category_id, rating: item.rating, year: item.year,
+        containerExtension: null, tmdbId: null, synopsis: stk.description, durationSec: stk.durationMin ? stk.durationMin * 60 : null,
+        genres: [], cast: stk.actors ? stk.actors.split(/\s*,\s*/).filter(Boolean) : [], director: stk.director, backdrop: null,
+      });
+    } else movieDetail(item).then(setD).catch((e: unknown) => setErr(e instanceof Error ? e.message : String(e)));
     userVodFor([item.key]).then((m) => setU(m.get(item.key) ?? null)).catch(() => {});
-  }, [item]);
+  }, [item]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const title = d?.title || item.title;
   const poster = d?.poster ?? item.poster;
@@ -236,7 +289,7 @@ export function MovieDetail({ item, onPlay, onChanged }: { item: VodItem; onPlay
   const start = (from: number | null) =>
     onPlay({
       queue: [{
-        key: item.key, kind: 'movie', sourceId: item.source_id, streamId: item.source_item_id, ext: d?.containerExtension ?? item.ext,
+        key: item.key, kind: 'movie', sourceId: item.source_id, streamId: stk ? stk.cmd : item.source_item_id, ext: stk ? null : d?.containerExtension ?? item.ext,
         title, subtitle: [d?.year ?? item.year, humanDuration(durationSec)].filter(Boolean).join(' · ') || null, poster, durationSec,
       }],
       index: 0,
@@ -279,9 +332,10 @@ export function SeriesDetail({ item, onPlay, onChanged }: { item: VodItem; onPla
   const [progress, setProgress] = useState<Map<string, UserVod>>(new Map());
   const [season, setSeason] = useState<number | null>(null);
 
+  const stk = !!stalkerInfo(item);
   useEffect(() => {
-    seriesDetail(item).then(setD).catch((e: unknown) => setErr(e instanceof Error ? e.message : String(e)));
-  }, [item]);
+    (stk ? stalkerSeriesDetail(item) : seriesDetail(item)).then(setD).catch((e: unknown) => setErr(e instanceof Error ? e.message : String(e)));
+  }, [item]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const episodes = useMemo(() => orderEpisodes(d?.episodes ?? []), [d]);
   const keyOf = (e: Episode) => episodeKey(item.source_id, e.sourceItemId);
@@ -306,7 +360,9 @@ export function SeriesDetail({ item, onPlay, onChanged }: { item: VodItem; onPla
   const list = episodes.filter((e) => e.season === shown);
 
   const playItem = (e: Episode): VodPlayItem => ({
-    key: keyOf(e), kind: 'episode', sourceId: item.source_id, streamId: e.sourceItemId, ext: e.containerExtension, title,
+    key: keyOf(e), kind: 'episode', sourceId: item.source_id,
+    ...(stk ? stalkerEpisodeStream(item, e) : { streamId: e.sourceItemId, ext: e.containerExtension }),
+    title,
     subtitle: `${episodeLabel(e)}${e.title && !/^episod/i.test(e.title) ? ` · ${e.title}` : ''}`, poster, parentKey: item.key, durationSec: e.durationSec,
   });
   const playEp = (e: Episode) => {

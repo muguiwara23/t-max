@@ -169,6 +169,85 @@ const num = (v: unknown): number | undefined => {
 
 const clean = (s: unknown): string => (typeof s === 'string' ? s.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim() : '');
 
+export type StalkerVodModule = 'vod' | 'series';
+
+export interface StalkerVodItem {
+  id: string;
+  name: string;
+  description: string | null;
+  director: string | null;
+  actors: string | null;
+  year: number | null;
+  durationMin: number | null;
+  rating: string | null;
+  poster: string | null;
+  cmd: string;
+  isSeries: boolean;
+}
+
+export interface StalkerVodPage {
+  items: StalkerVodItem[];
+  total: number;
+  perPage: number;
+}
+
+export interface StalkerSeason {
+  id: string;
+  name: string;
+  number: number;
+  episodes: number[];
+  cmd: string;
+}
+
+/** Cartel: algunos portales dan rutas relativas al propio portal. */
+function absUrl(v: string | null, portalUrl: string): string | null {
+  if (!v) return null;
+  if (/^https?:\/\//i.test(v)) return v;
+  const m = /^(https?:\/\/[^/]+)/i.exec(portalUrl);
+  return m ? `${m[1]}${v.startsWith('/') ? '' : '/'}${v}` : null;
+}
+
+export function parseStalkerVodPage(json: unknown, portalUrl: string): StalkerVodPage {
+  const root = obj(js(json));
+  const items: StalkerVodItem[] = [];
+  for (const raw of Array.isArray(root.data) ? root.data : []) {
+    const o = obj(raw);
+    const id = toStr(o.id);
+    const cmd = toStr(o.cmd);
+    const name = toStr(o.name) ?? toStr(o.o_name);
+    if (!id || !cmd || !name) continue;
+    const rating = toStr(o.rating_imdb) ?? toStr(o.rating_kinopoisk);
+    items.push({
+      id, name, cmd,
+      description: toStr(o.description) || null,
+      director: toStr(o.director) || null,
+      actors: toStr(o.actors) || null,
+      year: toInt(String(o.year ?? '').slice(0, 4)),
+      durationMin: toInt(o.time),
+      rating: rating && rating !== '0' && rating !== 'N/A' ? rating : null,
+      poster: absUrl(toStr(o.screenshot_uri) || toStr(o.cover_big) || null, portalUrl),
+      isSeries: toInt(o.is_series) === 1 || (Array.isArray(o.series) && o.series.length > 0),
+    });
+  }
+  return { items, total: toInt(root.total_items) ?? items.length, perPage: toInt(root.max_page_items) ?? (items.length || 14) };
+}
+
+export function parseStalkerSeasons(json: unknown): StalkerSeason[] {
+  const root = obj(js(json));
+  const out: StalkerSeason[] = [];
+  (Array.isArray(root.data) ? root.data : []).forEach((raw, i) => {
+    const o = obj(raw);
+    const id = toStr(o.id);
+    const cmd = toStr(o.cmd);
+    if (!id || !cmd) return;
+    const name = toStr(o.name) ?? `Temporada ${i + 1}`;
+    const num = toInt(/(\d+)\s*$/.exec(name)?.[1]) ?? toInt(String(id).split(':').pop()) ?? i + 1;
+    const eps = (Array.isArray(o.series) ? o.series : []).map((x) => toInt(x)).filter((x): x is number => x !== null && x > 0);
+    out.push({ id, name, number: num, episodes: eps.length ? eps : [1], cmd });
+  });
+  return out.sort((a, b) => a.number - b.number);
+}
+
 /** Un programa de la guía corta del portal (get_short_epg). Horas en milisegundos. */
 export interface StalkerEpgItem {
   start: number;
@@ -377,10 +456,37 @@ export class StalkerClient {
     return parseStalkerShortEpg(await this.call({ type: 'itv', action: 'get_short_epg', ch_id: channelId, size: String(size) }));
   }
 
-  async createLink(cmd: string, opts: { forceNewToken?: boolean } = {}): Promise<{ url: string; headers: Record<string, string> }> {
+  // ---------- Películas y series (videoclub del portal) ----------
+  // El portal entrega el catálogo en páginas pequeñas (≈14 títulos), así que no se descarga completo:
+  // se piden las categorías y luego cada página cuando hace falta.
+
+  async vodCategories(module: StalkerVodModule = 'vod'): Promise<Category[]> {
+    return parseStalkerGenres(await this.call({ type: module, action: 'get_categories' }));
+  }
+
+  async vodPage(module: StalkerVodModule, categoryId: string, page: number): Promise<StalkerVodPage> {
+    const res = await this.call({
+      type: module, action: 'get_ordered_list', category: categoryId, genre: '*', p: String(page),
+      sortby: 'added', fav: '0', hd: '0', not_ended: '0', abc: '*',
+    });
+    return parseStalkerVodPage(res, this.cfg.portalUrl);
+  }
+
+  /** Temporadas de una serie (cada una trae los números de sus episodios). */
+  async vodSeasons(module: StalkerVodModule, movieId: string): Promise<StalkerSeason[]> {
+    const res = await this.call({ type: module, action: 'get_ordered_list', movie_id: movieId, season_id: '0', episode_id: '0', p: '1' });
+    return parseStalkerSeasons(res);
+  }
+
+  /** Enlace para ver una película o un episodio (`series` = número de episodio dentro de la temporada). */
+  async vodLink(cmd: string, series?: number): Promise<{ url: string; headers: Record<string, string> }> {
+    return this.createLink(cmd, { type: 'vod', series: series ? String(series) : '' });
+  }
+
+  async createLink(cmd: string, opts: { forceNewToken?: boolean; type?: string; series?: string } = {}): Promise<{ url: string; headers: Record<string, string> }> {
     if (opts.forceNewToken) this.resetToken();
     const attempt = async (): Promise<string | null> => {
-      const res = await this.call({ type: 'itv', action: 'create_link', cmd, series: '', forced_storage: 'undefined', disable_ad: '0', download: '0' });
+      const res = await this.call({ type: opts.type ?? 'itv', action: 'create_link', cmd, series: opts.series ?? '', forced_storage: 'undefined', disable_ad: '0', download: '0' });
       const out = toStr(obj(js(res)).cmd);
       const url = out ? stripCmd(out) : null;
       // Algunos portales devuelven el cmd sin resolver (localhost) cuando el token no es válido.

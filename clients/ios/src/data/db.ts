@@ -59,6 +59,8 @@ const MIGRATIONS: string[] = [
   // v5: canales ocultos y orden manual de canales (preferencias del usuario; no se tocan al actualizar).
   `ALTER TABLE user_channels ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
    ALTER TABLE user_channels ADD COLUMN manual_sort INTEGER;`,
+  // v6: datos extra de un título (p. ej. Stalker: comando del portal y ficha), para reabrirlo desde "Continuar viendo".
+  `ALTER TABLE vod_items ADD COLUMN extra TEXT;`,
 ];
 
 export function getDb(): Promise<SQLite.SQLiteDatabase> {
