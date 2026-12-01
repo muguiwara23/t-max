@@ -565,7 +565,6 @@ export default function TvLive({ extVersion, nav, phone, busy }: {
         {/* Listas y grupos: cada fuente por separado */}
         <View style={[styles.panel, { width: TV.groupsW }]}>
           <FlatList
-            style={{ flex: 1 }}
             data={groupEntries}
             keyExtractor={(e) => (e.kind === 'source' ? `s:${e.id}` : e.g.id)}
             renderItem={({ item: e }) =>
@@ -854,7 +853,7 @@ const EMPTY = <T kind="label" color={colors.textSecondary} style={{ padding: 12 
 
 const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  panel: { backgroundColor: colors.panel, borderRadius: radius.md, padding: 4, overflow: 'hidden' },
+  panel: { backgroundColor: colors.panel, borderRadius: radius.md, padding: 4 },
   rail: { width: 36, height: 36, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
   railOn: { backgroundColor: colors.raised },
   gRow: { minHeight: 32, borderRadius: radius.sm, paddingHorizontal: 10, paddingVertical: 4, flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 1 },
@@ -881,7 +880,7 @@ const styles = StyleSheet.create({
   chip: { height: 34, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: colors.raised, justifyContent: 'center' },
   leftPanel: { position: 'absolute', left: 18, top: 18, width: 300, borderRadius: radius.lg, backgroundColor: colors.overlayPanel, padding: 12, gap: 2 },
   side: { position: 'absolute', left: 18, top: 18, bottom: 18, flexDirection: 'row', gap: 8 },
-  col: { borderRadius: radius.lg, backgroundColor: colors.overlayPanel, padding: 6, overflow: 'hidden' },
+  col: { borderRadius: radius.lg, backgroundColor: colors.overlayPanel, padding: 6 },
   colHead: { marginLeft: 8, marginBottom: 4 },
   live: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 8, height: 20, borderRadius: radius.pill, backgroundColor: '#FF5A4E33' },
   dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.live },

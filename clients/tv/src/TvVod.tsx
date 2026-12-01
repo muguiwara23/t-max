@@ -158,7 +158,6 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
 
         <View style={[styles.panel, { width: CAT_W }]}>
           <FlatList
-            style={{ flex: 1 }}
             data={cats}
             keyExtractor={(e, i) => (e.kind === 'cat' ? e.id : `h${i}`)}
             renderItem={({ item: e }) =>
@@ -375,7 +374,7 @@ function Btn({ label, onPress, primary, first }: { label: string; onPress: () =>
 }
 
 const styles = StyleSheet.create({
-  panel: { backgroundColor: colors.panel, borderRadius: radius.md, padding: 4, overflow: 'hidden' },
+  panel: { backgroundColor: colors.panel, borderRadius: radius.md, padding: 4 },
   header: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   cRow: { minHeight: 32, borderRadius: radius.sm, paddingHorizontal: 10, paddingVertical: 4, flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 1 },
   focus: { backgroundColor: colors.accent },

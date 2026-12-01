@@ -20,7 +20,7 @@ import { listSources } from '@shared/data/sources';
 import { refreshSource } from '@shared/data/sync';
 import TvSettings from './src/TvSettings';
 
-export const TV_VERSION = '0.5.0';
+export const TV_VERSION = '0.5.1';
 
 type Fatal = { message: string; stack?: string };
 
