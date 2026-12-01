@@ -17,7 +17,7 @@ import Poster, { TONES } from '@shared/ui/Poster';
 import { TV } from './tvTheme';
 import {
   isStalkerCat, isStalkerItem, rememberStalkerItem, stalkerCategories, stalkerEpisodeStream, stalkerInfo, stalkerItems,
-  stalkerSeriesDetail, stalkerVodSources,
+  stalkerMovieStream, stalkerSeriesDetail, stalkerVodSources,
 } from './stalkerVod';
 import TvVodPlayer from './TvVodPlayer';
 import { TvRail, type Nav } from './ui';
@@ -41,6 +41,7 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
   const [more, setMore] = useState(true);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
+  const [loadErr, setLoadErr] = useState<string | null>(null);
   const [open, setOpen] = useState<VodItem | null>(null);
   const [play, setPlay] = useState<VodPlayRequest | null>(null);
   const [version, setVersion] = useState(0);
@@ -90,13 +91,18 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
     setPage(1);
     if (isStalkerCat(cat)) {
       setLoading(true);
+      setLoadErr(null);
       stalkerItems(cat, 1)
         .then((r) => {
           if (!alive) return;
           setItems(r.items);
           setMore(r.more);
         })
-        .catch(() => alive && setItems([]))
+        .catch((e: unknown) => {
+          if (!alive) return;
+          setItems([]);
+          setLoadErr(e instanceof Error ? e.message : String(e));
+        })
         .finally(() => alive && setLoading(false));
     } else {
       listVodItems(kind, null, cat, PAGE, 0)
@@ -242,7 +248,7 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
             initialNumToRender={18}
             ListEmptyComponent={
               <T kind="label" color={colors.textSecondary} style={{ padding: 12 }}>
-                {loading ? 'Cargando del portal…' : cat === CONT ? `Aquí aparecen las ${kind === 'movie' ? 'películas' : 'series'} que dejes a medias.` : cats.length <= 3 ? `Todavía no hay ${label.toLowerCase()}. Las listas Xtream traen películas y series al actualizarlas.` : 'Esta categoría está vacía.'}
+                {loading ? 'Cargando del portal…' : loadErr ? `El portal no respondió: ${loadErr}` : cat === CONT ? `Aquí aparecen las ${kind === 'movie' ? 'películas' : 'series'} que dejes a medias.` : cats.length <= 3 ? `Todavía no hay ${label.toLowerCase()}. Las listas Xtream traen películas y series al actualizarlas.` : 'Esta categoría está vacía.'}
               </T>
             }
           />
@@ -289,7 +295,8 @@ export function MovieDetail({ item, onPlay, onChanged }: { item: VodItem; onPlay
   const start = (from: number | null) =>
     onPlay({
       queue: [{
-        key: item.key, kind: 'movie', sourceId: item.source_id, streamId: stk ? stk.cmd : item.source_item_id, ext: stk ? null : d?.containerExtension ?? item.ext,
+        key: item.key, kind: 'movie', sourceId: item.source_id,
+        ...(stk ? stalkerMovieStream(item) : { streamId: item.source_item_id, ext: d?.containerExtension ?? item.ext }),
         title, subtitle: [d?.year ?? item.year, humanDuration(durationSec)].filter(Boolean).join(' · ') || null, poster, durationSec,
       }],
       index: 0,

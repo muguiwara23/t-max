@@ -2,7 +2,7 @@
 // así que no se descarga completo: categorías y páginas se piden al entrar y se guardan en memoria.
 // Un título que se abre se guarda en la base local (con su comando del portal) para que aparezca en
 // "Continuar viendo" y Favoritos aunque se cierre la app.
-import type { Episode, SeriesDetail, StalkerVodItem, StalkerVodModule } from '@tmax/core';
+import type { Episode, SeriesDetail, StalkerVodItem, StalkerVodModule, StalkerVodRef } from '@tmax/core';
 
 import { getDb } from '@shared/data/db';
 import { getSecrets, listSources, type Source } from '@shared/data/sources';
@@ -13,6 +13,7 @@ import { movieKey, seriesKey } from '@shared/data/vod-mapping';
 export interface StalkerInfo {
   module: StalkerVodModule;
   cmd: string;
+  hasFiles?: boolean;
   description: string | null;
   director: string | null;
   actors: string | null;
@@ -62,7 +63,7 @@ export async function stalkerItems(category: string, page: number): Promise<{ it
   const items: VodItem[] = res.items.map((x: StalkerVodItem, i) => {
     const series = module === 'series' || x.isSeries;
     const key = series ? seriesKey(sourceId, x.id) : movieKey(sourceId, x.id);
-    info.set(key, { module, cmd: x.cmd, description: x.description, director: x.director, actors: x.actors, durationMin: x.durationMin });
+    info.set(key, { module, cmd: x.cmd, hasFiles: x.hasFiles, description: x.description, director: x.director, actors: x.actors, durationMin: x.durationMin });
     return {
       key, source_id: sourceId, kind: series ? 'series' : 'movie', source_item_id: x.id, category_id: category,
       title: x.name, poster: x.poster, rating: x.rating, year: x.year, ext: null, sort: (page - 1) * res.perPage + i,
@@ -106,8 +107,8 @@ export async function rememberStalkerItem(item: VodItem): Promise<void> {
   );
 }
 
-// Comando de cada temporada, para pedir el enlace de un episodio.
-const seasonCmd = new Map<string, string>();
+// Lo necesario para pedir al portal el enlace de cada episodio.
+const epRef = new Map<string, StalkerVodRef>();
 
 /** Temporadas y episodios de una serie Stalker, con la misma forma que las de Xtream. */
 export async function stalkerSeriesDetail(item: VodItem): Promise<SeriesDetail> {
@@ -115,9 +116,11 @@ export async function stalkerSeriesDetail(item: VodItem): Promise<SeriesDetail> 
   const seasons = await (await client(item.source_id)).vodSeasons(i?.module ?? 'vod', item.source_item_id);
   const episodes: Episode[] = [];
   for (const s of seasons) {
-    seasonCmd.set(`${item.key}|${s.number}`, s.cmd);
-    for (const n of s.episodes) {
-      episodes.push({ sourceItemId: `${item.source_item_id}:${s.number}:${n}`, season: s.number, episode: n, title: `Episodio ${n}`, durationSec: null, containerExtension: null, synopsis: null });
+    for (const e of s.episodes) {
+      epRef.set(`${item.key}|${s.number}|${e.number}`, {
+        movieId: item.source_item_id, cmd: e.cmd ?? s.cmd, seasonId: s.id, episodeId: e.id, series: e.id ? undefined : e.number,
+      });
+      episodes.push({ sourceItemId: `${item.source_item_id}:${s.number}:${e.number}`, season: s.number, episode: e.number, title: e.name ?? `Episodio ${e.number}`, durationSec: null, containerExtension: null, synopsis: null });
     }
   }
   return {
@@ -127,16 +130,29 @@ export async function stalkerSeriesDetail(item: VodItem): Promise<SeriesDetail> 
   };
 }
 
-/** Lo que el reproductor necesita para un episodio Stalker: el comando de su temporada y su número. */
+/** Lo que el reproductor necesita para un episodio Stalker (se guarda como texto en streamId). */
 export function stalkerEpisodeStream(series: VodItem, e: Episode): { streamId: string; ext: string } {
-  return { streamId: seasonCmd.get(`${series.key}|${e.season}`) ?? stalkerInfo(series)?.cmd ?? '', ext: String(e.episode) };
+  const ref = epRef.get(`${series.key}|${e.season}|${e.episode}`) ?? { movieId: series.source_item_id, cmd: stalkerInfo(series)?.cmd ?? '', series: e.episode };
+  return { streamId: JSON.stringify(ref), ext: 'stk' };
+}
+
+/** Lo mismo para una película. */
+export function stalkerMovieStream(item: VodItem): { streamId: string; ext: string } {
+  const i = stalkerInfo(item);
+  return { streamId: JSON.stringify({ movieId: item.source_item_id, cmd: i?.cmd ?? '', hasFiles: i?.hasFiles }), ext: 'stk' };
 }
 
 /** Enlace para reproducir: Stalker lo pide al portal en el momento (son temporales); Xtream es directo. */
 export async function resolveVod(it: VodPlayItem): Promise<{ uri: string; headers?: Record<string, string> }> {
   const source = (await listSources()).find((s) => s.id === it.sourceId);
   if (source?.type === 'stalker') {
-    const link = await (await client(it.sourceId)).vodLink(it.streamId, it.kind === 'episode' && it.ext ? Number(it.ext) : undefined);
+    let ref: StalkerVodRef;
+    try {
+      ref = JSON.parse(it.streamId) as StalkerVodRef;
+    } catch {
+      ref = { movieId: '', cmd: it.streamId };
+    }
+    const link = await (await client(it.sourceId)).vodLink(ref);
     return { uri: link.url, headers: link.headers };
   }
   return { uri: await playUrl(it) };

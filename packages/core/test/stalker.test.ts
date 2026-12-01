@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AppError } from '../src/errors.ts';
 import { redact, redactHeaders } from '../src/redact.ts';
-import { parseStalkerChannels, parseStalkerSeasons, parseStalkerShortEpg, parseStalkerVodPage, resolveStalkerApi, StalkerClient, stalkerHeaders, stripCmd } from '../src/stalker.ts';
+import { parseStalkerChannels, parseStalkerEpisodes, parseStalkerSeasons, parseStalkerShortEpg, parseStalkerVodPage, resolveStalkerApi, StalkerClient, stalkerHeaders, stripCmd } from '../src/stalker.ts';
 import { fakeHttp, fixtureJson, query } from './helpers.ts';
 
 const cfg = { portalUrl: 'http://stalker.example.test/stalker_portal/c/', mac: '00:1A:79:00:00:00', timezone: 'America/Mexico_City', lang: 'es' };
@@ -276,5 +276,13 @@ test('Stalker VOD: página del catálogo y temporadas (datos inventados)', () =>
     ] },
   });
   assert.deepEqual(seasons.map((x) => x.number), [1, 2]);
-  assert.deepEqual(seasons[1]!.episodes, [1, 2, 3]);
+  assert.deepEqual(seasons[1]!.episodes.map((e) => e.number), [1, 2, 3]);
+
+  // Portal que no manda `cmd` en la lista y tiene los archivos aparte.
+  const p2 = parseStalkerVodPage({ js: { data: [{ movie_id: 77, o_name: 'Original', cover: 'http://img.example.test/77.jpg', has_files: 1 }] } }, 'http://stalker.example.test/c/');
+  assert.equal(p2.items[0]!.id, '77');
+  assert.equal(p2.items[0]!.cmd, '');
+  assert.equal(p2.items[0]!.hasFiles, true);
+  const eps = parseStalkerEpisodes({ js: { data: [{ id: 'e2', name: 'Episodio 2', series_number: 2 }, { id: 'e1', name: 'Episodio 1', series_number: '1' }] } });
+  assert.deepEqual(eps.map((e) => [e.number, e.id]), [[1, 'e1'], [2, 'e2']]);
 });

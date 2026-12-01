@@ -181,7 +181,10 @@ export interface StalkerVodItem {
   durationMin: number | null;
   rating: string | null;
   poster: string | null;
+  /** Comando del portal; algunos portales no lo mandan en la lista (se resuelve al reproducir). */
   cmd: string;
+  /** El portal guarda los archivos aparte: el comando real se busca al reproducir (`/media/file_<id>.mpg`). */
+  hasFiles: boolean;
   isSeries: boolean;
 }
 
@@ -191,12 +194,31 @@ export interface StalkerVodPage {
   perPage: number;
 }
 
+export interface StalkerEpisode {
+  number: number;
+  /** id del episodio (portales con temporadas/episodios/archivos); null en portales con lista `series`. */
+  id: string | null;
+  name: string | null;
+  cmd: string | null;
+}
+
 export interface StalkerSeason {
   id: string;
   name: string;
   number: number;
-  episodes: number[];
+  episodes: StalkerEpisode[];
   cmd: string;
+}
+
+/** Qué reproducir: película o episodio, con lo necesario para pedir su enlace al portal. */
+export interface StalkerVodRef {
+  movieId: string;
+  cmd: string;
+  hasFiles?: boolean;
+  seasonId?: string;
+  episodeId?: string | null;
+  /** Número de episodio (portales con lista `series` dentro de la temporada). */
+  series?: number;
 }
 
 /** Cartel: algunos portales dan rutas relativas al propio portal. */
@@ -207,43 +229,75 @@ function absUrl(v: string | null, portalUrl: string): string | null {
   return m ? `${m[1]}${v.startsWith('/') ? '' : '/'}${v}` : null;
 }
 
+// Lectura del catálogo y de las temporadas basada en IPTVnator (MIT, github.com/4gray/iptvnator):
+// id en id/stream_id/movie_id, títulos y carteles en varios campos, y `cmd` opcional.
+const first = (...v: unknown[]): string | null => {
+  for (const x of v) {
+    const t = toStr(x);
+    if (t) return t;
+  }
+  return null;
+};
+const rowsOf = (json: unknown): unknown[] => {
+  const j = js(json);
+  if (Array.isArray(j)) return j;
+  const d = obj(j).data;
+  return Array.isArray(d) ? d : [];
+};
+
 export function parseStalkerVodPage(json: unknown, portalUrl: string): StalkerVodPage {
   const root = obj(js(json));
   const items: StalkerVodItem[] = [];
-  for (const raw of Array.isArray(root.data) ? root.data : []) {
+  for (const raw of rowsOf(json)) {
     const o = obj(raw);
-    const id = toStr(o.id);
-    const cmd = toStr(o.cmd);
-    const name = toStr(o.name) ?? toStr(o.o_name);
-    if (!id || !cmd || !name) continue;
-    const rating = toStr(o.rating_imdb) ?? toStr(o.rating_kinopoisk);
+    const id = first(o.id, o.stream_id, o.movie_id);
+    const name = first(o.name, o.o_name, o.title);
+    if (!id || !name) continue;
+    const rating = first(o.rating_imdb, o.rating_kinopoisk);
     items.push({
-      id, name, cmd,
+      id, name,
+      cmd: toStr(o.cmd) ?? '',
+      hasFiles: o.has_files !== undefined,
       description: toStr(o.description) || null,
       director: toStr(o.director) || null,
       actors: toStr(o.actors) || null,
       year: toInt(String(o.year ?? '').slice(0, 4)),
       durationMin: toInt(o.time),
       rating: rating && rating !== '0' && rating !== 'N/A' ? rating : null,
-      poster: absUrl(toStr(o.screenshot_uri) || toStr(o.cover_big) || null, portalUrl),
-      isSeries: toInt(o.is_series) === 1 || (Array.isArray(o.series) && o.series.length > 0),
+      poster: absUrl(first(o.screenshot_uri, o.cover, o.cover_big, o.logo, o.poster_url), portalUrl),
+      isSeries: toInt(o.is_series) === 1 || o.is_series === true || (Array.isArray(o.series) && o.series.length > 0),
     });
   }
   return { items, total: toInt(root.total_items) ?? items.length, perPage: toInt(root.max_page_items) ?? (items.length || 14) };
 }
 
 export function parseStalkerSeasons(json: unknown): StalkerSeason[] {
-  const root = obj(js(json));
   const out: StalkerSeason[] = [];
-  (Array.isArray(root.data) ? root.data : []).forEach((raw, i) => {
+  rowsOf(json).forEach((raw, i) => {
     const o = obj(raw);
     const id = toStr(o.id);
-    const cmd = toStr(o.cmd);
-    if (!id || !cmd) return;
-    const name = toStr(o.name) ?? `Temporada ${i + 1}`;
-    const num = toInt(/(\d+)\s*$/.exec(name)?.[1]) ?? toInt(String(id).split(':').pop()) ?? i + 1;
-    const eps = (Array.isArray(o.series) ? o.series : []).map((x) => toInt(x)).filter((x): x is number => x !== null && x > 0);
-    out.push({ id, name, number: num, episodes: eps.length ? eps : [1], cmd });
+    if (!id) return;
+    const name = first(o.name, o.season_name) ?? `Temporada ${i + 1}`;
+    const num = toInt(o.season_number) ?? toInt(/(\d+)\s*$/.exec(name)?.[1]) ?? toInt(String(id).split(':').pop()) ?? i + 1;
+    const eps = (Array.isArray(o.series) ? o.series : [])
+      .map((x) => toInt(x))
+      .filter((x): x is number => x !== null && x > 0)
+      .map((n) => ({ number: n, id: null, name: null, cmd: null }));
+    out.push({ id, name, number: num, episodes: eps, cmd: toStr(o.cmd) ?? '' });
+  });
+  return out.sort((a, b) => a.number - b.number);
+}
+
+/** Episodios de una temporada (portales que los dan aparte). */
+export function parseStalkerEpisodes(json: unknown): StalkerEpisode[] {
+  const out: StalkerEpisode[] = [];
+  rowsOf(json).forEach((raw, i) => {
+    const o = obj(raw);
+    const id = toStr(o.id);
+    if (!id) return;
+    const name = first(o.name, o.episode_name);
+    const num = toInt(o.series_number) ?? toInt(o.episode_number) ?? toInt(/(\d+)\s*$/.exec(name ?? '')?.[1]) ?? i + 1;
+    out.push({ number: num, id, name, cmd: toStr(o.cmd) });
   });
   return out.sort((a, b) => a.number - b.number);
 }
@@ -465,22 +519,43 @@ export class StalkerClient {
   }
 
   async vodPage(module: StalkerVodModule, categoryId: string, page: number): Promise<StalkerVodPage> {
-    const res = await this.call({
-      type: module, action: 'get_ordered_list', category: categoryId, genre: '*', p: String(page),
-      sortby: 'added', fav: '0', hd: '0', not_ended: '0', abc: '*',
-    });
+    // Como IPTVnator: la categoría va también en `genre` (algunos portales filtran por ahí).
+    const res = await this.call({ type: module, action: 'get_ordered_list', category: categoryId, genre: categoryId, sortby: 'added', p: String(page) });
     return parseStalkerVodPage(res, this.cfg.portalUrl);
   }
 
-  /** Temporadas de una serie (cada una trae los números de sus episodios). */
+  /** Temporadas de una serie, cada una con sus episodios. */
   async vodSeasons(module: StalkerVodModule, movieId: string): Promise<StalkerSeason[]> {
-    const res = await this.call({ type: module, action: 'get_ordered_list', movie_id: movieId, season_id: '0', episode_id: '0', p: '1' });
-    return parseStalkerSeasons(res);
+    const seasons = parseStalkerSeasons(await this.call({ type: module, action: 'get_ordered_list', movie_id: movieId, season_id: '0', episode_id: '0', p: '1' }));
+    for (const s of seasons) {
+      if (s.episodes.length) continue;
+      // Portales nuevos: los episodios se piden por temporada.
+      const eps = parseStalkerEpisodes(await this.call({ type: module, action: 'get_ordered_list', movie_id: movieId, season_id: s.id, episode_id: '0', p: '1' }).catch(() => null));
+      s.episodes = eps.length ? eps : [{ number: 1, id: null, name: null, cmd: null }];
+    }
+    return seasons;
   }
 
-  /** Enlace para ver una película o un episodio (`series` = número de episodio dentro de la temporada). */
-  async vodLink(cmd: string, series?: number): Promise<{ url: string; headers: Record<string, string> }> {
-    return this.createLink(cmd, { type: 'vod', series: series ? String(series) : '' });
+  /** Comando real de un archivo (`/media/file_<id>.mpg`) cuando el portal guarda los archivos aparte. */
+  private async fileCmd(params: Record<string, string>): Promise<string | null> {
+    for (const raw of rowsOf(await this.call({ type: 'vod', action: 'get_ordered_list', p: '1', ...params }))) {
+      const f = obj(raw);
+      const isFile = f.is_file === undefined || [true, 1, '1'].includes(f.is_file as never);
+      if (isFile && toStr(f.id)) return toStr(f.cmd) ?? `/media/file_${toStr(f.id)}.mpg`;
+    }
+    return null;
+  }
+
+  /** Enlace para ver una película o un episodio. */
+  async vodLink(ref: StalkerVodRef): Promise<{ url: string; headers: Record<string, string> }> {
+    let cmd = ref.cmd;
+    if (ref.episodeId && ref.seasonId) {
+      cmd = (await this.fileCmd({ movie_id: ref.movieId, season_id: ref.seasonId, episode_id: ref.episodeId })) ?? cmd;
+    } else if (!ref.seasonId && (!cmd || (ref.hasFiles && !cmd.includes('://') && cmd.includes('/media/') && !cmd.includes('/media/file_')))) {
+      cmd = (await this.fileCmd({ movie_id: ref.movieId })) ?? cmd;
+    }
+    if (!cmd) throw new AppError('PROVIDER_UNEXPECTED', 'El portal no tiene un archivo para este título.');
+    return this.createLink(cmd, { type: 'vod', series: ref.series ? String(ref.series) : '' });
   }
 
   async createLink(cmd: string, opts: { forceNewToken?: boolean; type?: string; series?: string } = {}): Promise<{ url: string; headers: Record<string, string> }> {

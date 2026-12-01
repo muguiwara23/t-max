@@ -121,6 +121,8 @@ export async function refreshSource(source: Source, progress: Progress = () => {
       progress('Conectando al portal…');
       const [genres, live] = await Promise.all([client.genres(), client.channels()]);
       ({ groups, channels } = mapProviderLive(source.id, genres, live));
+      // Stalker: guía XMLTV externa si la persona la puso (si no, la TV pide la guía corta al portal).
+      epgUrl = source.config.epgUrl || null;
     }
 
     let programmes = null;

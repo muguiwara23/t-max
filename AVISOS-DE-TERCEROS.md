@@ -10,6 +10,9 @@ Cada entrada indica qué se tomó, de dónde y bajo qué licencia (ver `docs/adr
   `get_profile` con identidad MAG250 completa y `metrics`, `do_auth` para portales con usuario), parámetros del perfil
   del decodificador, codificación del parámetro `cmd`, cabeceras/cookie (`SN`, `__cfduid`), derivación de `device_id`,
   detección de respuestas de rechazo y de conflicto de aparato, y la cadencia del watchdog según `watchdog_timeout`.
+- **También (2026-12-01):** lectura del videoclub Stalker: id en `id`/`stream_id`/`movie_id`, títulos y carteles en varios
+  campos, `cmd` opcional, categoría también en `genre`, y resolución de archivos (`/media/file_<id>.mpg`) para películas y
+  episodios por temporada (`get_ordered_list` con `movie_id`/`season_id`/`episode_id`).
 - **Dónde:** `packages/core/src/stalker.ts`.
 
 ```

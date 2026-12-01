@@ -7,6 +7,13 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (0.9.1)
+
+- Stalker VOD: lectura como IPTVnator (MIT): títulos sin `cmd` en la lista, categoría también en `genre`, archivos por
+  `movie_id` y episodios por temporada. Si el portal falla se ve el motivo en la cuadrícula.
+- **Opciones de cada lista** (Ajustes → Fuentes → Opciones): activar/desactivar, borrar, guía XMLTV externa (también para
+  Stalker) y mostrar/ocultar sus grupos.
+
 ## Estado (0.9.0)
 
 - **Películas y series de Stalker** (`src/stalkerVod.ts`; núcleo: `StalkerClient.vodCategories/vodPage/vodSeasons/vodLink`).
