@@ -20,7 +20,8 @@ import { listReminders, type Reminder } from '@shared/data/reminders';
 import { loadTvPrefs } from './src/tvPrefs';
 import type { Nav, Section } from './src/ui';
 import { invalidatePlaybackCache } from '@shared/data/playback';
-import { listSources } from '@shared/data/sources';
+import { listSources, sourceSettings } from '@shared/data/sources';
+import { afterRefresh, getListPrefs } from './src/listPrefs';
 import { refreshSource } from '@shared/data/sync';
 import TvSettings from './src/TvSettings';
 
@@ -197,13 +198,24 @@ export default function App() {
   const busyRef = useRef(false);
   useEffect(() => {
     if (!dbReady) return;
+    // Cada lista puede tener su propio intervalo (Opciones de la lista) o usar el general, y
+    // "actualizar al abrir la app".
+    let opening = true;
     const tick = async () => {
       if (busyRef.current) return;
       const p = await loadTvPrefs();
-      if (p.auto === 'manual') return;
-      const due = Number(p.auto) * 3600000;
-      const stale = (await listSources()).filter((x) => x.enabled && (!x.lastRefresh || Date.now() - x.lastRefresh > due));
-      if (stale.length) await refreshAll(stale.map((x) => x.id));
+      const general = p.auto === 'manual' ? 0 : Number(p.auto);
+      const ids: string[] = [];
+      for (const x of await listSources()) {
+        if (!x.enabled) continue;
+        const lp = await getListPrefs(x.id); // también deja en memoria las opciones de la lista
+        const own = sourceSettings(x).autoRefreshHours;
+        const hours = own !== undefined ? own : general;
+        const stale = hours > 0 && (!x.lastRefresh || Date.now() - x.lastRefresh > hours * 3600000);
+        if (stale || (opening && lp.onStart)) ids.push(x.id);
+      }
+      opening = false;
+      if (ids.length) await refreshAll(ids);
     };
     const first = setTimeout(() => void tick().catch(() => {}), 4000);
     const every = setInterval(() => void tick().catch(() => {}), 10 * 60000);
@@ -220,6 +232,7 @@ export default function App() {
       if (!s.enabled || (only && !only.includes(s.id))) continue;
       setBusy(`Actualizando ${s.name}…`);
       await refreshSource(s, (m) => setBusy(`${s.name}: ${m}`)).catch(() => {});
+      await afterRefresh(s.id).catch(() => {});
     }
     invalidatePlaybackCache();
     setBusy(null);

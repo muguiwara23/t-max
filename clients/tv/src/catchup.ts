@@ -8,9 +8,11 @@ import type { ChannelItem } from '@shared/data/queries';
 import { getSecrets, listSources, sourceSettings } from '@shared/data/sources';
 import { fetchHttp } from '@shared/platform/http';
 
+import { catchupOff } from './listPrefs';
+
 /** ¿Se puede ver este programa ya pasado? */
 export function canCatchup(ch: ChannelItem, p: ProgrammeRow, now = Date.now()): boolean {
-  return ch.source_type === 'xtream' && ch.catchup_days > 0 && p.end <= now + 60000 && p.start >= now - ch.catchup_days * 86400000;
+  return ch.source_type === 'xtream' && !catchupOff(ch.source_id) && ch.catchup_days > 0 && p.end <= now + 60000 && p.start >= now - ch.catchup_days * 86400000;
 }
 
 const tzCache = new Map<string, string | null>();

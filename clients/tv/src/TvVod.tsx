@@ -14,6 +14,7 @@ import { colors, radius } from '@shared/theme';
 import { T } from '@shared/ui/kit';
 import Poster, { TONES } from '@shared/ui/Poster';
 
+import { applyCats } from './listPrefs';
 import { TV } from './tvTheme';
 import {
   isStalkerCat, isStalkerItem, rememberStalkerItem, stalkerCategories, stalkerEpisodeStream, stalkerInfo, stalkerItems,
@@ -64,15 +65,15 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
         { kind: 'cat', id: VOD_ALL, name: 'Todas', count: null },
       ];
       for (const s of srcs) {
-        const mine = list.filter((x) => x.id.startsWith(`${s.id}:`));
+        const mine = (await applyCats(s.id, kind, list.filter((x) => x.id.startsWith(`${s.id}:`)))).filter((x) => !x.hidden);
         if (mine.length === 0) continue;
         out.push({ kind: 'header', name: s.name });
-        for (const x of mine) out.push({ kind: 'cat', id: x.id, name: x.name, count: x.count });
+        for (const x of mine) out.push({ kind: 'cat', id: x.id, name: x.name, count: x.count ?? null });
       }
       setCats(out);
       // Listas Stalker: sus categorías se piden al portal (el catálogo no se descarga completo).
       for (const s of await stalkerVodSources()) {
-        const sc = await stalkerCategories(s.id, kind).catch(() => []);
+        const sc = (await applyCats(s.id, kind, await stalkerCategories(s.id, kind).catch(() => []))).filter((x) => !x.hidden);
         if (sc.length === 0) continue;
         out.push({ kind: 'header', name: s.name });
         for (const x of sc) out.push({ kind: 'cat', id: x.id, name: x.name, count: null });

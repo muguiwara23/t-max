@@ -11,6 +11,8 @@ import { colors, font, radius } from '@shared/theme';
 import { T } from '@shared/ui/kit';
 
 import { PHONE_PORT } from './phone';
+import TvListOptions from './TvListOptions';
+import { afterRefresh } from './listPrefs';
 import { AUTO_LABEL, BUFFER_LABEL, ENGINE_LABEL, SORT_LABEL, loadTvPrefs, onTvPrefs, setTvPref, type TvPrefs } from './tvPrefs';
 
 function ago(ms: number | null): string {
@@ -44,40 +46,7 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
   const [busy, setBusy] = useState<Record<string, string>>({});
   const [hiddenG, setHiddenG] = useState<GroupItem[]>([]);
   const [hiddenC, setHiddenC] = useState<ChannelItem[]>([]);
-  const [opened, setOpened] = useState<string | null>(null);
-  const [epgDraft, setEpgDraft] = useState('');
-  const [srcGroups, setSrcGroups] = useState<GroupItem[] | null>(null);
-
-  const openOptions = (s: Source) => {
-    if (opened === s.id) {
-      setOpened(null);
-      return;
-    }
-    setOpened(s.id);
-    setEpgDraft(s.config.epgUrl ?? '');
-    setSrcGroups(null);
-    listGroups(s.id, { includeHidden: true })
-      .then((g) => setSrcGroups(g.sections.flatMap((x) => x.groups)))
-      .catch(() => setSrcGroups([]));
-  };
-
-  const toggleEnabled = async (s: Source) => {
-    await setSourceEnabled(s.id, !s.enabled);
-    invalidatePlaybackCache();
-    setSources(await listSources());
-    onChanged();
-  };
-
-  const saveEpg = async (s: Source) => {
-    const url = epgDraft.trim();
-    if (url && !/^https?:\/\//i.test(url)) {
-      Alert.alert('Guía externa', 'La dirección debe empezar con http:// o https://');
-      return;
-    }
-    await saveSource({ id: s.id, type: s.type, name: s.name, config: { ...s.config, epgUrl: url || undefined }, secrets: await getSecrets(s.id) });
-    const fresh = (await listSources()).find((x) => x.id === s.id);
-    if (fresh) await refresh(fresh);
-  };
+  const [optFor, setOptFor] = useState<Source | null>(null);
 
   const reloadHidden = () => {
     listGroups(null, { includeHidden: true })
@@ -105,6 +74,7 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
   const refresh = async (s: Source) => {
     setBusy((b) => ({ ...b, [s.id]: 'Actualizando…' }));
     await refreshSource(s, (m) => setBusy((b) => ({ ...b, [s.id]: m }))).catch(() => {});
+    await afterRefresh(s.id).catch(() => {});
     invalidatePlaybackCache();
     setBusy((b) => {
       const { [s.id]: _, ...rest } = b;
@@ -121,6 +91,7 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
     ]);
 
   return (
+    <View style={{ flex: 1 }}>
     <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.wrap}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
         <T kind="display" weight="bold" style={{ flex: 1 }}>Ajustes</T>
@@ -209,32 +180,9 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
                   </T>
                 ) : null}
               </View>
-              <Opt label={opened === s.id ? 'Cerrar' : 'Opciones'} onPress={() => openOptions(s)} />
+              <Opt label="Opciones" onPress={() => setOptFor(s)} />
               <Opt label="Actualizar" onPress={() => void refresh(s)} />
             </View>
-            {opened === s.id && (
-              <View style={styles.opts}>
-                <View style={styles.rowWrap}>
-                  <Opt label={s.enabled ? 'Desactivar lista' : 'Activar lista'} onPress={() => void toggleEnabled(s)} />
-                  <Opt label="Borrar lista" onPress={() => remove(s)} />
-                </View>
-                <T kind="label" color={colors.textSecondary}>Guía externa (dirección XMLTV, opcional)</T>
-                <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
-                  <TextInput value={epgDraft} onChangeText={setEpgDraft} placeholder="https://…/guia.xml (vacío = la de la lista)"
-                    placeholderTextColor={colors.textTertiary} autoCapitalize="none" autoCorrect={false} style={styles.input} />
-                  <Opt label="Guardar y actualizar" onPress={() => void saveEpg(s)} />
-                </View>
-                <T kind="label" color={colors.textSecondary}>Grupos de esta lista (OK = mostrar u ocultar)</T>
-                {srcGroups === null ? <T kind="caption" color={colors.textSecondary}>Cargando grupos…</T> : (
-                  <View style={styles.rowWrap}>
-                    {srcGroups.map((g) => (
-                      <Opt key={g.id} label={`${g.hidden ? '○' : '●'} ${g.name}`} on={!g.hidden}
-                        onPress={() => void setGroupHidden(s.id, g.source_group_id!, !g.hidden).then(() => { setSrcGroups((l) => l?.map((x) => (x.id === g.id ? { ...x, hidden: !g.hidden } : x)) ?? null); onChanged(); })} />
-                    ))}
-                  </View>
-                )}
-              </View>
-            )}
           </View>
         ))}
       </View>
@@ -248,6 +196,16 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
         <T color={colors.textSecondary}>T-Max TV {tvVersion} · Software libre (GPL-3.0). Todo corre en esta TV: sin cuentas ni servidores de T-Max.</T>
       </View>
     </ScrollView>
+    {optFor && (
+      <TvListOptions
+        key={optFor.id}
+        source={optFor}
+        onClose={() => setOptFor(null)}
+        onChanged={() => { void listSources().then(setSources); onChanged(); }}
+        onRefresh={async (src) => { const fresh = (await listSources()).find((x) => x.id === src.id); if (fresh) await refresh(fresh); }}
+      />
+    )}
+    </View>
   );
 }
 

@@ -1,0 +1,307 @@
+// Panel de opciones de una lista (a la derecha, sobre Ajustes): activar, grupos de TV/Películas/Series,
+// actualización, User-Agent, guía externa, programas pasados, datos de conexión y borrar.
+import { useEffect, useState } from 'react';
+import { Alert, BackHandler, Dimensions, FlatList, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+
+import { invalidatePlaybackCache } from '@shared/data/playback';
+import { getGroupSortMode, listGroups, saveManualOrder, setGroupHidden, setGroupSortMode, type GroupItem } from '@shared/data/queries';
+import { deleteSource, getSecrets, saveSource, saveSourceSettings, setSourceEnabled, sourceSettings, type Source } from '@shared/data/sources';
+import { listVodCategories } from '@shared/data/vod';
+import { colors, font, radius } from '@shared/theme';
+import { T } from '@shared/ui/kit';
+
+import { applyCats, CAT_MODE_LABEL, getCatMode, getListPrefs, saveCatOrder, setCatHidden, setCatMode, setListPrefs, type CatMode, type ListPrefs } from './listPrefs';
+import { stalkerCategories } from './stalkerVod';
+
+type Kind = 'tv' | 'movie' | 'series';
+type Page = 'main' | 'groups' | Kind | 'conn';
+interface Row { id: string; name: string; count: number | null; hidden: boolean; sg?: string }
+
+const KIND_LABEL: Record<Kind, string> = { tv: 'TV en vivo', movie: 'Películas', series: 'Series' };
+const HOURS: (number | undefined)[] = [undefined, 0, 6, 8, 12, 24];
+const hoursLabel = (h: number | undefined) => (h === undefined ? 'Como en Ajustes' : h === 0 ? 'Solo a mano' : `Cada ${h} horas`);
+const nextMode = (m: CatMode): CatMode => (m === 'provider' ? 'name' : m === 'name' ? 'manual' : 'provider');
+
+export default function TvListOptions({ source, onClose, onChanged, onRefresh }: {
+  source: Source;
+  onClose: () => void;
+  onChanged: () => void;
+  onRefresh: (s: Source) => Promise<void>;
+}) {
+  const H = Dimensions.get('window').height;
+  const [page, setPage] = useState<Page>('main');
+  const [prefs, setPrefs] = useState<ListPrefs | null>(null);
+  const [ua, setUa] = useState(sourceSettings(source).userAgent ?? '');
+  const [epg, setEpg] = useState(source.config.epgUrl ?? '');
+  const [hours, setHours] = useState<number | undefined>(sourceSettings(source).autoRefreshHours);
+  const [rows, setRows] = useState<Row[] | null>(null);
+  const [mode, setMode] = useState<CatMode>('provider');
+  const [conn, setConn] = useState({ server: source.config.server ?? '', user: source.config.username ?? '', pass: '', url: '', mac: '' });
+  const [msg, setMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    void getListPrefs(source.id).then(setPrefs);
+  }, [source.id]);
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (page === 'main') onClose();
+      else setPage(page === 'tv' || page === 'movie' || page === 'series' ? 'groups' : 'main');
+      return true;
+    });
+    return () => sub.remove();
+  }, [page, onClose]);
+
+  const flash = (m: string) => {
+    setMsg(m);
+    setTimeout(() => setMsg((x) => (x === m ? null : x)), 3000);
+  };
+
+  // ---------- grupos ----------
+  const loadRows = async (k: Kind) => {
+    setRows(null);
+    if (k === 'tv') {
+      const m = await getGroupSortMode(source.id);
+      setMode(m);
+      const g = await listGroups(source.id, { includeHidden: true });
+      setRows(g.sections.flatMap((x) => x.groups).map((x: GroupItem) => ({ id: x.id, name: x.name, count: x.count, hidden: !!x.hidden, sg: x.source_group_id })));
+    } else {
+      setMode(await getCatMode(source.id, k));
+      const base = source.type === 'stalker'
+        ? (await stalkerCategories(source.id, k).catch(() => [])).map((c) => ({ id: c.id, name: c.name, count: null }))
+        : (await listVodCategories(k, source.id).catch(() => [])).map((c) => ({ id: c.id, name: c.name, count: c.count }));
+      setRows(await applyCats(source.id, k, base));
+    }
+  };
+  const openKind = (k: Kind) => {
+    setPage(k);
+    void loadRows(k);
+  };
+
+  const k = page === 'tv' || page === 'movie' || page === 'series' ? page : null;
+
+  const toggleRow = async (r: Row) => {
+    if (!k) return;
+    if (k === 'tv') await setGroupHidden(source.id, r.sg!, !r.hidden);
+    else await setCatHidden(source.id, k, [r.id], !r.hidden);
+    setRows((l) => l?.map((x) => (x.id === r.id ? { ...x, hidden: !r.hidden } : x)) ?? null);
+    onChanged();
+  };
+
+  const setAll = async (hidden: boolean) => {
+    if (!k || !rows) return;
+    if (k === 'tv') for (const r of rows) await setGroupHidden(source.id, r.sg!, hidden);
+    else await setCatHidden(source.id, k, rows.map((r) => r.id), hidden);
+    setRows(rows.map((r) => ({ ...r, hidden })));
+    onChanged();
+  };
+
+  const cycleMode = async () => {
+    if (!k) return;
+    const m = nextMode(mode);
+    if (k === 'tv') await setGroupSortMode(source.id, m);
+    else await setCatMode(source.id, k, m);
+    onChanged();
+    await loadRows(k);
+  };
+
+  const move = async (r: Row, d: number) => {
+    if (!k || !rows) return;
+    const i = rows.findIndex((x) => x.id === r.id);
+    const j = i + d;
+    if (j < 0 || j >= rows.length) return;
+    const l = rows.slice();
+    [l[i], l[j]] = [l[j]!, l[i]!];
+    setRows(l);
+    if (k === 'tv') {
+      await saveManualOrder(source.id, l.map((x) => x.sg!));
+      if (mode !== 'manual') await setGroupSortMode(source.id, 'manual');
+    } else {
+      await saveCatOrder(source.id, k, l.map((x) => x.id));
+      if (mode !== 'manual') await setCatMode(source.id, k, 'manual');
+    }
+    setMode('manual');
+    onChanged();
+  };
+
+  // ---------- ajustes de la lista ----------
+  const saveSettings = async (patch: { userAgent?: string; autoRefreshHours?: number }) => {
+    const cur = sourceSettings(source);
+    const next = { ...cur, ...patch };
+    if (patch.userAgent !== undefined && !patch.userAgent) delete next.userAgent;
+    if ('autoRefreshHours' in patch && patch.autoRefreshHours === undefined) delete next.autoRefreshHours;
+    await saveSourceSettings(source.id, next);
+    invalidatePlaybackCache();
+    onChanged();
+  };
+
+  const saveConn = async () => {
+    const secrets = await getSecrets(source.id);
+    const config = { ...source.config };
+    if (source.type === 'xtream' || source.type === 'stalker') config.server = conn.server.trim() || config.server;
+    if (source.type === 'xtream') config.username = conn.user.trim() || config.username;
+    if (conn.pass) secrets.password = conn.pass;
+    if (conn.url.trim()) secrets.m3uUrl = conn.url.trim();
+    if (conn.mac.trim()) {
+      if (!/^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/.test(conn.mac.trim())) return flash('La MAC debe tener el formato 00:1A:79:XX:XX:XX');
+      secrets.mac = conn.mac.trim().toUpperCase();
+    }
+    await saveSource({ id: source.id, type: source.type, name: source.name, config, secrets });
+    invalidatePlaybackCache();
+    flash('Guardado. Actualizando la lista…');
+    await onRefresh(source);
+    setPage('main');
+  };
+
+  const remove = () =>
+    Alert.alert('Borrar lista', `¿Borrar «${source.name}» y todo su contenido de esta TV?`, [
+      { text: 'Cancelar', style: 'cancel' },
+      { text: 'Borrar', style: 'destructive', onPress: async () => { await deleteSource(source.id); invalidatePlaybackCache(); onChanged(); onClose(); } },
+    ]);
+
+  // ---------- pantalla ----------
+  const title = page === 'main' ? source.name : page === 'groups' ? 'Manejar grupos' : page === 'conn' ? 'Datos de conexión' : `Grupos · ${KIND_LABEL[page]}`;
+
+  return (
+    <View style={[styles.panel, { height: H }]}>
+      <T kind="title" weight="bold" lines={1}>{title}</T>
+      <T kind="caption" color={colors.textSecondary} style={{ marginBottom: 8 }}>{source.type.toUpperCase()} · Atrás = {page === 'main' ? 'cerrar' : 'regresar'}</T>
+      {msg ? <T kind="caption" weight="bold" color={colors.accent} style={{ marginBottom: 6 }}>{msg}</T> : null}
+
+      {page === 'main' && prefs && (
+        <ScrollView style={{ height: H - 90 }}>
+          <Item first label={source.enabled ? 'Lista activada' : 'Lista desactivada'} value={source.enabled ? 'OK = desactivar' : 'OK = activar'}
+            onPress={async () => { await setSourceEnabled(source.id, !source.enabled); invalidatePlaybackCache(); onChanged(); onClose(); }} />
+          <Item label="Manejar grupos" value="TV en vivo, Películas y Series" onPress={() => setPage('groups')} />
+          <Section label="Actualización" />
+          <Item label="Actualizar sola" value={hoursLabel(hours)} onPress={() => { const n = HOURS[(HOURS.indexOf(hours) + 1) % HOURS.length]; setHours(n); void saveSettings({ autoRefreshHours: n }); }} />
+          <Item label="Actualizar al abrir la app" value={prefs.onStart ? 'Sí' : 'No'} onPress={() => void setListPrefs(source.id, { onStart: !prefs.onStart }).then(setPrefs)} />
+          <Item label="Actualizar ahora" value="Canales, guía, películas y series" onPress={() => { flash('Actualizando…'); void onRefresh(source).then(() => flash('Lista actualizada')); }} />
+          <Section label="Reproducción y guía" />
+          <Field label="User-Agent (vacío = el normal)" value={ua} onChange={setUa} onSave={() => void saveSettings({ userAgent: ua.trim() }).then(() => flash('User-Agent guardado'))} />
+          <Field label="Guía externa XMLTV (vacío = la de la lista)" value={epg} onChange={setEpg}
+            onSave={async () => {
+              const url = epg.trim();
+              if (url && !/^https?:\/\//i.test(url)) return flash('La dirección debe empezar con http:// o https://');
+              await saveSource({ id: source.id, type: source.type, name: source.name, config: { ...source.config, epgUrl: url || undefined }, secrets: await getSecrets(source.id) });
+              flash('Guía guardada. Actualizando…');
+              await onRefresh(source);
+            }} />
+          {source.type === 'xtream' ? (
+            <Item label="Programas pasados" value={prefs.catchup ? 'Sí, en los canales que los guardan' : 'No'} onPress={() => void setListPrefs(source.id, { catchup: !prefs.catchup }).then(setPrefs)} />
+          ) : null}
+          <Section label="Lista" />
+          <Item label="Datos de conexión" value={source.type === 'm3u' ? 'Dirección de la lista' : source.type === 'stalker' ? 'Portal y MAC' : 'Servidor, usuario y contraseña'} onPress={() => setPage('conn')} />
+          <Item label="Borrar lista" value="Quita la lista y todo su contenido de esta TV" onPress={remove} />
+        </ScrollView>
+      )}
+
+      {page === 'groups' && prefs && (
+        <View>
+          <Item first label="TV en vivo" value="Grupos de canales" onPress={() => openKind('tv')} />
+          {source.type !== 'm3u' ? <Item label="Películas" value="Categorías de películas" onPress={() => openKind('movie')} /> : null}
+          {source.type !== 'm3u' ? <Item label="Series" value="Categorías de series" onPress={() => openKind('series')} /> : null}
+          <Item label="Mostrar grupos nuevos" value={prefs.showNew ? 'Sí: los que aparezcan al actualizar se ven' : 'No: llegan ocultos'}
+            onPress={() => void setListPrefs(source.id, { showNew: !prefs.showNew }).then(setPrefs)} />
+        </View>
+      )}
+
+      {k && (
+        <View>
+          <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
+            <Chip first label={`Orden: ${CAT_MODE_LABEL[mode]}`} onPress={() => void cycleMode()} />
+            <Chip label="Mostrar todos" onPress={() => void setAll(false)} />
+            <Chip label="Ocultar todos" onPress={() => void setAll(true)} />
+          </View>
+          {rows === null ? <T kind="caption" color={colors.textSecondary}>Cargando…</T> : rows.length === 0 ? (
+            <T kind="caption" color={colors.textSecondary}>Esta lista no tiene grupos de este tipo.</T>
+          ) : (
+            <FlatList
+              style={{ height: H - 140 }}
+              data={rows}
+              keyExtractor={(r) => r.id}
+              renderItem={({ item: r }) => (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                  <Pressable onPress={() => void toggleRow(r)} style={({ focused }) => [styles.gRow, focused && styles.focus]}>
+                    {({ focused }) => (
+                      <>
+                        <T kind="label" weight="semibold" lines={1} style={{ flex: 1 }} color={focused ? colors.onAccent : r.hidden ? colors.textTertiary : colors.text}>{r.name}</T>
+                        <View style={[styles.sw, !r.hidden && styles.swOn]}><View style={[styles.knob, !r.hidden && { alignSelf: 'flex-end' }]} /></View>
+                      </>
+                    )}
+                  </Pressable>
+                  {mode === 'manual' ? (
+                    <>
+                      <Chip label="▲" onPress={() => void move(r, -1)} />
+                      <Chip label="▼" onPress={() => void move(r, 1)} />
+                    </>
+                  ) : null}
+                </View>
+              )}
+            />
+          )}
+        </View>
+      )}
+
+      {page === 'conn' && (
+        <ScrollView style={{ height: H - 90 }}>
+          {source.type !== 'm3u' ? <Field label={source.type === 'stalker' ? 'URL del portal' : 'Servidor'} value={conn.server} onChange={(v) => setConn({ ...conn, server: v })} /> : null}
+          {source.type === 'xtream' ? <Field label="Usuario" value={conn.user} onChange={(v) => setConn({ ...conn, user: v })} /> : null}
+          {source.type === 'xtream' ? <Field label="Contraseña nueva (vacío = la misma)" value={conn.pass} secure onChange={(v) => setConn({ ...conn, pass: v })} /> : null}
+          {source.type === 'm3u' ? <Field label="URL de la lista nueva (vacío = la misma)" value={conn.url} onChange={(v) => setConn({ ...conn, url: v })} /> : null}
+          {source.type === 'stalker' ? <Field label="MAC nueva (vacío = la misma)" value={conn.mac} onChange={(v) => setConn({ ...conn, mac: v })} /> : null}
+          <Chip label="Guardar y actualizar" onPress={() => void saveConn()} />
+        </ScrollView>
+      )}
+    </View>
+  );
+}
+
+function Section({ label }: { label: string }) {
+  return <T kind="caption" weight="bold" color={colors.accent} style={{ marginTop: 10, marginBottom: 2 }}>{label.toUpperCase()}</T>;
+}
+
+function Item({ label, value, onPress, first }: { label: string; value?: string; onPress: () => void; first?: boolean }) {
+  return (
+    <Pressable hasTVPreferredFocus={first} onPress={onPress} style={({ focused }) => [styles.item, focused && styles.focus]}>
+      {({ focused }) => (
+        <>
+          <T kind="label" weight="semibold" color={focused ? colors.onAccent : colors.text}>{label}</T>
+          {value ? <T kind="caption" color={focused ? colors.onAccent : colors.textSecondary}>{value}</T> : null}
+        </>
+      )}
+    </Pressable>
+  );
+}
+
+function Chip({ label, onPress, first }: { label: string; onPress: () => void; first?: boolean }) {
+  return (
+    <Pressable hasTVPreferredFocus={first} onPress={onPress} style={({ focused }) => [styles.chip, focused && styles.focus]}>
+      {({ focused }) => <T kind="caption" weight="bold" color={focused ? colors.onAccent : colors.text}>{label}</T>}
+    </Pressable>
+  );
+}
+
+function Field({ label, value, onChange, onSave, secure }: { label: string; value: string; onChange: (v: string) => void; onSave?: () => void; secure?: boolean }) {
+  return (
+    <View style={{ gap: 4, marginBottom: 6 }}>
+      <T kind="caption" color={colors.textSecondary}>{label}</T>
+      <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
+        <TextInput value={value} onChangeText={onChange} secureTextEntry={secure} autoCapitalize="none" autoCorrect={false} style={styles.input} />
+        {onSave ? <Chip label="Guardar" onPress={onSave} /> : null}
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  panel: { position: 'absolute', right: 0, top: 0, width: 400, backgroundColor: '#15181D', padding: 18 },
+  item: { minHeight: 46, borderRadius: radius.sm, paddingHorizontal: 12, paddingVertical: 6, justifyContent: 'center', marginBottom: 2 },
+  gRow: { flex: 1, minHeight: 38, borderRadius: radius.sm, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 2 },
+  chip: { height: 30, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: colors.raised, justifyContent: 'center' },
+  focus: { backgroundColor: colors.accent },
+  input: { flex: 1, height: 36, borderRadius: radius.sm, backgroundColor: colors.panel, color: colors.text, paddingHorizontal: 10, fontFamily: font.medium, fontSize: 13 },
+  sw: { width: 34, height: 18, borderRadius: 9, backgroundColor: colors.hover, padding: 2 },
+  swOn: { backgroundColor: '#3E7BFA' },
+  knob: { width: 14, height: 14, borderRadius: 7, backgroundColor: '#FFFFFF' },
+});
