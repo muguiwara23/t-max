@@ -122,6 +122,7 @@ export default function TvLive({ extVersion, nav, phone, busy }: {
   const [guideMenu, setGuideMenu] = useState<ChannelItem | null>(null);
   const [status, setStatus] = useState<TvVideoStatus | null>(null);
   const [exoErr, setExoErr] = useState<string | null>(null);
+  const [tech, setTech] = useState<string | null>(null);
   const [curProgs, setCurProgs] = useState<ProgrammeRow[]>([]);
   const [listChannels, setListChannels] = useState<ChannelItem[]>([]);
   const [listGroupId, setListGroupId] = useState<string | null>(null);
@@ -373,7 +374,10 @@ export default function TvLive({ extVersion, nav, phone, busy }: {
 
   // ---------- control remoto ----------
   const act = useRef({ fullOk: () => {}, guideOk: () => {}, guideLong: () => {}, rowPress: (_c: ChannelItem, _i: number) => {} });
-  act.current.fullOk = () => setLayer('menu');
+  act.current.fullOk = () => {
+    setTech(video.current?.info() ?? null);
+    setLayer('menu');
+  };
   act.current.guideOk = () => {
     if (!focused) return;
     const i = channels.findIndex((c) => c.key === focused.key);
@@ -426,7 +430,7 @@ export default function TvLive({ extVersion, nav, phone, busy }: {
     if (e.key === 'chDown') return zap(-1);
     if (e.key === 'playPause' || e.key === 'play' || e.key === 'pause') return video.current?.togglePause();
     if (e.key === 'guide') return exitFull();
-    if (e.key === 'menu' && layer !== 'menu' && layer !== 'tracks') return setLayer('menu');
+    if (e.key === 'menu' && layer !== 'menu' && layer !== 'tracks') return act.current.fullOk();
 
     if (free) {
       if (e.key === 'up') zap(-1);
@@ -713,7 +717,11 @@ export default function TvLive({ extVersion, nav, phone, busy }: {
             <T kind="caption" color={colors.textSecondary}>Sin información de guía</T>
           )}
           {next[0] ? <T kind="caption" color={colors.textSecondary} lines={1}>Después · {hhmm(next[0].start)}  {next[0].title}</T> : null}
-          {layer === 'menu' || layer === 'tracks' ? null : (
+          {layer === 'menu' || layer === 'tracks' ? (
+            <T kind="label" weight="semibold" color={colors.text} lines={1}>
+              {tech ?? status?.info ?? 'Cargando datos del video…'}{prefs ? `   ·   Motor: ${ENGINE_SHORT[prefs.engine]} · Buffer: ${BUFFER_LABEL[prefs.buffer]}` : ''}
+            </T>
+          ) : (
             <T kind="caption" color={colors.textTertiary} lines={1}>{status?.info ?? ''}   ·   OK = info y ajustes · ← canales (otra vez = grupos) · → detalle · Atrás = guía</T>
           )}
         </View>

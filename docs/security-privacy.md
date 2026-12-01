@@ -63,3 +63,14 @@ Ver ADR-0005. Antes de cada commit se revisa que no haya credenciales, dominios 
 - **Android:** baja el `.apk` y abre el instalador del sistema; la persona confirma "Instalar". Los `.apk` se firman con la llave propia de T-Max (secretos `TMAX_KEYSTORE_*` de GitHub); la llave nunca entra al repositorio. Sin esos secretos se firma con la llave de depuración de React Native (pública: no protege contra suplantación).
 - **iPhone/iPad:** solo aviso y enlace; se firma con Flarestore como siempre.
 - **Enviar a Roku:** desde el celular, en la misma red, se sube el `.zip` al instalador de desarrollador del Roku (`http://IP/plugin_install`, Digest con usuario `rokudev`). La IP y la contraseña de desarrollador se guardan en el almacén cifrado del aparato (SecureStore).
+
+## T-Max TV: actualizarse desde la TV (TV 0.6)
+
+- El flujo "App Android TV (T-Max TV)", al lanzarlo a mano y con la llave propia, publica el `.apk` en un Release
+  `tv-vX.Y.Z` y un aviso `tv.json` en el Release `tv-latest` (ambos marcados como *prerelease*, así no cambian el "latest"
+  que leen el celular y el Roku).
+- La TV solo descarga ese `tv.json` (una vez al día o desde Ajustes → Buscar actualización); no envía ningún dato. Solo
+  acepta enlaces de descarga de `github.com/muguiwara23/t-max/releases/download/`.
+- La instalación la confirma la persona en el instalador de Android; Android solo la acepta si el `.apk` está firmado con
+  la misma llave que la app instalada.
+

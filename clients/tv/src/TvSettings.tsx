@@ -29,7 +29,8 @@ function Opt({ label, on, onPress, first }: { label: string; on?: boolean; onPre
   );
 }
 
-export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, onChanged }: {
+export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, onChanged, onCheckUpdate }: {
+  onCheckUpdate: () => void;
   version: number;
   phone: { ok: boolean; ip: string; pin: string };
   tvVersion: string;
@@ -139,6 +140,10 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
 
       <View style={styles.card}>
         <T kind="title" weight="bold">Acerca de</T>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <T color={colors.textSecondary} style={{ flex: 1 }}>Versión {tvVersion}. Se revisa sola una vez al día si hay una nueva.</T>
+          <Opt label="Buscar actualización" onPress={onCheckUpdate} />
+        </View>
         <T color={colors.textSecondary}>T-Max TV {tvVersion} · Software libre (GPL-3.0). Todo corre en esta TV: sin cuentas ni servidores de T-Max.</T>
       </View>
     </ScrollView>

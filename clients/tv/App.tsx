@@ -20,7 +20,12 @@ import { listSources } from '@shared/data/sources';
 import { refreshSource } from '@shared/data/sync';
 import TvSettings from './src/TvSettings';
 
-export const TV_VERSION = '0.5.1';
+import { TV_VERSION } from './src/version';
+import { checkTvUpdate, installTvUpdate, type TvUpdate } from './src/tvUpdate';
+import { setCapture } from './src/remote';
+import { Pressable } from 'react-native';
+
+export { TV_VERSION };
 
 type Fatal = { message: string; stack?: string };
 
@@ -58,6 +63,8 @@ export default function App() {
   const [dataVersion, setDataVersion] = useState(0);
   const [phone, setPhone] = useState({ ok: false, ip: '', pin: '' });
   const [notice, setNotice] = useState<string | null>(null);
+  const [update, setUpdate] = useState<TvUpdate | null>(null);
+  const [updPct, setUpdPct] = useState<number | null>(null);
 
   useEffect(() => {
     const t = setTimeout(() => setFontsTimeout(true), 8000);
@@ -100,6 +107,10 @@ export default function App() {
   const addFrom = useRef<Section | 'settings'>('live');
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (update && updPct === null) {
+        setUpdate(null);
+        return true;
+      }
       if (screen === 'add') {
         setScreen(addFrom.current);
         return true;
@@ -107,7 +118,46 @@ export default function App() {
       return false;
     });
     return () => sub.remove();
-  }, [screen]);
+  }, [screen, update, updPct]);
+
+  // Al abrir: revisar (máx. una vez al día) si hay una versión nueva de T-Max TV publicada.
+  useEffect(() => {
+    if (!dbReady) return;
+    const t = setTimeout(() => {
+      checkTvUpdate(false).then((u) => u && setUpdate(u)).catch(() => {});
+    }, 6000);
+    return () => clearTimeout(t);
+  }, [dbReady]);
+  useEffect(() => {
+    if (update) setCapture('none'); // que OK llegue a los botones del aviso
+  }, [update]);
+
+  const checkNow = async () => {
+    setNotice('Buscando actualización…');
+    try {
+      const u = await checkTvUpdate(true);
+      if (u) {
+        setNotice(null);
+        setUpdate(u);
+      } else setNotice(`Ya tienes la última versión (${TV_VERSION}).`);
+    } catch (e: unknown) {
+      setNotice(`No se pudo revisar: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    setTimeout(() => setNotice(null), 5000);
+  };
+
+  const install = async () => {
+    if (!update) return;
+    setUpdPct(0);
+    try {
+      await installTvUpdate(update, setUpdPct);
+      setUpdate(null);
+    } catch (e: unknown) {
+      setNotice(`No se pudo actualizar: ${e instanceof Error ? e.message : String(e)}`);
+      setTimeout(() => setNotice(null), 6000);
+    }
+    setUpdPct(null);
+  };
 
   const refreshAll = async () => {
     if (busy) return;
@@ -175,6 +225,7 @@ export default function App() {
               onBack={() => setScreen(section.current)}
               onAdd={() => { addFrom.current = 'settings'; setScreen('add'); }}
               onChanged={() => setDataVersion((v) => v + 1)}
+              onCheckUpdate={() => void checkNow()}
             />
           </View>
         </Boundary>
@@ -191,6 +242,28 @@ export default function App() {
           <Text style={{ color: colors.text, fontSize: 14, fontFamily: 'Manrope_600SemiBold' }}>{busy}</Text>
         </View>
       )}
+      {update && (
+        <View style={styles.dialogWrap}>
+          <View style={styles.dialog}>
+            <Text style={{ color: colors.text, fontSize: 20, fontFamily: 'Manrope_700Bold' }}>Hay una versión nueva de T-Max TV</Text>
+            <Text style={{ color: colors.textSecondary, fontSize: 14, fontFamily: 'Manrope_500Medium' }}>
+              Tienes la {TV_VERSION}; ya salió la {update.version}{update.date ? ` (${update.date})` : ''}. Se descarga aquí mismo y Android te pide confirmar la instalación. La primera vez te pedirá permitir que T-Max TV instale apps.
+            </Text>
+            {updPct !== null ? (
+              <Text style={{ color: colors.accent, fontSize: 15, fontFamily: 'Manrope_700Bold' }}>Descargando… {updPct}%</Text>
+            ) : (
+              <View style={{ flexDirection: 'row', gap: 10, marginTop: 6 }}>
+                <Pressable hasTVPreferredFocus onPress={() => void install()} style={({ focused }) => [styles.dBtn, focused && styles.dBtnFocus]}>
+                  {({ focused }) => <Text style={{ color: focused ? colors.onAccent : colors.text, fontSize: 14, fontFamily: 'Manrope_700Bold' }}>Actualizar ahora</Text>}
+                </Pressable>
+                <Pressable onPress={() => setUpdate(null)} style={({ focused }) => [styles.dBtn, focused && styles.dBtnFocus]}>
+                  {({ focused }) => <Text style={{ color: focused ? colors.onAccent : colors.text, fontSize: 14, fontFamily: 'Manrope_700Bold' }}>Después</Text>}
+                </Pressable>
+              </View>
+            )}
+          </View>
+        </View>
+      )}
       {notice && (
         <View style={styles.notice} pointerEvents="none">
           <Text style={{ color: colors.text, fontSize: 18, fontFamily: 'Manrope_700Bold' }}>{notice}</Text>
@@ -203,5 +276,9 @@ export default function App() {
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
   mono: { fontFamily: 'monospace' },
+  dialogWrap: { ...StyleSheet.absoluteFill, backgroundColor: '#000000AA', alignItems: 'center', justifyContent: 'center' },
+  dialog: { width: 520, padding: 24, gap: 10, borderRadius: 20, backgroundColor: colors.panel },
+  dBtn: { height: 36, paddingHorizontal: 18, borderRadius: 999, backgroundColor: colors.raised, justifyContent: 'center' },
+  dBtnFocus: { backgroundColor: colors.accent },
   notice: { position: 'absolute', bottom: 32, alignSelf: 'center', paddingHorizontal: 22, paddingVertical: 12, borderRadius: 999, backgroundColor: colors.overlayPanel },
 });

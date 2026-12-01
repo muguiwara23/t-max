@@ -30,6 +30,8 @@ export interface TvVideoHandle {
   setAudio(id: string): void;
   setSub(id: string | null): void;
   target(): PlaybackTarget | null;
+  /** Datos técnicos del video en este momento (motor, formato, códec, resolución). */
+  info(): string | null;
 }
 
 interface Props {
@@ -202,6 +204,7 @@ const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, eng
       else mpv.current?.setSubtitle(id === null ? null : Number(id));
     },
     target: () => target.current,
+    info: () => (active === 'exo' ? exoInfo(player, target.current?.format ?? '') : null),
   }), [active, player]);
 
   return (
