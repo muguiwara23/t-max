@@ -56,6 +56,9 @@ const MIGRATIONS: string[] = [
      title TEXT NOT NULL, start INTEGER NOT NULL, end INTEGER NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL,
      file TEXT, bytes INTEGER, error TEXT, in_photos INTEGER NOT NULL DEFAULT 0, notif_id TEXT, created INTEGER NOT NULL);
    CREATE INDEX IF NOT EXISTS idx_rec_start ON recordings(status, start);`,
+  // v5: canales ocultos y orden manual de canales (preferencias del usuario; no se tocan al actualizar).
+  `ALTER TABLE user_channels ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE user_channels ADD COLUMN manual_sort INTEGER;`,
 ];
 
 export function getDb(): Promise<SQLite.SQLiteDatabase> {

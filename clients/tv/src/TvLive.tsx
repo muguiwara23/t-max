@@ -20,7 +20,7 @@ import { BackHandler, Dimensions, FlatList, Image, Pressable, ScrollView, StyleS
 import { getSetting, setSetting } from '@shared/data/db';
 import { hhmm, type ProgrammeRow } from '@shared/data/mapping';
 import { resolvePlayback } from '@shared/data/playback';
-import { channelsIn, listGroups, markWatched, programmesFor, toggleFavorite, type ChannelItem, type GroupItem, type SourceSection } from '@shared/data/queries';
+import { channelsIn, listGroups, markWatched, programmesFor, saveChannelOrder, saveManualOrder, setChannelHidden, setGroupHidden, setGroupSortMode, toggleFavorite, type ChannelItem, type GroupItem, type SourceSection } from '@shared/data/queries';
 import { listSources, type Source } from '@shared/data/sources';
 import { colors, radius } from '@shared/theme';
 import Icon from '@shared/ui/Icon';
@@ -91,7 +91,9 @@ const GuideRow = memo(function GuideRow(p: {
   );
 });
 
-export default function TvLive({ extVersion, nav, phone, busy }: {
+export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched }: {
+  watch: ChannelItem | null;
+  onWatched: () => void;
   extVersion: number;
   nav: Nav;
   phone: { ok: boolean; ip: string; pin: string };
@@ -120,6 +122,7 @@ export default function TvLive({ extVersion, nav, phone, busy }: {
   const [full, setFull] = useState(false);
   const [layer, setLayer] = useState<Layer>('none');
   const [guideMenu, setGuideMenu] = useState<ChannelItem | null>(null);
+  const [groupMenu, setGroupMenu] = useState<GroupItem | null>(null);
   const [status, setStatus] = useState<TvVideoStatus | null>(null);
   const [exoErr, setExoErr] = useState<string | null>(null);
   const [tech, setTech] = useState<string | null>(null);
@@ -138,7 +141,9 @@ export default function TvLive({ extVersion, nav, phone, busy }: {
   const infoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const numTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const backAt = useRef(0);
+  // Dónde está la selección en la guía: un canal, un grupo (se puede ocultar/mover) u otra cosa.
   const onRow = useRef(false);
+  const onGroup = useRef<GroupItem | null>(null);
   const prevIndex = useRef<number | null>(null);
   const restored = useRef(false);
   const last = useRef<{ groupId: string | null; key: string } | null>(null);
@@ -150,16 +155,17 @@ export default function TvLive({ extVersion, nav, phone, busy }: {
   // ---------- qué teclas son solo de la app ----------
   //  pantalla completa sin listas ni menús: flechas y OK · guía con un canal seleccionado: solo OK
   //  (para distinguir OK de "mantener OK") · lo demás (íconos, grupos, listas, menús): las maneja Android.
-  const st = useRef({ full, layer, guideMenu });
-  st.current = { full, layer, guideMenu };
+  const st = useRef({ full, layer, guideMenu, groupMenu });
+  st.current = { full, layer, guideMenu, groupMenu };
   const applyCapture = useCallback(() => {
     const s = st.current;
     if (s.full) setCapture(s.layer === 'none' || s.layer === 'info' || s.layer === 'details' ? 'all' : 'none');
-    else setCapture(onRow.current && !s.guideMenu ? 'select' : 'none');
+    else setCapture((onRow.current || onGroup.current) && !s.guideMenu && !s.groupMenu ? 'select' : 'none');
   }, []);
-  useEffect(applyCapture, [full, layer, guideMenu, applyCapture]);
+  useEffect(applyCapture, [full, layer, guideMenu, groupMenu, applyCapture]);
   const leaveRows = useCallback(() => {
     onRow.current = false;
+    onGroup.current = null;
     applyCapture();
   }, [applyCapture]);
 
@@ -259,6 +265,25 @@ export default function TvLive({ extVersion, nav, phone, busy }: {
     if (full) showInfo();
   }, [channel?.key]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Un canal elegido en Buscar: se abre directo a pantalla completa.
+  useEffect(() => {
+    if (!watch) return;
+    restored.current = true;
+    play([watch], 0, watch.group_id);
+    enterFull();
+    onWatched();
+    // Con su grupo completo, para poder cambiar de canal con ↑/↓.
+    if (watch.group_id) {
+      channelsIn(watch.group_id, null)
+        .then((l) => {
+          const sorted = sortChannels(l, prefs?.sort ?? 'list');
+          const i = sorted.findIndex((c) => c.key === watch.key);
+          if (i >= 0) setPlaying({ list: sorted, index: i, groupId: watch.group_id });
+        })
+        .catch(() => {});
+    }
+  }, [watch]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Programación de la lista abierta en pantalla completa.
   useEffect(() => {
     if (!full || (layer !== 'list' && layer !== 'groups')) return;
@@ -355,6 +380,51 @@ export default function TvLive({ extVersion, nav, phone, busy }: {
     }
   };
 
+  // ---------- ocultar y ordenar ----------
+  const moveChannel = async (c: ChannelItem, d: number) => {
+    const i = channels.findIndex((x) => x.key === c.key);
+    const j = i + d;
+    if (i < 0 || j < 0 || j >= channels.length) return;
+    const list = channels.slice();
+    [list[i], list[j]] = [list[j]!, list[i]!];
+    const ordered = list.map((x, k) => ({ ...x, manual_sort: k }));
+    setChannels(ordered);
+    setFocusKey(c.key);
+    await saveChannelOrder(ordered.map((x) => x.key)).catch(() => {});
+    if (prefs?.sort !== 'manual') {
+      await setTvPref('sort', 'manual');
+      flash('Orden manual activado (Ajustes → Orden de canales)');
+    }
+  };
+
+  const hideChannel = async (c: ChannelItem) => {
+    setGuideMenu(null);
+    await setChannelHidden(c.key, true).catch(() => {});
+    setChannels((l) => l.filter((x) => x.key !== c.key));
+    flash(`${c.name} oculto · se vuelve a mostrar en Ajustes → Ocultos`);
+  };
+
+  const moveGroup = async (g: GroupItem, d: number) => {
+    const sec = sections.find((x) => x.sourceId === g.source_id);
+    if (!sec) return;
+    const ids = sec.groups.map((x) => x.source_group_id!);
+    const i = sec.groups.findIndex((x) => x.id === g.id);
+    const j = i + d;
+    if (i < 0 || j < 0 || j >= ids.length) return;
+    [ids[i], ids[j]] = [ids[j]!, ids[i]!];
+    const reordered = ids.map((id) => sec.groups.find((x) => x.source_group_id === id)!);
+    setSections((all) => all.map((x) => (x.sourceId === sec.sourceId ? { ...x, groups: reordered } : x)));
+    await saveManualOrder(sec.sourceId, ids).catch(() => {});
+    await setGroupSortMode(sec.sourceId, 'manual').catch(() => {});
+  };
+
+  const hideGroup = async (g: GroupItem) => {
+    setGroupMenu(null);
+    await setGroupHidden(g.source_id!, g.source_group_id!, true).catch(() => {});
+    flash(`Grupo ${g.name} oculto · se vuelve a mostrar en Ajustes → Ocultos`);
+    setVersion((v) => v + 1);
+  };
+
   const goNumber = (n: string) => {
     const list = full && playing ? playing.list : channels;
     const i = list.findIndex((c) => String(c.number ?? '') === n);
@@ -379,12 +449,17 @@ export default function TvLive({ extVersion, nav, phone, busy }: {
     setLayer('menu');
   };
   act.current.guideOk = () => {
+    if (onGroup.current) {
+      setGroup(onGroup.current);
+      return;
+    }
     if (!focused) return;
     const i = channels.findIndex((c) => c.key === focused.key);
     if (i >= 0) onRowPress(focused, i);
   };
   act.current.guideLong = () => {
-    if (focused) setGuideMenu(focused);
+    if (onGroup.current) setGroupMenu(onGroup.current);
+    else if (focused) setGuideMenu(focused);
   };
   act.current.rowPress = onRowPress;
   // OK y "mantener OK" se deciden al soltar la tecla.
@@ -407,13 +482,14 @@ export default function TvLive({ extVersion, nav, phone, busy }: {
     }
 
     if (!full) {
-      if (guideMenu) return;
+      if (guideMenu || groupMenu) return;
       if (e.key === 'select') {
-        if (onRow.current) holdGuide(e); // en íconos y grupos, OK lo maneja Android
+        if (onRow.current || onGroup.current) holdGuide(e); // en íconos y encabezados, OK lo maneja Android
         return;
       }
       if (!first) return;
-      if (e.key === 'menu' && focused && onRow.current) setGuideMenu(focused);
+      if (e.key === 'menu' && onGroup.current) setGroupMenu(onGroup.current);
+      else if (e.key === 'menu' && focused && onRow.current) setGuideMenu(focused);
       else if (e.key === 'chUp') zap(1);
       else if (e.key === 'chDown') zap(-1);
       else if (e.key === 'playPause' || e.key === 'play' || e.key === 'pause') video.current?.togglePause();
@@ -457,8 +533,9 @@ export default function TvLive({ extVersion, nav, phone, busy }: {
   // ---------- Atrás ----------
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (guideMenu) {
+      if (guideMenu || groupMenu) {
         setGuideMenu(null);
+        setGroupMenu(null);
         return true;
       }
       if (!full) {
@@ -485,6 +562,7 @@ export default function TvLive({ extVersion, nav, phone, busy }: {
       setHint(null);
       if (!onRow.current) {
         onRow.current = true;
+        onGroup.current = null;
         applyCapture();
       }
     },
@@ -551,6 +629,9 @@ export default function TvLive({ extVersion, nav, phone, busy }: {
       : [
           { label: 'Ver en pantalla completa', run: () => { const i = channels.findIndex((x) => x.key === c.key); if (i >= 0) play(channels, i, group?.id ?? null); enterFull(); } },
           { label: isFav(c) ? '★ Quitar de Favoritos' : '☆ Agregar a Favoritos', run: () => void toggleFav(c).then(() => setGuideMenu(null)) },
+          { label: 'Mover arriba', run: () => void moveChannel(c, -1) },
+          { label: 'Mover abajo', run: () => void moveChannel(c, 1) },
+          { label: 'Ocultar canal', run: () => void hideChannel(c) },
           { label: 'Abrir en reproductor externo', run: () => { setGuideMenu(null); void external(c); } },
         ];
 
@@ -584,7 +665,18 @@ export default function TvLive({ extVersion, nav, phone, busy }: {
                   )}
                 </Pressable>
               ) : (
-                <Pressable onFocus={() => { railFocus(''); setHint(null); pickGuideGroup(e.g); }} onPress={() => setGroup(e.g)}
+                <Pressable
+                  onFocus={() => {
+                    leaveRows();
+                    // Los grupos de una lista se pueden ocultar y mover (mantener OK); Favoritos/Recientes/Todos no.
+                    if (!e.g.special && e.g.source_id) {
+                      onGroup.current = e.g;
+                      applyCapture();
+                      setHint('OK = ver grupo · Mantener OK = ocultar o mover');
+                    } else setHint(null);
+                    pickGuideGroup(e.g);
+                  }}
+                  onPress={() => setGroup(e.g)}
                   style={({ focused: f }) => [styles.gRow, e.indent && { paddingLeft: 14 }, f && styles.focus, !f && group?.id === e.g.id && styles.on]}>
                   {({ focused: f }) => (
                     <>
@@ -828,6 +920,15 @@ export default function TvLive({ extVersion, nav, phone, busy }: {
       )}
 
       {/* ===== Menú del canal en la guía ===== */}
+      {!full && groupMenu && (
+        <View style={styles.leftPanel}>
+          <T kind="body" weight="bold" lines={2} style={{ marginBottom: 6 }}>Grupo: {groupMenu.name}</T>
+          <MenuRow first label="Mover arriba" run={() => void moveGroup(groupMenu, -1)} />
+          <MenuRow label="Mover abajo" run={() => void moveGroup(groupMenu, 1)} />
+          <MenuRow label="Ocultar grupo" run={() => void hideGroup(groupMenu)} />
+        </View>
+      )}
+
       {!full && guideMenu && (
         <View style={styles.leftPanel}>
           <T kind="body" weight="bold" lines={2} style={{ marginBottom: 6 }}>{guideMenu.name}</T>

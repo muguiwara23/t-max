@@ -15,17 +15,20 @@ export function TvButton({ label, onPress, primary, onFocus, first }: { label: s
   );
 }
 
-export type Section = 'live' | 'movies' | 'series';
+export type Section = 'search' | 'live' | 'movies' | 'series';
 
 /** Lo que la barra de íconos necesita de la app. */
 export interface Nav {
   go: (s: Section) => void;
+  /** Abrir un canal en TV en vivo (desde Buscar). */
+  watch: (c: import('@shared/data/queries').ChannelItem) => void;
   refresh: () => void;
   add: () => void;
   settings: () => void;
 }
 
 const ITEMS: { id: Section | 'refresh' | 'add' | 'settings'; icon: IconName; label: string }[] = [
+  { id: 'search', icon: 'search', label: 'Buscar' },
   { id: 'live', icon: 'live', label: 'TV en vivo' },
   { id: 'movies', icon: 'movies', label: 'Películas' },
   { id: 'series', icon: 'series', label: 'Series' },

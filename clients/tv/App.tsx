@@ -14,6 +14,9 @@ import { handlePhoneForm, makePin, startPhoneServer } from './src/phone';
 import TvAddSource from './src/TvAddSource';
 import TvLive from './src/TvLive';
 import TvVod from './src/TvVod';
+import TvSearch from './src/TvSearch';
+import type { ChannelItem } from '@shared/data/queries';
+import { loadTvPrefs } from './src/tvPrefs';
 import type { Nav, Section } from './src/ui';
 import { invalidatePlaybackCache } from '@shared/data/playback';
 import { listSources } from '@shared/data/sources';
@@ -60,6 +63,7 @@ export default function App() {
   const [screen, setScreen] = useState<Section | 'settings' | 'add'>('live');
   const section = useRef<Section>('live'); // a dónde regresar desde Ajustes o "agregar lista"
   const [busy, setBusy] = useState<string | null>(null);
+  const [watch, setWatch] = useState<ChannelItem | null>(null);
   const [dataVersion, setDataVersion] = useState(0);
   const [phone, setPhone] = useState({ ok: false, ip: '', pin: '' });
   const [notice, setNotice] = useState<string | null>(null);
@@ -159,15 +163,38 @@ export default function App() {
     setUpdPct(null);
   };
 
-  const refreshAll = async () => {
-    if (busy) return;
+  // Listas: se actualizan solas según Ajustes (cada 6/8/12/24 h, o solo a mano). Se revisa al abrir
+  // la app y cada 10 minutos mientras está abierta; solo se actualizan las que ya "vencieron".
+  const busyRef = useRef(false);
+  useEffect(() => {
+    if (!dbReady) return;
+    const tick = async () => {
+      if (busyRef.current) return;
+      const p = await loadTvPrefs();
+      if (p.auto === 'manual') return;
+      const due = Number(p.auto) * 3600000;
+      const stale = (await listSources()).filter((x) => x.enabled && (!x.lastRefresh || Date.now() - x.lastRefresh > due));
+      if (stale.length) await refreshAll(stale.map((x) => x.id));
+    };
+    const first = setTimeout(() => void tick().catch(() => {}), 4000);
+    const every = setInterval(() => void tick().catch(() => {}), 10 * 60000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(every);
+    };
+  }, [dbReady]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const refreshAll = async (only?: string[]) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     for (const s of await listSources()) {
-      if (!s.enabled) continue;
+      if (!s.enabled || (only && !only.includes(s.id))) continue;
       setBusy(`Actualizando ${s.name}…`);
       await refreshSource(s, (m) => setBusy(`${s.name}: ${m}`)).catch(() => {});
     }
     invalidatePlaybackCache();
     setBusy(null);
+    busyRef.current = false;
     setDataVersion((v) => v + 1);
   };
 
@@ -176,6 +203,11 @@ export default function App() {
       go: (s) => {
         section.current = s;
         setScreen(s);
+      },
+      watch: (c) => {
+        setWatch(c);
+        section.current = 'live';
+        setScreen('live');
       },
       refresh: () => void refreshAll(),
       add: () => {
@@ -207,7 +239,12 @@ export default function App() {
       <StatusBar hidden />
       {screen === 'live' && (
         <Boundary step="TV en vivo">
-          <TvLive extVersion={dataVersion} phone={phone} nav={nav} busy={busy} />
+          <TvLive extVersion={dataVersion} phone={phone} nav={nav} busy={busy} watch={watch} onWatched={() => setWatch(null)} />
+        </Boundary>
+      )}
+      {screen === 'search' && (
+        <Boundary step="Buscar">
+          <TvSearch nav={nav} />
         </Boundary>
       )}
       {(screen === 'movies' || screen === 'series') && (

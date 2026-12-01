@@ -55,3 +55,12 @@ Unless required by applicable law or agreed to in writing, software distributed 
 an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
 specific language governing permissions and limitations under the License.
 ```
+
+## jellyfin-androidx-media (decodificador FFmpeg para Media3) — GPL-3.0
+
+- **Origen:** https://github.com/jellyfin/jellyfin-androidx-media (licencia GPL-3.0 verificada en el repositorio, 2026-12-01).
+  Se usa la biblioteca publicada `org.jellyfin.media3:media3-ffmpeg-decoder:1.9.0+1` (incluye FFmpeg con los decodificadores
+  de audio flac, alac, pcm, mp3, aac, ac3, eac3, dca, mlp y truehd).
+- **Para qué:** que T-Max TV reproduzca el audio AC3/E-AC3/DTS de algunos canales en TVs que no lo decodifican.
+- **Dónde:** dependencia añadida a `expo-video` mediante `clients/tv/patches/expo-video+57.0.5.patch`.
+- Sin cambios en su código. La licencia completa: https://www.gnu.org/licenses/gpl-3.0.html

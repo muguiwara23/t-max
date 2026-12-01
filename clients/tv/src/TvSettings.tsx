@@ -6,11 +6,12 @@ import { Alert, BackHandler, Pressable, ScrollView, StyleSheet, View } from 'rea
 import { invalidatePlaybackCache } from '@shared/data/playback';
 import { deleteSource, listSources, type Source } from '@shared/data/sources';
 import { refreshSource } from '@shared/data/sync';
+import { hiddenChannels, listGroups, setChannelHidden, setGroupHidden, type ChannelItem, type GroupItem } from '@shared/data/queries';
 import { colors, radius } from '@shared/theme';
 import { T } from '@shared/ui/kit';
 
 import { PHONE_PORT } from './phone';
-import { BUFFER_LABEL, ENGINE_LABEL, SORT_LABEL, loadTvPrefs, onTvPrefs, setTvPref, type TvPrefs } from './tvPrefs';
+import { AUTO_LABEL, BUFFER_LABEL, ENGINE_LABEL, SORT_LABEL, loadTvPrefs, onTvPrefs, setTvPref, type TvPrefs } from './tvPrefs';
 
 function ago(ms: number | null): string {
   if (!ms) return 'nunca';
@@ -41,6 +42,15 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
   const [prefs, setPrefs] = useState<TvPrefs | null>(null);
   const [sources, setSources] = useState<Source[]>([]);
   const [busy, setBusy] = useState<Record<string, string>>({});
+  const [hiddenG, setHiddenG] = useState<GroupItem[]>([]);
+  const [hiddenC, setHiddenC] = useState<ChannelItem[]>([]);
+  const reloadHidden = () => {
+    listGroups(null, { includeHidden: true })
+      .then((g) => setHiddenG(g.sections.flatMap((s) => s.groups).filter((x) => x.hidden)))
+      .catch(() => {});
+    hiddenChannels().then(setHiddenC).catch(() => {});
+  };
+  useEffect(reloadHidden, [version]);
 
   useEffect(() => {
     loadTvPrefs().then(setPrefs).catch(() => {});
@@ -83,6 +93,7 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
       </View>
 
       {prefs && (
+        <>
         <View style={styles.card}>
           <T kind="title" weight="bold">Reproducción</T>
           <T kind="label" color={colors.textSecondary}>Motor de video</T>
@@ -97,9 +108,35 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
           <T kind="caption" color={colors.textSecondary}>Más buffer = menos cortes cuando la conexión es inestable, pero tarda más en arrancar y usa más memoria. "Sin buffer" arranca más rápido.</T>
           <T kind="label" color={colors.textSecondary} style={{ marginTop: 8 }}>Orden de canales</T>
           <View style={styles.rowWrap}>
-            {(['list', 'name', 'number'] as const).map((s) => <Opt key={s} label={SORT_LABEL[s]} on={prefs.sort === s} onPress={() => { void setTvPref('sort', s); onChanged(); }} />)}
+            {(['list', 'name', 'number', 'manual'] as const).map((s) => <Opt key={s} label={SORT_LABEL[s]} on={prefs.sort === s} onPress={() => { void setTvPref('sort', s); onChanged(); }} />)}
+          </View>
+          <T kind="caption" color={colors.textSecondary}>Manual: en la guía mantén OK sobre un canal y usa "Mover arriba / abajo".</T>
+          <T kind="label" color={colors.textSecondary} style={{ marginTop: 8 }}>Actualizar listas y guía automáticamente</T>
+          <View style={styles.rowWrap}>
+            {(['manual', '6', '8', '12', '24'] as const).map((a) => <Opt key={a} label={AUTO_LABEL[a]} on={prefs.auto === a} onPress={() => void setTvPref('auto', a)} />)}
+          </View>
+          <T kind="caption" color={colors.textSecondary}>Se revisa al abrir la app y mientras está abierta; solo se actualizan las listas que ya pasaron ese tiempo.</T>
+        </View>
+
+        <View style={styles.card}>
+          <T kind="title" weight="bold">Ocultos</T>
+          {hiddenG.length === 0 && hiddenC.length === 0 ? (
+            <T color={colors.textSecondary}>No hay grupos ni canales ocultos. Para ocultar uno, mantén OK sobre él en la guía.</T>
+          ) : null}
+          {hiddenG.length > 0 ? <T kind="label" color={colors.textSecondary}>Grupos ocultos (OK = volver a mostrar)</T> : null}
+          <View style={styles.rowWrap}>
+            {hiddenG.map((g) => (
+              <Opt key={g.id} label={`${g.name}`} onPress={() => { void setGroupHidden(g.source_id!, g.source_group_id!, false).then(() => { reloadHidden(); onChanged(); }); }} />
+            ))}
+          </View>
+          {hiddenC.length > 0 ? <T kind="label" color={colors.textSecondary}>Canales ocultos (OK = volver a mostrar)</T> : null}
+          <View style={styles.rowWrap}>
+            {hiddenC.map((c) => (
+              <Opt key={c.key} label={c.name} onPress={() => { void setChannelHidden(c.key, false).then(() => { reloadHidden(); onChanged(); }); }} />
+            ))}
           </View>
         </View>
+        </>
       )}
 
       <View style={styles.card}>

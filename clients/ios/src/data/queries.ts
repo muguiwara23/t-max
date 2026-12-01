@@ -27,6 +27,8 @@ export interface SourceSection {
 
 export interface ChannelItem extends ChannelRow {
   favorite: boolean;
+  /** Posición en el orden manual del usuario (null = sin orden manual). */
+  manual_sort?: number | null;
   source_type: 'xtream' | 'm3u' | 'stalker';
 }
 
@@ -97,7 +99,9 @@ export async function listGroups(filter: SourceFilter, opts: { includeHidden?: b
   };
 }
 
-const CHANNEL_COLS = `c.*, s.type AS source_type, COALESCE(u.favorite, 0) AS favorite`;
+const CHANNEL_COLS = `c.*, s.type AS source_type, COALESCE(u.favorite, 0) AS favorite, u.manual_sort AS manual_sort`;
+/** Canales que el usuario no ocultó. */
+const CH_VISIBLE = `COALESCE(u.hidden, 0) = 0`;
 const CHANNEL_FROM = `FROM channels c JOIN sources s ON s.id = c.source_id AND s.enabled = 1 LEFT JOIN user_channels u ON u.key = c.key ${HIDDEN_JOIN}`;
 
 function fix(rows: (Omit<ChannelItem, 'favorite'> & { favorite: number })[]): ChannelItem[] {
@@ -114,9 +118,9 @@ export async function channelsIn(groupId: string, filter: SourceFilter): Promise
     return fix(await db.getAllAsync(`SELECT ${CHANNEL_COLS} ${CHANNEL_FROM} WHERE u.last_watched IS NOT NULL ${srcCond(filter)} ORDER BY u.last_watched DESC LIMIT 30`, p));
   }
   if (groupId === ALL) {
-    return fix(await db.getAllAsync(`SELECT ${CHANNEL_COLS} ${CHANNEL_FROM} WHERE ${NOT_HIDDEN} ${srcCond(filter)} ORDER BY s.sort, c.sort LIMIT 5000`, p));
+    return fix(await db.getAllAsync(`SELECT ${CHANNEL_COLS} ${CHANNEL_FROM} WHERE ${NOT_HIDDEN} AND ${CH_VISIBLE} ${srcCond(filter)} ORDER BY s.sort, c.sort LIMIT 5000`, p));
   }
-  return fix(await db.getAllAsync(`SELECT ${CHANNEL_COLS} ${CHANNEL_FROM} WHERE c.group_id = ? ORDER BY c.sort`, [groupId]));
+  return fix(await db.getAllAsync(`SELECT ${CHANNEL_COLS} ${CHANNEL_FROM} WHERE c.group_id = ? AND ${CH_VISIBLE} ORDER BY c.sort`, [groupId]));
 }
 
 export async function searchChannels(q: string, filter: SourceFilter): Promise<ChannelItem[]> {
@@ -200,6 +204,34 @@ export async function markWatched(key: string): Promise<void> {
     `INSERT INTO user_channels (key, last_watched) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET last_watched = excluded.last_watched`,
     [key, Date.now()],
   );
+}
+
+/** Ocultar o volver a mostrar un canal. */
+export async function setChannelHidden(key: string, hidden: boolean): Promise<void> {
+  const db = await getDb();
+  await db.runAsync(
+    `INSERT INTO user_channels (key, hidden) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET hidden = excluded.hidden`,
+    [key, hidden ? 1 : 0],
+  );
+}
+
+/** Canales ocultos (para poder volver a mostrarlos). */
+export async function hiddenChannels(): Promise<ChannelItem[]> {
+  const db = await getDb();
+  return fix(await db.getAllAsync(`SELECT ${CHANNEL_COLS} ${CHANNEL_FROM} WHERE u.hidden = 1 ORDER BY c.name LIMIT 2000`));
+}
+
+/** Guarda el orden manual de una lista de canales (posición = índice). */
+export async function saveChannelOrder(keys: string[]): Promise<void> {
+  const db = await getDb();
+  await db.withTransactionAsync(async () => {
+    for (let i = 0; i < keys.length; i++) {
+      await db.runAsync(
+        `INSERT INTO user_channels (key, manual_sort) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET manual_sort = excluded.manual_sort`,
+        [keys[i]!, i],
+      );
+    }
+  });
 }
 
 /** Un canal por su clave estable (para avisos de Mis programas y grabaciones). */

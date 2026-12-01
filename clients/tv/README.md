@@ -7,6 +7,15 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (0.7.0)
+
+- **Se actualiza desde la TV** (0.6): el flujo publica el `.apk` y el aviso `tv-latest`; Ajustes → Buscar actualización.
+- **Buscar** (ícono de lupa): canales (o número), películas y series a la vez.
+- **Ocultar y ordenar:** mantener OK sobre un grupo (mover arriba/abajo, ocultar) o sobre un canal (mover, ocultar).
+  Orden de canales "Manual" en Ajustes. Lo oculto se vuelve a mostrar en Ajustes → Ocultos.
+- **Actualizar listas solas:** cada 6, 8, 12 o 24 horas, o solo a mano (Ajustes). Se revisa al abrir y cada 10 min.
+- **Audio AC3/E-AC3/DTS** por software (FFmpeg de Jellyfin) cuando la TV no lo decodifica.
+
 ## Estado (0.5.0)
 
 - **Películas y Series** (`src/TvVod.tsx`, `src/TvVodPlayer.tsx`): categorías por lista, Continuar viendo, Favoritos,

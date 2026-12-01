@@ -214,7 +214,7 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
 }
 
 // ---------- ficha de película ----------
-function MovieDetail({ item, onPlay, onChanged }: { item: VodItem; onPlay: (r: VodPlayRequest) => void; onChanged: () => void }) {
+export function MovieDetail({ item, onPlay, onChanged }: { item: VodItem; onPlay: (r: VodPlayRequest) => void; onChanged: () => void }) {
   const [d, setD] = useState<VodMovieDetail | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [fav, setFav] = useState(item.favorite);
@@ -272,7 +272,7 @@ function MovieDetail({ item, onPlay, onChanged }: { item: VodItem; onPlay: (r: V
 }
 
 // ---------- ficha de serie ----------
-function SeriesDetail({ item, onPlay, onChanged }: { item: VodItem; onPlay: (r: VodPlayRequest) => void; onChanged: () => void }) {
+export function SeriesDetail({ item, onPlay, onChanged }: { item: VodItem; onPlay: (r: VodPlayRequest) => void; onChanged: () => void }) {
   const [d, setD] = useState<SeriesDetail | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [fav, setFav] = useState(item.favorite);
