@@ -17,6 +17,19 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
 import kotlin.concurrent.thread
+import java.io.BufferedInputStream
+import java.io.BufferedReader
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.InputStreamReader
+import java.io.Reader
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.GZIPInputStream
+import org.tukaani.xz.XZInputStream
 
 object TmaxKeys {
   @Volatile
@@ -102,6 +115,17 @@ class TmaxTvModule : Module() {
 
     Function("localIp") { localIp() }
 
+    // ---- Guía XMLTV: descarga a un archivo y lectura por partes (descomprime .gz y .xz al leer) ----
+    AsyncFunction("epgDownload") { url: String, headers: Map<String, String>, timeoutMs: Int ->
+      epgDownload(url, headers, timeoutMs)
+    }
+    Function("epgOpen") { path: String -> epgOpen(path) }
+    AsyncFunction("epgRead") { id: Int, max: Int -> epgRead(id, max) }
+    Function("epgClose") { id: Int ->
+      readers.remove(id)?.close()
+      Unit
+    }
+
     Function("startServer") { port: Int, pinCode: String, html: String ->
       pin = pinCode
       page = html
@@ -114,6 +138,67 @@ class TmaxTvModule : Module() {
     Function("stopServer") { stopServer() }
 
     Function("setCapture") { mode: Int -> TmaxKeys.capture = mode }
+  }
+
+  private val readers = ConcurrentHashMap<Int, Reader>()
+  private val nextReader = AtomicInteger(1)
+
+  /** Baja la guía tal cual (comprimida o no) a la caché de la app. Sigue redirecciones (también http→https). */
+  private fun epgDownload(url: String, headers: Map<String, String>, timeoutMs: Int): String {
+    val ctx = appContext.reactContext ?: throw IllegalStateException("La app no está lista")
+    val out = File(ctx.cacheDir, "epg-download.bin")
+    var current = url
+    for (hop in 0 until 6) {
+      val conn = URL(current).openConnection() as HttpURLConnection
+      conn.instanceFollowRedirects = false
+      conn.connectTimeout = 20000
+      conn.readTimeout = timeoutMs
+      for ((k, v) in headers) conn.setRequestProperty(k, v)
+      conn.setRequestProperty("Accept-Encoding", "gzip")
+      val code = conn.responseCode
+      if (code in 300..399) {
+        val loc = conn.getHeaderField("Location") ?: throw IllegalStateException("Redirección sin destino")
+        current = URL(URL(current), loc).toString()
+        conn.disconnect()
+        continue
+      }
+      if (code !in 200..299) {
+        conn.disconnect()
+        throw IllegalStateException("HTTP $code")
+      }
+      conn.inputStream.use { input -> FileOutputStream(out).use { o -> input.copyTo(o, 64 * 1024) } }
+      conn.disconnect()
+      return out.absolutePath
+    }
+    throw IllegalStateException("Demasiadas redirecciones")
+  }
+
+  /** Abre la guía descargada; detecta gzip/xz por sus primeros bytes. Devuelve un número para leerla. */
+  private fun epgOpen(path: String): Int {
+    val raw = BufferedInputStream(FileInputStream(File(path)), 64 * 1024)
+    raw.mark(8)
+    val m = ByteArray(6)
+    val n = raw.read(m)
+    raw.reset()
+    val gz = n >= 2 && m[0] == 0x1F.toByte() && m[1] == 0x8B.toByte()
+    val xz = n >= 6 && m[0] == 0xFD.toByte() && m[1] == 0x37.toByte() && m[2] == 0x7A.toByte() &&
+      m[3] == 0x58.toByte() && m[4] == 0x5A.toByte() && m[5] == 0x00.toByte()
+    val stream: InputStream = when {
+      gz -> GZIPInputStream(raw, 64 * 1024)
+      xz -> XZInputStream(raw)
+      else -> raw
+    }
+    val id = nextReader.getAndIncrement()
+    readers[id] = BufferedReader(InputStreamReader(stream, Charsets.UTF_8), 64 * 1024)
+    return id
+  }
+
+  /** Siguiente parte de la guía (hasta `max` caracteres); null al terminar. */
+  private fun epgRead(id: Int, max: Int): String? {
+    val r = readers[id] ?: return null
+    val buf = CharArray(max)
+    val n = r.read(buf, 0, max)
+    return if (n <= 0) null else String(buf, 0, n)
   }
 
   private fun localIp(): String {

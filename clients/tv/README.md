@@ -7,6 +7,13 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (0.9.4)
+
+- **Guía XMLTV con lector nativo** (`modules/tmax-tv`: `epgDownload/epgOpen/epgRead/epgClose`; `src/epgNative.ts`):
+  se baja a un archivo y se lee en partes de 256 KB, descomprimiendo **.gz** (Android) y **.xz** (XZ for Java) al vuelo,
+  según sus primeros bytes. La guía nunca está entera en memoria; el archivo se borra al terminar. Solo se guardan los
+  programas de 6 h atrás a 36 h adelante. En el celular sigue el lector anterior (avisa si la guía viene comprimida).
+
 ## Estado (0.9.3)
 
 - **Espacio en la TV** (`src/storage.ts`): al abrir se borran los `.apk` de actualizaciones ya descargadas (cada uno

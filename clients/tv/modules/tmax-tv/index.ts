@@ -9,6 +9,10 @@ interface TmaxTvNative {
   setPage(html: string): void;
   stopServer(): void;
   setCapture(mode: number): void;
+  epgDownload(url: string, headers: Record<string, string>, timeoutMs: number): Promise<string>;
+  epgOpen(path: string): number;
+  epgRead(id: number, max: number): Promise<string | null>;
+  epgClose(id: number): void;
   addListener(event: 'onKey', cb: (e: KeyEventNative) => void): Sub;
   addListener(event: 'onPhoneForm', cb: (e: Record<string, string>) => void): Sub;
 }

@@ -58,17 +58,38 @@ async function fetchText(url: string, timeoutMs: number, headers?: Record<string
   return res.text();
 }
 
+/**
+ * Lector de guía alternativo que una plataforma puede registrar (la TV usa uno nativo: baja la guía a un
+ * archivo y la entrega por partes, descomprimiendo .gz y .xz, sin tener todo el texto en memoria).
+ */
+export type EpgReader = (url: string, headers: Record<string, string> | undefined, onChunk: (text: string) => Promise<void>, progress: Progress) => Promise<void>;
+let epgReader: EpgReader | null = null;
+export function setEpgReader(fn: EpgReader | null): void {
+  epgReader = fn;
+}
+
 async function loadEpg(url: string, progress: Progress, opts: { ua?: string; offsetHours?: number } = {}): Promise<{ channels: EpgChannel[]; programmes: Programme[] }> {
-  progress('Descargando la guía…');
-  const text = await fetchText(url, 180000, opts.ua ? { 'User-Agent': opts.ua } : undefined);
-  progress('Procesando la guía…');
   const now = Date.now();
   const p = new XmltvParser({ windowStartMs: now - 6 * HOUR, windowEndMs: now + 36 * HOUR, offsetMinutes: Math.round((opts.offsetHours ?? 0) * 60) });
-  // Por trozos para no bloquear la interfaz demasiado tiempo seguido.
-  const CHUNK = 512 * 1024;
-  for (let i = 0; i < text.length; i += CHUNK) {
-    p.feed(text.slice(i, i + CHUNK));
-    await new Promise((r) => setTimeout(r, 0));
+  const headers = opts.ua ? { 'User-Agent': opts.ua } : undefined;
+  if (epgReader) {
+    await epgReader(url, headers, async (chunk) => {
+      p.feed(chunk);
+      await new Promise((r) => setTimeout(r, 0));
+    }, progress);
+  } else {
+    progress('Descargando la guía…');
+    const text = await fetchText(url, 180000, headers);
+    if (text.charCodeAt(0) === 0x1f || text.startsWith('\uFFFD\uFFFD') || /^\s*\u00FD7zXZ/.test(text)) {
+      throw new AppError('PROVIDER_UNEXPECTED', 'La guía viene comprimida (.gz/.xz) y este dispositivo todavía no la abre.');
+    }
+    progress('Procesando la guía…');
+    // Por trozos para no bloquear la interfaz demasiado tiempo seguido.
+    const CHUNK = 512 * 1024;
+    for (let i = 0; i < text.length; i += CHUNK) {
+      p.feed(text.slice(i, i + CHUNK));
+      await new Promise((r) => setTimeout(r, 0));
+    }
   }
   const r = p.end();
   return { channels: r.channels, programmes: r.programmes };

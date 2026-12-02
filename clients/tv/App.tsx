@@ -23,6 +23,10 @@ import { invalidatePlaybackCache } from '@shared/data/playback';
 import { listSources, sourceSettings } from '@shared/data/sources';
 import { afterRefresh, getListPrefs } from './src/listPrefs';
 import { cleanupOnStart } from './src/storage';
+import { installNativeEpgReader } from './src/epgNative';
+
+// Guías XMLTV: lector nativo por partes (.gz y .xz incluidos).
+installNativeEpgReader();
 import { refreshSource } from '@shared/data/sync';
 import TvSettings from './src/TvSettings';
 

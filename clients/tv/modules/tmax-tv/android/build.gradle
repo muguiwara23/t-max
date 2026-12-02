@@ -13,3 +13,8 @@ android {
     versionName '0.1.0'
   }
 }
+
+dependencies {
+  // Guías XMLTV comprimidas en .xz. XZ for Java (dominio público / 0BSD): https://tukaani.org/xz/java.html
+  implementation 'org.tukaani:xz:1.10'
+}

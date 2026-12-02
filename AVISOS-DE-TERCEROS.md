@@ -67,3 +67,9 @@ specific language governing permissions and limitations under the License.
 - **Para qué:** que T-Max TV reproduzca el audio AC3/E-AC3/DTS de algunos canales en TVs que no lo decodifican.
 - **Dónde:** dependencia añadida a `expo-video` mediante `clients/tv/patches/expo-video+57.0.5.patch`.
 - Sin cambios en su código. La licencia completa: https://www.gnu.org/licenses/gpl-3.0.html
+
+## XZ for Java (org.tukaani:xz 1.10) — dominio público / 0BSD
+
+- **Origen:** https://tukaani.org/xz/java.html · https://github.com/tukaani-project/xz-java (sin restricciones de licencia).
+- **Para qué:** abrir guías XMLTV comprimidas en `.xz` en T-Max TV (las `.gz` usan el descompresor que trae Android).
+- **Dónde:** dependencia de `clients/tv/modules/tmax-tv/android/build.gradle`. Sin cambios en su código.
