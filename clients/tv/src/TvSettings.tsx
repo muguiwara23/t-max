@@ -1,7 +1,7 @@
 // Ajustes de T-Max TV: reproducción (motor, buffer, orden), fuentes con su estado, configurar desde
 // el celular y acerca de.
 import { useEffect, useState } from 'react';
-import { Alert, BackHandler, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Alert, BackHandler, Dimensions, FlatList, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { invalidatePlaybackCache } from '@shared/data/playback';
 import { deleteSource, getSecrets, listSources, saveSource, setSourceEnabled, type Source } from '@shared/data/sources';
@@ -13,6 +13,7 @@ import { T } from '@shared/ui/kit';
 import { PHONE_PORT } from './phone';
 import TvListOptions from './TvListOptions';
 import { afterRefresh } from './listPrefs';
+import { clearCache, compactData, storageInfo, type StorageInfo } from './storage';
 import { AUTO_LABEL, BUFFER_LABEL, ENGINE_LABEL, SORT_LABEL, loadTvPrefs, onTvPrefs, setTvPref, type TvPrefs } from './tvPrefs';
 
 function ago(ms: number | null): string {
@@ -48,6 +49,13 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
   const [hiddenC, setHiddenC] = useState<ChannelItem[]>([]);
   const [optFor, setOptFor] = useState<Source | null>(null);
 
+  const [showHiddenC, setShowHiddenC] = useState(false);
+  const [store, setStore] = useState<StorageInfo | null>(null);
+  const reloadStore = () => {
+    storageInfo().then(setStore).catch(() => setStore({ cacheMB: 0, dataMB: 0 }));
+  };
+  useEffect(reloadStore, []);
+
   const reloadHidden = () => {
     listGroups(null, { includeHidden: true })
       .then((g) => setHiddenG(g.sections.flatMap((s) => s.groups).filter((x) => x.hidden)))
@@ -65,11 +73,12 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
   }, [version]);
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      onBack();
+      if (showHiddenC) setShowHiddenC(false);
+      else onBack();
       return true;
     });
     return () => sub.remove();
-  }, [onBack]);
+  }, [onBack, showHiddenC]);
 
   const refresh = async (s: Source) => {
     setBusy((b) => ({ ...b, [s.id]: 'Actualizando…' }));
@@ -126,20 +135,24 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
 
         <View style={styles.card}>
           <T kind="title" weight="bold">Ocultos</T>
-          {hiddenG.length === 0 && hiddenC.length === 0 ? (
-            <T color={colors.textSecondary}>No hay grupos ni canales ocultos. Para ocultar uno, mantén OK sobre él en la guía.</T>
+          <T color={colors.textSecondary}>
+            {hiddenG.length} {hiddenG.length === 1 ? 'grupo oculto' : 'grupos ocultos'} · {hiddenC.length} {hiddenC.length === 1 ? 'canal oculto' : 'canales ocultos'}
+          </T>
+          <T kind="caption" color={colors.textSecondary}>Los grupos se muestran u ocultan en Fuentes → Opciones → Manejar grupos. Para ocultar un canal, mantén OK sobre él en la guía.</T>
+          {hiddenC.length > 0 ? (
+            <View style={styles.rowWrap}><Opt label={`Ver canales ocultos (${hiddenC.length})`} onPress={() => setShowHiddenC(true)} /></View>
           ) : null}
-          {hiddenG.length > 0 ? <T kind="label" color={colors.textSecondary}>Grupos ocultos (OK = volver a mostrar)</T> : null}
+        </View>
+
+        <View style={styles.card}>
+          <T kind="title" weight="bold">Almacenamiento</T>
+          <T color={colors.textSecondary}>
+            {store ? `Caché (carteles, logotipos): ${store.cacheMB} MB · Listas y guía: ${store.dataMB} MB` : 'Calculando…'}
+          </T>
+          <T kind="caption" color={colors.textSecondary}>La app borra sola los instaladores de actualizaciones y la guía de hace más de 7 días.</T>
           <View style={styles.rowWrap}>
-            {hiddenG.map((g) => (
-              <Opt key={g.id} label={`${g.name}`} onPress={() => { void setGroupHidden(g.source_id!, g.source_group_id!, false).then(() => { reloadHidden(); onChanged(); }); }} />
-            ))}
-          </View>
-          {hiddenC.length > 0 ? <T kind="label" color={colors.textSecondary}>Canales ocultos (OK = volver a mostrar)</T> : null}
-          <View style={styles.rowWrap}>
-            {hiddenC.map((c) => (
-              <Opt key={c.key} label={c.name} onPress={() => { void setChannelHidden(c.key, false).then(() => { reloadHidden(); onChanged(); }); }} />
-            ))}
+            <Opt label="Vaciar caché" onPress={() => void clearCache().then(reloadStore)} />
+            <Opt label="Compactar listas y guía" onPress={() => { setStore(null); void compactData().then(reloadStore); }} />
           </View>
         </View>
         </>
@@ -196,6 +209,23 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
         <T color={colors.textSecondary}>T-Max TV {tvVersion} · Software libre (GPL-3.0). Todo corre en esta TV: sin cuentas ni servidores de T-Max.</T>
       </View>
     </ScrollView>
+    {showHiddenC && (
+      <View style={styles.side}>
+        <T kind="title" weight="bold">Canales ocultos</T>
+        <T kind="caption" color={colors.textSecondary} style={{ marginBottom: 8 }}>OK = volver a mostrar · Atrás = cerrar</T>
+        <FlatList
+          style={{ height: Dimensions.get('window').height - 90 }}
+          data={hiddenC}
+          keyExtractor={(c) => c.key}
+          renderItem={({ item: c, index }) => (
+            <Pressable hasTVPreferredFocus={index === 0} onPress={() => { void setChannelHidden(c.key, false).then(() => { reloadHidden(); onChanged(); }); }}
+              style={({ focused }) => [styles.hRow, focused && { backgroundColor: colors.accent }]}>
+              {({ focused }) => <T kind="label" weight="semibold" lines={1} color={focused ? colors.onAccent : colors.text}>{c.number ?? ''}  {c.name}</T>}
+            </Pressable>
+          )}
+        />
+      </View>
+    )}
     {optFor && (
       <TvListOptions
         key={optFor.id}
@@ -218,5 +248,7 @@ const styles = StyleSheet.create({
   optFocus: { backgroundColor: colors.accent, transform: [{ scale: 1.05 }] },
   opts: { gap: 8, padding: 14, marginBottom: 6, borderRadius: radius.lg, backgroundColor: colors.raised },
   input: { flex: 1, height: 40, borderRadius: radius.md, backgroundColor: colors.panel, color: colors.text, paddingHorizontal: 14, fontFamily: font.medium, fontSize: 14 },
+  side: { position: 'absolute', right: 0, top: 0, bottom: 0, width: 380, backgroundColor: '#15181D', padding: 18 },
+  hRow: { minHeight: 40, borderRadius: radius.sm, paddingHorizontal: 10, justifyContent: 'center', marginBottom: 2 },
   src: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, borderTopWidth: 1, borderTopColor: colors.hover },
 });

@@ -7,6 +7,13 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (0.9.3)
+
+- **Espacio en la TV** (`src/storage.ts`): al abrir se borran los `.apk` de actualizaciones ya descargadas (cada uno
+  ocupaba ~100 MB en la caché y era la causa principal de que la app creciera); una vez al día se borra la guía de hace
+  más de 7 días y se compacta la base (`VACUUM`). Ajustes → Almacenamiento muestra el tamaño y permite vaciar la caché.
+- Ajustes → Ocultos ya no lista todo: muestra cuántos hay y los canales ocultos se ven en un panel aparte.
+
 ## Estado (0.9.2)
 
 - **Opciones de cada lista** en un panel a la derecha (`src/TvListOptions.tsx`, `src/listPrefs.ts`): activar/desactivar;

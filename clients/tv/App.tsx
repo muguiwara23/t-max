@@ -22,6 +22,7 @@ import type { Nav, Section } from './src/ui';
 import { invalidatePlaybackCache } from '@shared/data/playback';
 import { listSources, sourceSettings } from '@shared/data/sources';
 import { afterRefresh, getListPrefs } from './src/listPrefs';
+import { cleanupOnStart } from './src/storage';
 import { refreshSource } from '@shared/data/sync';
 import TvSettings from './src/TvSettings';
 
@@ -126,6 +127,13 @@ export default function App() {
     });
     return () => sub.remove();
   }, [screen, update, updPct]);
+
+  // Al abrir: borrar instaladores de actualizaciones ya instaladas y, una vez al día, la guía vieja.
+  useEffect(() => {
+    if (!dbReady) return;
+    const t = setTimeout(() => void cleanupOnStart().catch(() => {}), 15000);
+    return () => clearTimeout(t);
+  }, [dbReady]);
 
   // Al abrir: revisar (máx. una vez al día) si hay una versión nueva de T-Max TV publicada.
   useEffect(() => {
