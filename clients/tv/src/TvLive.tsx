@@ -34,6 +34,7 @@ import { lastKey, makeHold, setCapture, useRemote, type RemoteEvent } from './re
 import { TV } from './tvTheme';
 import { TvRail, type Nav } from './ui';
 import TvVideo, { type Track, type TvVideoHandle, type TvVideoStatus } from './TvVideo';
+import { cycleSleep, onSleep, sleepLabel } from './sleep';
 import { BUFFER_LABEL, ENGINE_LABEL, ENGINE_SHORT, cycle, loadTvPrefs, onTvPrefs, setTvPref, sortChannels, type TvPrefs } from './tvPrefs';
 
 type Layer = 'none' | 'info' | 'list' | 'groups' | 'details' | 'menu' | 'tracks';
@@ -188,11 +189,13 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   useEffect(() => {
     loadTvPrefs().then(setPrefs).catch(() => {});
     const off = onTvPrefs(setPrefs);
+    const offSleep = onSleep(() => setNow(Date.now())); // para que el botón "Dormir" muestre lo nuevo
     const t = setInterval(() => setNow(Date.now()), 30000);
     getSetting('tvLast')
       .then((v) => (last.current = v ? (JSON.parse(v) as { groupId: string | null; key: string }) : null))
       .catch(() => {});
     return () => {
+      offSleep();
       off();
       clearInterval(t);
       setCapture('none');
@@ -769,6 +772,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
           { label: 'Subtítulos', run: () => void openTracks('subs') },
           { label: `Motor: ${ENGINE_SHORT[prefs.engine]}`, run: () => void setTvPref('engine', cycle(['auto', 'exo', 'mpv'] as const, prefs.engine)) },
           { label: `Buffer: ${BUFFER_LABEL[prefs.buffer]}`, run: () => void setTvPref('buffer', cycle(['none', 'low', 'mid', 'high'] as const, prefs.buffer)) },
+          { label: sleepLabel(), run: () => cycleSleep() },
           { label: 'Reproductor externo', run: () => void external(c) },
           { label: 'Detalle', run: () => setLayer('details') },
           { label: 'Volver a la guía', run: () => exitFull() },
@@ -887,7 +891,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
       {/* ===== Video: el mismo en la vista previa y en pantalla completa ===== */}
       {channel && prefs && (
         <View style={full ? StyleSheet.absoluteFill : [styles.previewVideo, previewRect]} pointerEvents="none">
-          <TvVideo ref={video} channel={channel} engine={prefs.engine} buffer={prefs.buffer} style={StyleSheet.absoluteFill} override={catchup?.target ?? null}
+          <TvVideo ref={video} channel={channel} engine={prefs.engine} buffer={prefs.buffer} audioLang={prefs.audioLang} subLang={prefs.subLang} style={StyleSheet.absoluteFill} override={catchup?.target ?? null}
             onStatus={(s) => { setStatus(s); if (s.exoError) setExoErr(s.exoError); }} />
           {status && (status.state === 'loading' || status.state === 'error') && (
             <View style={styles.center}>
@@ -949,7 +953,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
             </ScrollView>
           ) : (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.optRow}>
-              {menuItems(channel, true).map((m, i) => <OptChip key={m.label} label={m.label} run={m.run} first={i === 0} />)}
+              {menuItems(channel, true).map((m, i) => <OptChip key={i} label={m.label} run={m.run} first={i === 0} />)}
             </ScrollView>
           )}
         </View>

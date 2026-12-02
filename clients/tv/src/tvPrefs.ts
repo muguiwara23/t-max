@@ -8,12 +8,27 @@ export type BufferLevel = 'none' | 'low' | 'mid' | 'high';
 export type ChannelSort = 'list' | 'name' | 'number' | 'manual';
 /** Cada cuántas horas se actualizan solas las listas ('manual' = solo con el botón). */
 export type AutoRefresh = 'manual' | '6' | '8' | '12' | '24';
+/** Idioma que se elige solo al abrir un video ('auto' = el que mande el canal). */
+export type AudioLang = 'auto' | 'es' | 'en';
+export type SubLang = 'off' | 'es' | 'en';
+/** Horas de guía que se guardan hacia atrás (programas pasados) y hacia adelante. */
+export type GuideBack = '6' | '24' | '72' | '168';
+export type GuideAhead = '36' | '72' | '168';
+/** Minutos antes del programa en que suena el recordatorio. */
+export type RemindBefore = '0' | '1' | '5' | '10';
+export type Accent = 'lima' | 'azul' | 'naranja' | 'rosa' | 'morado' | 'turquesa';
 
 export interface TvPrefs {
   engine: Engine;
   buffer: BufferLevel;
   sort: ChannelSort;
   auto: AutoRefresh;
+  audioLang: AudioLang;
+  subLang: SubLang;
+  guideBack: GuideBack;
+  guideAhead: GuideAhead;
+  remindBefore: RemindBefore;
+  accent: Accent;
 }
 
 export const ENGINE_LABEL: Record<Engine, string> = { auto: 'Automático (ExoPlayer, si falla mpv)', exo: 'ExoPlayer', mpv: 'mpv' };
@@ -21,21 +36,50 @@ export const ENGINE_SHORT: Record<Engine, string> = { auto: 'Automático', exo: 
 export const BUFFER_LABEL: Record<BufferLevel, string> = { none: 'Sin buffer', low: 'Bajo', mid: 'Medio', high: 'Alto' };
 export const SORT_LABEL: Record<ChannelSort, string> = { list: 'Orden de la lista', name: 'Por nombre', number: 'Por número', manual: 'Manual' };
 export const AUTO_LABEL: Record<AutoRefresh, string> = { manual: 'Solo a mano', '6': 'Cada 6 horas', '8': 'Cada 8 horas', '12': 'Cada 12 horas', '24': 'Cada 24 horas' };
-const KEYS: Record<keyof TvPrefs, string> = { engine: 'tvEngine', buffer: 'tvBuffer', sort: 'tvSort', auto: 'tvAutoRefresh' };
+export const AUDIO_LABEL: Record<AudioLang, string> = { auto: 'El del canal', es: 'Español', en: 'Inglés' };
+export const SUB_LABEL: Record<SubLang, string> = { off: 'Apagados', es: 'Español', en: 'Inglés' };
+export const BACK_LABEL: Record<GuideBack, string> = { '6': '6 horas', '24': '1 día', '72': '3 días', '168': '7 días' };
+export const AHEAD_LABEL: Record<GuideAhead, string> = { '36': '1 día y medio', '72': '3 días', '168': '7 días' };
+export const REMIND_LABEL: Record<RemindBefore, string> = { '0': 'Al empezar', '1': '1 min antes', '5': '5 min antes', '10': '10 min antes' };
+export const ACCENT_LABEL: Record<Accent, string> = { lima: 'Lima', azul: 'Azul', naranja: 'Naranja', rosa: 'Rosa', morado: 'Morado', turquesa: 'Turquesa' };
+/** Color principal de cada acento (todos claros: el texto encima sigue siendo oscuro). */
+export const ACCENT_HEX: Record<Accent, string> = { lima: '#D7F36A', azul: '#6CB8FF', naranja: '#FFA24C', rosa: '#FF7DB8', morado: '#B79BFF', turquesa: '#4FDCCB' };
 
-const DEFAULTS: TvPrefs = { engine: 'auto', buffer: 'mid', sort: 'list', auto: '24' };
+/** Valores permitidos de cada ajuste; el primero NO es el predeterminado (ver DEFAULTS). */
+const ALLOWED: { [K in keyof TvPrefs]: readonly TvPrefs[K][] } = {
+  engine: ['auto', 'exo', 'mpv'],
+  buffer: ['none', 'low', 'mid', 'high'],
+  sort: ['list', 'name', 'number', 'manual'],
+  auto: ['manual', '6', '8', '12', '24'],
+  audioLang: ['auto', 'es', 'en'],
+  subLang: ['off', 'es', 'en'],
+  guideBack: ['6', '24', '72', '168'],
+  guideAhead: ['36', '72', '168'],
+  remindBefore: ['0', '1', '5', '10'],
+  accent: ['lima', 'azul', 'naranja', 'rosa', 'morado', 'turquesa'],
+};
+export function options<K extends keyof TvPrefs>(key: K): readonly TvPrefs[K][] {
+  return ALLOWED[key];
+}
+const KEYS: Record<keyof TvPrefs, string> = {
+  engine: 'tvEngine', buffer: 'tvBuffer', sort: 'tvSort', auto: 'tvAutoRefresh',
+  audioLang: 'tvAudioLang', subLang: 'tvSubLang', guideBack: 'tvGuideBack', guideAhead: 'tvGuideAhead', remindBefore: 'tvRemindBefore', accent: 'tvAccent',
+};
+
+const DEFAULTS: TvPrefs = { engine: 'auto', buffer: 'mid', sort: 'list', auto: '24', audioLang: 'auto', subLang: 'off', guideBack: '6', guideAhead: '36', remindBefore: '1', accent: 'lima' };
 let cache: TvPrefs | null = null;
 const listeners = new Set<(p: TvPrefs) => void>();
 
 export async function loadTvPrefs(): Promise<TvPrefs> {
   if (cache) return cache;
-  const [e, b, s, a] = await Promise.all([getSetting('tvEngine'), getSetting('tvBuffer'), getSetting('tvSort'), getSetting('tvAutoRefresh')]);
-  cache = {
-    engine: e === 'exo' || e === 'mpv' || e === 'auto' ? e : DEFAULTS.engine,
-    buffer: b === 'none' || b === 'low' || b === 'mid' || b === 'high' ? b : DEFAULTS.buffer,
-    sort: s === 'list' || s === 'name' || s === 'number' || s === 'manual' ? s : DEFAULTS.sort,
-    auto: a === 'manual' || a === '6' || a === '8' || a === '12' || a === '24' ? a : DEFAULTS.auto,
-  };
+  const names = Object.keys(KEYS) as (keyof TvPrefs)[];
+  const vals = await Promise.all(names.map((k) => getSetting(KEYS[k]).catch(() => null)));
+  const out = { ...DEFAULTS } as Record<keyof TvPrefs, string>;
+  names.forEach((k, i) => {
+    const v = vals[i];
+    if (v !== null && v !== undefined && (ALLOWED[k] as readonly string[]).includes(v)) out[k] = v;
+  });
+  cache = out as unknown as TvPrefs;
   return cache;
 }
 

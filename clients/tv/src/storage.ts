@@ -1,13 +1,14 @@
 // Espacio que ocupa T-Max TV en la TV. Las TVs tienen poco almacenamiento, así que:
 //  - el instalador de cada actualización (.apk) se borra en cuanto ya no hace falta;
-//  - la guía vieja se borra (se guarda solo lo que sirve para programas pasados);
+//  - la guía vieja se borra (se guarda solo lo elegido en Ajustes → Guía);
 //  - la caché (carteles, logotipos) se puede vaciar desde Ajustes.
 import * as FileSystem from 'expo-file-system/legacy';
 
 import { getDb, getSetting, setSetting } from '@shared/data/db';
 
+import { loadTvPrefs } from './tvPrefs';
+
 const DAY = 86400000;
-const KEEP_GUIDE_DAYS = 7; // lo máximo que suelen guardar los proveedores para programas pasados
 
 /** Al abrir la app: borra instaladores viejos y, una vez al día, la guía vieja. */
 export async function cleanupOnStart(): Promise<void> {
@@ -27,7 +28,9 @@ export async function cleanupOnStart(): Promise<void> {
 /** Borra la guía vieja y compacta la base de datos (recupera el espacio en disco). */
 export async function compactData(): Promise<void> {
   const db = await getDb();
-  await db.runAsync('DELETE FROM programmes WHERE end < ?', [Date.now() - KEEP_GUIDE_DAYS * DAY]);
+  // Guía pasada que se guarda (Ajustes → Guía): lo que ya quedó más atrás se borra.
+  const backHours = Number((await loadTvPrefs()).guideBack) || 6;
+  await db.runAsync('DELETE FROM programmes WHERE end < ?', [Date.now() - backHours * 3600000]);
   await db.execAsync('VACUUM;');
 }
 

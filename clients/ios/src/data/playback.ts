@@ -32,11 +32,23 @@ export async function getFormatPref(): Promise<FormatPreference> {
   return v === 'ts' || v === 'm3u8' ? v : 'auto';
 }
 
-export async function resolvePlayback(ch: ChannelItem, opts: { forceNewToken?: boolean } = {}): Promise<PlaybackTarget> {
+/** Cambia .ts ↔ .m3u8 al final de la ruta de un enlace (respaldo cuando un formato no abre). */
+export function swapStreamExt(url: string): string | null {
+  const m = /^([^?#]*)\.(ts|m3u8)([?#].*)?$/i.exec(url);
+  if (!m) return null;
+  return `${m[1]}.${m[2]!.toLowerCase() === 'ts' ? 'm3u8' : 'ts'}${m[3] ?? ''}`;
+}
+
+/**
+ * `alternate`: pedir el otro formato (.ts ↔ .m3u8) cuando el de siempre no abrió. Solo aplica a
+ * Xtream y a enlaces M3U que terminan en .ts o .m3u8; en los demás se devuelve el enlace normal.
+ */
+export async function resolvePlayback(ch: ChannelItem, opts: { forceNewToken?: boolean; alternate?: boolean } = {}): Promise<PlaybackTarget> {
   const own = await settingsFor(ch.source_id);
   const uaHeaders = own.userAgent ? { 'User-Agent': own.userAgent } : undefined;
   if (ch.source_type === 'm3u') {
-    const url = ch.stream_url ?? '';
+    const orig = ch.stream_url ?? '';
+    const url = (opts.alternate && swapStreamExt(orig)) || orig;
     return { url, format: /\.m3u8(\?|$)/i.test(url) ? 'm3u8' : /\.ts(\?|$)/i.test(url) ? 'ts' : 'directo', headers: uaHeaders };
   }
   const source = await sourceById(ch.source_id);
@@ -51,7 +63,8 @@ export async function resolvePlayback(ch: ChannelItem, opts: { forceNewToken?: b
     // libmpv reproduce TS y HLS: el formato depende de la preferencia y de lo que permita el servidor.
     // Cada fuente puede tener su propio formato; si no, el general.
     const pref = own.format && own.format !== 'global' ? own.format : await getFormatPref();
-    const format = chooseFormat(pref, source.account, { ts: true, hls: true }) ?? 'ts';
+    const chosen = chooseFormat(pref, source.account, { ts: true, hls: true }) ?? 'ts';
+    const format = opts.alternate ? (chosen === 'ts' ? 'm3u8' : 'ts') : chosen;
     return { url: client.liveUrl(ch.source_channel_id, format), format, headers: uaHeaders };
   }
   const link = await stalkerFor(source, secrets).createLink(ch.cmd ?? '', { forceNewToken: opts.forceNewToken });

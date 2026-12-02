@@ -14,7 +14,7 @@ import { PHONE_PORT } from './phone';
 import TvListOptions from './TvListOptions';
 import { afterRefresh } from './listPrefs';
 import { clearCache, compactData, storageInfo, type StorageInfo } from './storage';
-import { AUTO_LABEL, BUFFER_LABEL, ENGINE_LABEL, SORT_LABEL, loadTvPrefs, onTvPrefs, setTvPref, type TvPrefs } from './tvPrefs';
+import { ACCENT_HEX, ACCENT_LABEL, AHEAD_LABEL, AUDIO_LABEL, AUTO_LABEL, BACK_LABEL, BUFFER_LABEL, ENGINE_LABEL, REMIND_LABEL, SORT_LABEL, SUB_LABEL, loadTvPrefs, onTvPrefs, options, setTvPref, type TvPrefs } from './tvPrefs';
 
 function ago(ms: number | null): string {
   if (!ms) return 'nunca';
@@ -131,6 +131,53 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
             {(['manual', '6', '8', '12', '24'] as const).map((a) => <Opt key={a} label={AUTO_LABEL[a]} on={prefs.auto === a} onPress={() => void setTvPref('auto', a)} />)}
           </View>
           <T kind="caption" color={colors.textSecondary}>Se revisa al abrir la app y mientras está abierta; solo se actualizan las listas que ya pasaron ese tiempo.</T>
+        </View>
+
+        <View style={styles.card}>
+          <T kind="title" weight="bold">Idioma</T>
+          <T kind="label" color={colors.textSecondary}>Audio</T>
+          <View style={styles.rowWrap}>
+            {options('audioLang').map((a) => <Opt key={a} label={AUDIO_LABEL[a]} on={prefs.audioLang === a} onPress={() => void setTvPref('audioLang', a)} />)}
+          </View>
+          <T kind="label" color={colors.textSecondary} style={{ marginTop: 8 }}>Subtítulos</T>
+          <View style={styles.rowWrap}>
+            {options('subLang').map((a) => <Opt key={a} label={SUB_LABEL[a]} on={prefs.subLang === a} onPress={() => void setTvPref('subLang', a)} />)}
+          </View>
+          <T kind="caption" color={colors.textSecondary}>Al abrir un canal, película o episodio se elige solo el audio y los subtítulos en ese idioma, si los trae. Siempre puedes cambiarlos en el menú del video.</T>
+        </View>
+
+        <View style={styles.card}>
+          <T kind="title" weight="bold">Guía</T>
+          <T kind="label" color={colors.textSecondary}>Guardar programas pasados</T>
+          <View style={styles.rowWrap}>
+            {options('guideBack').map((k) => <Opt key={k} label={BACK_LABEL[k]} on={prefs.guideBack === k} onPress={() => { void setTvPref('guideBack', k).then(() => compactData()).then(reloadStore).catch(() => {}); }} />)}
+          </View>
+          <T kind="label" color={colors.textSecondary} style={{ marginTop: 8 }}>Guardar programación hacia adelante</T>
+          <View style={styles.rowWrap}>
+            {options('guideAhead').map((k) => <Opt key={k} label={AHEAD_LABEL[k]} on={prefs.guideAhead === k} onPress={() => void setTvPref('guideAhead', k)} />)}
+          </View>
+          <T kind="caption" color={colors.textSecondary}>Más días = más espacio en la TV y la guía tarda más en actualizarse. Para ver programas pasados (Xtream) elige los días que guarda tu proveedor. Se aplica en la próxima actualización de las listas.</T>
+          <T kind="label" color={colors.textSecondary} style={{ marginTop: 8 }}>Aviso de recordatorios</T>
+          <View style={styles.rowWrap}>
+            {options('remindBefore').map((r) => <Opt key={r} label={REMIND_LABEL[r]} on={prefs.remindBefore === r} onPress={() => void setTvPref('remindBefore', r)} />)}
+          </View>
+          <T kind="caption" color={colors.textSecondary}>Para poner un recordatorio: en la guía mantén OK sobre un canal → Programación → elige un programa que no ha empezado.</T>
+        </View>
+
+        <View style={styles.card}>
+          <T kind="title" weight="bold">Colores</T>
+          <View style={styles.rowWrap}>
+            {options('accent').map((a) => (
+              <Pressable key={a} onPress={() => void setTvPref('accent', a)} style={({ focused }) => [styles.opt, { flexDirection: 'row', alignItems: 'center', gap: 8 }, focused && { backgroundColor: colors.hover, borderColor: ACCENT_HEX[a], borderWidth: 2 }]}>
+                <View style={{ width: 16, height: 16, borderRadius: 8, backgroundColor: ACCENT_HEX[a] }} />
+                <T weight="bold" color={prefs.accent === a ? ACCENT_HEX[a] : colors.text}>{ACCENT_LABEL[a]}{prefs.accent === a ? '  ✓' : ''}</T>
+              </Pressable>
+            ))}
+          </View>
+          <T kind="caption" color={colors.textSecondary}>El color nuevo se ve completo la próxima vez que abras T-Max TV.</T>
+          <View style={styles.rowWrap}>
+            <Opt label="Cerrar la app ahora para aplicarlo" onPress={() => BackHandler.exitApp()} />
+          </View>
         </View>
 
         <View style={styles.card}>

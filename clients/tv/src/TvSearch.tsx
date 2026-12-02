@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { BackHandler, FlatList, Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { searchChannels, type ChannelItem } from '@shared/data/queries';
+import { vodHiddenSources } from './listPrefs';
 import { searchVod, type VodItem, type VodPlayRequest } from '@shared/data/vod';
 import { colors, font, radius } from '@shared/theme';
 import { T } from '@shared/ui/kit';
@@ -35,11 +36,17 @@ export default function TvSearch({ nav }: { nav: Nav }) {
     }
     setBusy(true);
     const timer = setTimeout(() => {
-      Promise.all([searchChannels(t, null), /^\d+$/.test(t) ? [] : searchVod('movie', null, t), /^\d+$/.test(t) ? [] : searchVod('series', null, t)])
-        .then(([c, m, s]) => {
+      Promise.all([
+        searchChannels(t, null),
+        /^\d+$/.test(t) ? [] : searchVod('movie', null, t),
+        /^\d+$/.test(t) ? [] : searchVod('series', null, t),
+        vodHiddenSources('movie'),
+        vodHiddenSources('series'),
+      ])
+        .then(([c, m, s, offM, offS]) => {
           setChs(c.slice(0, 60));
-          setMovies(m.slice(0, 60));
-          setSeries(s.slice(0, 60));
+          setMovies(m.filter((x) => !offM.has(x.source_id)).slice(0, 60));
+          setSeries(s.filter((x) => !offS.has(x.source_id)).slice(0, 60));
         })
         .catch(() => {})
         .finally(() => setBusy(false));

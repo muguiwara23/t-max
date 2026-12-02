@@ -190,6 +190,9 @@ export default function TvListOptions({ source, onClose, onChanged, onRefresh }:
           {source.type === 'xtream' ? (
             <Item label="Programas pasados" value={prefs.catchup ? 'Sí, en los canales que los guardan' : 'No'} onPress={() => void setListPrefs(source.id, { catchup: !prefs.catchup }).then(setPrefs)} />
           ) : null}
+          <Section label="Películas y series" />
+          <Item label="Películas de esta lista" value={prefs.movies ? 'Se muestran' : 'Ocultas'} onPress={() => void setListPrefs(source.id, { movies: !prefs.movies }).then((p) => { setPrefs(p); onChanged(); })} />
+          <Item label="Series de esta lista" value={prefs.series ? 'Se muestran' : 'Ocultas'} onPress={() => void setListPrefs(source.id, { series: !prefs.series }).then((p) => { setPrefs(p); onChanged(); })} />
           <Section label="Lista" />
           <Item label="Datos de conexión" value={source.type === 'm3u' ? 'Dirección de la lista' : source.type === 'stalker' ? 'Portal y MAC' : 'Servidor, usuario y contraseña'} onPress={() => setPage('conn')} />
           <Item label="Borrar lista" value="Quita la lista y todo su contenido de esta TV" onPress={remove} />

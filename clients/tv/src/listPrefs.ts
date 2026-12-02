@@ -3,6 +3,7 @@
 // (ocultar, orden). Todo se guarda solo en esta TV.
 import { getDb, getSetting, setSetting } from '@shared/data/db';
 import { listGroups, setGroupHidden } from '@shared/data/queries';
+import { listSources } from '@shared/data/sources';
 
 export interface ListPrefs {
   /** Actualizar esta lista cada vez que se abre la app. */
@@ -11,9 +12,12 @@ export interface ListPrefs {
   catchup: boolean;
   /** Mostrar los grupos nuevos que aparezcan al actualizar (si no, llegan ocultos). */
   showNew: boolean;
+  /** Mostrar las películas y las series de esta lista (se pueden apagar por separado). */
+  movies: boolean;
+  series: boolean;
 }
 
-const DEF: ListPrefs = { onStart: false, catchup: true, showNew: true };
+const DEF: ListPrefs = { onStart: false, catchup: true, showNew: true, movies: true, series: true };
 const cache = new Map<string, ListPrefs>();
 
 export async function getListPrefs(id: string): Promise<ListPrefs> {
@@ -34,6 +38,16 @@ export async function setListPrefs(id: string, patch: Partial<ListPrefs>): Promi
   cache.set(id, p);
   await setSetting(`tvList:${id}`, JSON.stringify(p));
   return p;
+}
+
+/** Listas que tienen apagadas sus películas (kind 'movie') o sus series. */
+export async function vodHiddenSources(kind: 'movie' | 'series'): Promise<Set<string>> {
+  const out = new Set<string>();
+  for (const x of await listSources().catch(() => [])) {
+    const p = await getListPrefs(x.id);
+    if (kind === 'movie' ? !p.movies : !p.series) out.add(x.id);
+  }
+  return out;
 }
 
 /** Para saber al instante (sin esperar a la base) si una lista tiene apagados los programas pasados. */

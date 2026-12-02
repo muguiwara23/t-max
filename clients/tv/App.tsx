@@ -17,7 +17,7 @@ import TvVod from './src/TvVod';
 import TvSearch from './src/TvSearch';
 import { getChannelByKey, type ChannelItem } from '@shared/data/queries';
 import { listReminders, type Reminder } from '@shared/data/reminders';
-import { loadTvPrefs } from './src/tvPrefs';
+import { loadTvPrefs, onTvPrefs } from './src/tvPrefs';
 import type { Nav, Section } from './src/ui';
 import { invalidatePlaybackCache } from '@shared/data/playback';
 import { listSources, sourceSettings } from '@shared/data/sources';
@@ -27,12 +27,13 @@ import { installNativeEpgReader } from './src/epgNative';
 
 // Guías XMLTV: lector nativo por partes (.gz y .xz incluidos).
 installNativeEpgReader();
-import { refreshSource } from '@shared/data/sync';
+import { refreshSource, setEpgWindow } from '@shared/data/sync';
 import TvSettings from './src/TvSettings';
 
 import { TV_VERSION } from './src/version';
 import { checkTvUpdate, installTvUpdate, type TvUpdate } from './src/tvUpdate';
 import { setCapture } from './src/remote';
+import { onSleep, setSleep, sleepUntil } from './src/sleep';
 import { Pressable } from 'react-native';
 
 export { TV_VERSION };
@@ -77,6 +78,9 @@ export default function App() {
   const [notice, setNotice] = useState<string | null>(null);
   const [update, setUpdate] = useState<TvUpdate | null>(null);
   const [updPct, setUpdPct] = useState<number | null>(null);
+  // Temporizador para dormir: aviso el último minuto y, al terminar, pantalla negra sin video.
+  const [asleep, setAsleep] = useState(false);
+  const [sleepWarn, setSleepWarn] = useState(false);
 
   useEffect(() => {
     const t = setTimeout(() => setFontsTimeout(true), 8000);
@@ -151,13 +155,40 @@ export default function App() {
     if (update) setCapture('none'); // que OK llegue a los botones del aviso
   }, [update]);
 
-  // Recordatorios de la guía: cuando empieza el programa, la TV avisa (si la app está abierta).
+  // Horas de guía a guardar (Ajustes → Guía): se le dicen a la parte compartida que lee la guía.
+  useEffect(() => {
+    const apply = (p: { guideBack: string; guideAhead: string }) => setEpgWindow(Number(p.guideBack) || 6, Number(p.guideAhead) || 36);
+    loadTvPrefs().then(apply).catch(() => {});
+    return onTvPrefs(apply);
+  }, []);
+
+  useEffect(() => {
+    const check = () => {
+      const u = sleepUntil();
+      if (!u) return setSleepWarn(false);
+      const left = u - Date.now();
+      if (left > 0) return setSleepWarn(left <= 60000);
+      setSleep(0);
+      setSleepWarn(false);
+      setCapture('none');
+      setAsleep(true);
+    };
+    const every = setInterval(check, 5000);
+    const off = onSleep(check);
+    return () => {
+      clearInterval(every);
+      off();
+    };
+  }, []);
+
+  // Recordatorios de la guía: la TV avisa al empezar el programa o unos minutos antes (Ajustes).
   useEffect(() => {
     if (!dbReady) return;
     const shown = new Set<string>();
     const tick = async () => {
       const t = Date.now();
-      const due = (await listReminders(false)).find((x) => x.start <= t + 60000 && x.start > t - 10 * 60000 && !shown.has(x.id));
+      const before = Number((await loadTvPrefs()).remindBefore) * 60000;
+      const due = (await listReminders(false)).find((x) => x.start <= t + before + 30000 && x.start > t - 10 * 60000 && !shown.has(x.id));
       if (due) {
         shown.add(due.id);
         setCapture('none');
@@ -291,22 +322,30 @@ export default function App() {
   return (
     <View style={styles.root}>
       <StatusBar hidden />
-      {screen === 'live' && (
+      {asleep && (
+        <View style={[styles.root, { alignItems: 'center', justifyContent: 'center', gap: 14, backgroundColor: '#000' }]}>
+          <Text style={{ color: colors.textSecondary, fontSize: 16, fontFamily: 'Manrope_600SemiBold' }}>El temporizador detuvo el video.</Text>
+          <Pressable hasTVPreferredFocus onPress={() => setAsleep(false)} style={({ focused }) => [styles.dBtn, focused && styles.dBtnFocus]}>
+            {({ focused }) => <Text style={{ color: focused ? colors.onAccent : colors.text, fontSize: 14, fontFamily: 'Manrope_700Bold' }}>Seguir viendo</Text>}
+          </Pressable>
+        </View>
+      )}
+      {!asleep && screen === 'live' && (
         <Boundary step="TV en vivo">
           <TvLive extVersion={dataVersion} phone={phone} nav={nav} busy={busy} watch={watch} onWatched={() => setWatch(null)} />
         </Boundary>
       )}
-      {screen === 'search' && (
+      {!asleep && screen === 'search' && (
         <Boundary step="Buscar">
           <TvSearch nav={nav} />
         </Boundary>
       )}
-      {(screen === 'movies' || screen === 'series') && (
+      {!asleep && (screen === 'movies' || screen === 'series') && (
         <Boundary step={screen === 'movies' ? 'Películas' : 'Series'}>
           <TvVod key={screen} kind={screen === 'movies' ? 'movie' : 'series'} nav={nav} extVersion={dataVersion} />
         </Boundary>
       )}
-      {screen === 'settings' && (
+      {!asleep && screen === 'settings' && (
         <Boundary step="ajustes">
           <View style={StyleSheet.absoluteFill}>
             <TvSettings
@@ -321,7 +360,7 @@ export default function App() {
           </View>
         </Boundary>
       )}
-      {screen === 'add' && (
+      {!asleep && screen === 'add' && (
         <Boundary step="agregar fuente">
           <View style={[StyleSheet.absoluteFill, { padding: 24, backgroundColor: colors.bg }]}>
             <TvAddSource canCancel onCancel={() => setScreen(addFrom.current)} onSaved={() => { setDataVersion((v) => v + 1); setScreen(addFrom.current); }} />
@@ -339,7 +378,7 @@ export default function App() {
             <Text style={{ color: colors.accent, fontSize: 14, fontFamily: 'Manrope_700Bold' }}>RECORDATORIO</Text>
             <Text style={{ color: colors.text, fontSize: 20, fontFamily: 'Manrope_700Bold' }}>{alarm.title}</Text>
             <Text style={{ color: colors.textSecondary, fontSize: 14, fontFamily: 'Manrope_500Medium' }}>
-              {alarm.start > Date.now() ? 'Está por empezar' : 'Ya empezó'} en {alarm.channel_name}.
+              {alarm.start > Date.now() + 90000 ? `Empieza en ${Math.round((alarm.start - Date.now()) / 60000)} min` : alarm.start > Date.now() ? 'Está por empezar' : 'Ya empezó'} en {alarm.channel_name}.
             </Text>
             <View style={{ flexDirection: 'row', gap: 10, marginTop: 6 }}>
               <Pressable hasTVPreferredFocus onPress={() => void watchAlarm()} style={({ focused }) => [styles.dBtn, focused && styles.dBtnFocus]}>
@@ -372,6 +411,11 @@ export default function App() {
               </View>
             )}
           </View>
+        </View>
+      )}
+      {sleepWarn && !asleep && (
+        <View style={styles.notice} pointerEvents="none">
+          <Text style={{ color: colors.text, fontSize: 16, fontFamily: 'Manrope_700Bold' }}>El temporizador detiene el video en menos de 1 minuto</Text>
         </View>
       )}
       {notice && (

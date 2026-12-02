@@ -7,11 +7,12 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 're
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { logEvent } from '@shared/data/diag';
-import { resolvePlayback, type PlaybackTarget } from '@shared/data/playback';
+import { resolvePlayback, swapStreamExt, type PlaybackTarget } from '@shared/data/playback';
 import type { ChannelItem } from '@shared/data/queries';
 import Video, { type VideoHandle } from '@shared/ui/Video';
 
-import { exoBuffer, mpvBuffer, type BufferLevel, type Engine } from './tvPrefs';
+import { applyExoLangs, mpvLangProps } from './lang';
+import { exoBuffer, mpvBuffer, type AudioLang, type BufferLevel, type Engine, type SubLang } from './tvPrefs';
 
 export interface TvVideoStatus {
   engine: 'exo' | 'mpv';
@@ -42,6 +43,15 @@ interface Props {
   onStatus?: (s: TvVideoStatus) => void;
   /** Otro enlace en lugar del canal en vivo (programas pasados). Solo con ExoPlayer. */
   override?: PlaybackTarget | null;
+  /** Idioma que se elige solo al abrir (Ajustes → Idioma). */
+  audioLang?: AudioLang;
+  subLang?: SubLang;
+}
+
+/** ¿Este canal tiene otro formato que probar (.ts ↔ .m3u8)? */
+function hasAlternate(ch: ChannelItem): boolean {
+  if (ch.source_type === 'xtream') return true;
+  return ch.source_type === 'm3u' && !!swapStreamExt(ch.stream_url ?? '');
 }
 
 function codecName(mime: string | null | undefined): string {
@@ -66,13 +76,17 @@ function exoInfo(p: VideoPlayer, format: string): string {
   return parts.join(' · ');
 }
 
-const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, engine: chosen, buffer, style, onStatus, override }, ref) {
+const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, engine: chosen, buffer, style, onStatus, override, audioLang = 'auto', subLang = 'off' }, ref) {
   const engine: Engine = override ? 'exo' : chosen;
   // Motor activo para ESTE canal (en automático puede pasar de exo a mpv).
   const [active, setActive] = useState<'exo' | 'mpv'>(engine === 'mpv' ? 'mpv' : 'exo');
   const target = useRef<PlaybackTarget | null>(null);
   const retries = useRef(0);
   const played = useRef(false);
+  // Respaldo .ts ↔ .m3u8: true = ya se está usando el otro formato.
+  const alt = useRef(false);
+  const langs = useRef({ audioLang, subLang });
+  langs.current = { audioLang, subLang };
   const seq = useRef(0);
   const mpv = useRef<VideoHandle>(null);
   const mpvPaused = useRef(false);
@@ -92,6 +106,7 @@ const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, eng
   useEffect(() => {
     retries.current = 0;
     played.current = false;
+    alt.current = false;
     setActive(engine === 'mpv' ? 'mpv' : 'exo');
   }, [channel.key, engine, override?.url]);
 
@@ -100,7 +115,7 @@ const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, eng
     const my = ++seq.current;
     statusRef.current?.({ engine: 'exo', state: 'loading' });
     try {
-      const t = override ?? (await resolvePlayback(channel, { forceNewToken: retries.current > 0 }));
+      const t = override ?? (await resolvePlayback(channel, { forceNewToken: retries.current > 0, alternate: alt.current }));
       if (my !== seq.current) return;
       target.current = t;
       await player.replaceAsync({
@@ -117,6 +132,14 @@ const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, eng
 
   const fail = (message: string) => {
     logEvent({ kind: 'error', channel: channel.name, msg: `ExoPlayer: ${message}` });
+    // Si el canal nunca arrancó, primero se prueba el otro formato (.ts ↔ .m3u8) con ExoPlayer.
+    if (!played.current && !alt.current && !override && hasAlternate(channel)) {
+      alt.current = true;
+      const other = target.current?.format === 'm3u8' ? 'TS' : 'M3U8';
+      statusRef.current?.({ engine: 'exo', state: 'loading', message: `No abrió; probando en formato ${other}…`, exoError: message });
+      setTimeout(() => void loadExo(), 300);
+      return;
+    }
     // En automático se cambia a mpv solo si el canal nunca arrancó con ExoPlayer; si ya se estaba
     // viendo y se cortó o se congeló, se reconecta con ExoPlayer.
     if (engine === 'auto' && !played.current) {
@@ -152,6 +175,10 @@ const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, eng
       }
       statusRef.current?.({ engine: 'exo', state: isPlaying ? 'playing' : 'paused', info: exoInfo(player, target.current?.format ?? '') });
     });
+    // Idioma preferido: cuando el canal avisa qué pistas trae, se elige la del idioma de Ajustes.
+    const pickLangs = () => applyExoLangs(player, langs.current.audioLang, langs.current.subLang);
+    const s4 = player.addListener('availableAudioTracksChange', pickLangs);
+    const s5 = player.addListener('availableSubtitleTracksChange', pickLangs);
     // En vivo no hay "fin": si el servidor corta, reconectar.
     const s3 = player.addListener('playToEnd', () => {
       retries.current = Math.min(retries.current, 2);
@@ -161,6 +188,8 @@ const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, eng
       s1.remove();
       s2.remove();
       s3.remove();
+      s4.remove();
+      s5.remove();
     };
   }, [active, channel.key, override?.url]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -168,10 +197,10 @@ const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, eng
   useEffect(() => {
     if (active !== 'mpv') return;
     const t = setTimeout(() => {
-      for (const [k, v] of mpvBuffer(buffer)) void mpv.current?.setProp(k, v).catch(() => {});
+      for (const [k, v] of [...mpvBuffer(buffer), ...mpvLangProps(audioLang, subLang)]) void mpv.current?.setProp(k, v).catch(() => {});
     }, 50);
     return () => clearTimeout(t);
-  }, [active, buffer, channel.key]);
+  }, [active, buffer, channel.key, audioLang, subLang]);
 
   useImperativeHandle(ref, () => ({
     togglePause: () => {

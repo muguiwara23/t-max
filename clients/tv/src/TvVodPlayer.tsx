@@ -1,6 +1,6 @@
 // Reproductor de películas y episodios en T-Max TV (ExoPlayer). Guarda el avance para "Continuar viendo".
 // Control: OK = pausa/sigue · ← → = retroceder/adelantar (más rápido si se mantiene) · ↓ o mantener OK =
-// opciones abajo (audio, subtítulos, siguiente episodio, reproductor externo) · Atrás = salir.
+// opciones abajo (audio, subtítulos, velocidad, dormir, siguiente episodio, reproductor externo) · Atrás = salir.
 import * as IntentLauncher from 'expo-intent-launcher';
 import { useKeepAwake } from 'expo-keep-awake';
 import { useVideoPlayer, VideoView } from 'expo-video';
@@ -14,9 +14,14 @@ import { T } from '@shared/ui/kit';
 
 import { makeHold, setCapture, useRemote } from './remote';
 import { resolveVod } from './stalkerVod';
-import { exoBuffer } from './tvPrefs';
+import { applyExoLangs } from './lang';
+import { cycleSleep, sleepLabel } from './sleep';
+import { exoBuffer, loadTvPrefs } from './tvPrefs';
 
-type Opt = { label: string; run: () => void; on?: boolean };
+/** label puede ser una función para que el botón muestre el valor nuevo sin cerrar las opciones. */
+type Opt = { label: string | (() => string); run: () => void; on?: boolean };
+const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+const optLabel = (o: Opt) => (typeof o.label === 'function' ? o.label() : o.label);
 
 export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onClose: () => void }) {
   useKeepAwake();
@@ -28,6 +33,7 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
   const [playing, setPlaying] = useState(false);
   const [msg, setMsg] = useState<string | null>('Cargando…');
   const [url, setUrl] = useState<string | null>(null);
+  const [, setTick] = useState(0);
   const item = req.queue[index]!;
   const startAt = useRef<number | null>(req.startAt);
   const live = useRef({ pos: 0, dur: 0, item, lastSave: 0 });
@@ -100,6 +106,12 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
       if (!isPlaying) setBar(true);
       else showBar();
     });
+    // Idioma preferido (Ajustes → Idioma).
+    const pickLangs = () => {
+      void loadTvPrefs().then((p) => applyExoLangs(player, p.audioLang, p.subLang)).catch(() => {});
+    };
+    const s5 = player.addListener('availableAudioTracksChange', pickLangs);
+    const s6 = player.addListener('availableSubtitleTracksChange', pickLangs);
     const s4 = player.addListener('playToEnd', () => {
       void save(true);
       if (index + 1 < req.queue.length) setIndex(index + 1);
@@ -110,6 +122,8 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
       s2.remove();
       s3.remove();
       s4.remove();
+      s5.remove();
+      s6.remove();
     };
   }, [player, index]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -123,6 +137,15 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
     const items: Opt[] = [
       { label: 'Audio', run: () => tracks('audio') },
       { label: 'Subtítulos', run: () => tracks('subs') },
+      {
+        label: () => `Velocidad: ${String(player.playbackRate).replace('.', ',')}×`,
+        run: () => {
+          const i = SPEEDS.indexOf(player.playbackRate);
+          player.playbackRate = SPEEDS[(i + 1) % SPEEDS.length] ?? 1;
+          setTick((t) => t + 1);
+        },
+      },
+      { label: sleepLabel, run: () => { cycleSleep(); setTick((t) => t + 1); } },
     ];
     if (index + 1 < req.queue.length) items.push({ label: 'Siguiente episodio', run: () => { void save(); setOpts(null); setIndex(index + 1); } });
     if (index > 0) items.push({ label: 'Episodio anterior', run: () => { void save(); setOpts(null); setIndex(index - 1); } });
@@ -235,8 +258,8 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.optRow}>
             <T kind="caption" weight="bold" color={colors.textSecondary} style={{ marginRight: 4 }}>{opts.title.toUpperCase()}</T>
             {opts.items.map((o, i) => (
-              <Pressable key={o.label} hasTVPreferredFocus={i === 0} onPress={o.run} style={({ focused }) => [styles.chip, o.on && styles.on, focused && styles.focus]}>
-                {({ focused }) => <T kind="label" weight="semibold" lines={1} color={focused ? colors.onAccent : o.on ? colors.accent : colors.text}>{o.label}{o.on ? '  ✓' : ''}</T>}
+              <Pressable key={i} hasTVPreferredFocus={i === 0} onPress={o.run} style={({ focused }) => [styles.chip, o.on && styles.on, focused && styles.focus]}>
+                {({ focused }) => <T kind="label" weight="semibold" lines={1} color={focused ? colors.onAccent : o.on ? colors.accent : colors.text}>{optLabel(o)}{o.on ? '  ✓' : ''}</T>}
               </Pressable>
             ))}
           </ScrollView>

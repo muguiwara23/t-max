@@ -6,7 +6,7 @@ import { BackHandler, Dimensions, FlatList, Image, Pressable, ScrollView, StyleS
 import type { Episode, SeriesDetail, VodMovieDetail } from '@tmax/core';
 import { hhmm } from '@shared/data/mapping';
 import {
-  VOD_ALL, VOD_FAV, continueWatching, getVodItem, listVodCategories, listVodItems, movieDetail, seriesDetail,
+  VOD_ALL, VOD_FAV, continueWatching, forgetProgress, forgetSeriesProgress, getVodItem, listVodCategories, listVodItems, movieDetail, seriesDetail,
   toggleVodFavorite, userVodFor, vodSources, type UserVod, type VodCategory, type VodItem, type VodPlayItem, type VodPlayRequest,
 } from '@shared/data/vod';
 import { clock, continueEpisode, episodeKey, episodeLabel, humanDuration, orderEpisodes, resumeFrom } from '@shared/data/vod-mapping';
@@ -14,7 +14,7 @@ import { colors, radius } from '@shared/theme';
 import { T } from '@shared/ui/kit';
 import Poster, { TONES } from '@shared/ui/Poster';
 
-import { applyCats } from './listPrefs';
+import { applyCats, vodHiddenSources } from './listPrefs';
 import { TV } from './tvTheme';
 import {
   isStalkerCat, isStalkerItem, rememberStalkerItem, stalkerCategories, stalkerEpisodeStream, stalkerInfo, stalkerItems,
@@ -57,7 +57,10 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
   // Categorías: Continuar viendo, Favoritos, Todas y, por cada lista, sus categorías.
   useEffect(() => {
     (async () => {
-      const [srcs, list, c] = await Promise.all([vodSources(kind), listVodCategories(kind, null), continueWatching(kind, null, 40)]);
+      const [all, list, cAll, off] = await Promise.all([vodSources(kind), listVodCategories(kind, null), continueWatching(kind, null, 40), vodHiddenSources(kind)]);
+      // Listas con Películas/Series apagadas (Opciones de la lista) no aparecen en ningún lado.
+      const srcs = all.filter((s) => !off.has(s.id));
+      const c = cAll.filter((u) => !off.has(u.key.split(':')[0]!));
       setCont(c);
       const out: Entry[] = [
         { kind: 'cat', id: CONT, name: 'Continuar viendo', count: c.length },
@@ -72,7 +75,7 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
       }
       setCats(out);
       // Listas Stalker: sus categorías se piden al portal (el catálogo no se descarga completo).
-      for (const s of await stalkerVodSources()) {
+      for (const s of (await stalkerVodSources()).filter((x) => !off.has(x.id))) {
         const sc = (await applyCats(s.id, kind, await stalkerCategories(s.id, kind).catch(() => []))).filter((x) => !x.hidden);
         if (sc.length === 0) continue;
         out.push({ kind: 'header', name: s.name });
@@ -106,10 +109,10 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
         })
         .finally(() => alive && setLoading(false));
     } else {
-      listVodItems(kind, null, cat, PAGE, 0)
-        .then((r) => {
+      Promise.all([listVodItems(kind, null, cat, PAGE, 0), vodHiddenSources(kind)])
+        .then(([r, off]) => {
           if (!alive) return;
-          setItems(r);
+          setItems(off.size ? r.filter((x) => !off.has(x.source_id)) : r);
           setMore(r.length === PAGE);
         })
         .catch(() => setItems([]));
@@ -134,9 +137,9 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
         .finally(() => setLoading(false));
       return;
     }
-    listVodItems(kind, null, cat, PAGE, items.length)
-      .then((r) => {
-        setItems((x) => [...x, ...r]);
+    Promise.all([listVodItems(kind, null, cat, PAGE, items.length), vodHiddenSources(kind)])
+      .then(([r, off]) => {
+        setItems((x) => [...x, ...r.filter((n) => !off.has(n.source_id))]);
         setMore(r.length === PAGE);
       })
       .catch(() => setMore(false));
@@ -321,6 +324,7 @@ export function MovieDetail({ item, onPlay, onChanged }: { item: VodItem; onPlay
             <Btn first label="Reproducir" onPress={() => start(null)} primary />
           )}
           <Btn label={fav ? '★ En Favoritos' : '☆ Favorito'} onPress={() => { void toggleVodFavorite({ key: item.key, kind: 'movie', title, poster }, !fav).then(onChanged); setFav(!fav); }} />
+          {resume !== null ? <Btn label="Quitar de Continuar viendo" onPress={() => { void forgetProgress([item.key]).then(onChanged); setU(null); }} /> : null}
         </View>
         {d?.synopsis ? <T kind="body" color={colors.textSecondary} lines={7}>{d.synopsis}</T> : null}
         {d?.director ? <T kind="caption" color={colors.textTertiary} lines={1}>Dirección: {d.director}</T> : null}
@@ -389,6 +393,14 @@ export function SeriesDetail({ item, onPlay, onChanged }: { item: VodItem; onPla
         <View style={{ flexDirection: 'row', gap: 10, marginVertical: 4 }}>
           {cont ? <Btn first primary label={`${cont.resume ? 'Continuar' : 'Ver'} ${episodeLabel(cont.episode)}`} onPress={() => playEp(cont.episode)} /> : null}
           <Btn first={!cont} label={fav ? '★ En Favoritos' : '☆ Favorito'} onPress={() => { void toggleVodFavorite({ key: item.key, kind: 'series', title, poster }, !fav).then(onChanged); setFav(!fav); }} />
+          {cont ? (
+            <Btn label="Quitar de Continuar viendo" onPress={() => {
+              void forgetSeriesProgress(item.key)
+                .then(() => userVodFor(episodes.map(keyOf)).then(setProgress))
+                .then(onChanged)
+                .catch(() => {});
+            }} />
+          ) : null}
         </View>
         {seasons.length > 1 ? (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }} style={{ flexGrow: 0 }}>

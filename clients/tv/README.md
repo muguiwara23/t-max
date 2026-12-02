@@ -7,6 +7,21 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (1.0.0)
+
+- **Idioma preferido** (Ajustes → Idioma; `src/lang.ts`): al abrir un canal, película o episodio se elige solo el audio y
+  los subtítulos en español o inglés si vienen (ExoPlayer por código de idioma o nombre de pista; mpv con `alang`/`slang`).
+- **Temporizador para dormir** (`src/sleep.ts`): en el menú del video (canal y película) "Dormir" 30/60/90/120 min.
+  Aviso el último minuto; al terminar la app deja la pantalla en negro sin video ("Seguir viendo" para volver).
+- **Velocidad** en películas y series: 0,5× a 2× desde las opciones del reproductor.
+- **Respaldo .ts ↔ .m3u8**: si un canal Xtream (o un enlace M3U que termina en .ts/.m3u8) no abre, ExoPlayer prueba el
+  otro formato antes de pasar a mpv (`swapStreamExt`, opción `alternate` de `resolvePlayback`).
+- **Guía configurable** (Ajustes → Guía): horas guardadas hacia atrás (6 h a 7 días, útil para programas pasados) y hacia
+  adelante (1,5 a 7 días) con `setEpgWindow` de la parte compartida; aviso de recordatorios al empezar o 1/5/10 min antes.
+- **Películas y series por lista** (Opciones de la lista): ocultar las películas o las series de una lista en todas partes
+  (categorías, Todas, Favoritos, Continuar viendo, Buscar). En la ficha: "Quitar de Continuar viendo".
+- **Colores** (Ajustes → Colores; `src/accent.ts`): seis acentos; se aplican al arrancar, antes de cargar las pantallas.
+
 ## Estado (0.9.4)
 
 - **Guía XMLTV con lector nativo** (`modules/tmax-tv`: `epgDownload/epgOpen/epgRead/epgClose`; `src/epgNative.ts`):

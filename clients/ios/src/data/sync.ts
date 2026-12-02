@@ -64,13 +64,18 @@ async function fetchText(url: string, timeoutMs: number, headers?: Record<string
  */
 export type EpgReader = (url: string, headers: Record<string, string> | undefined, onChunk: (text: string) => Promise<void>, progress: Progress) => Promise<void>;
 let epgReader: EpgReader | null = null;
+/** Horas de guía que se guardan hacia atrás y hacia adelante (la TV deja elegirlas en Ajustes). */
+let epgWindow = { backHours: 6, aheadHours: 36 };
+export function setEpgWindow(backHours: number, aheadHours: number): void {
+  epgWindow = { backHours, aheadHours };
+}
 export function setEpgReader(fn: EpgReader | null): void {
   epgReader = fn;
 }
 
 async function loadEpg(url: string, progress: Progress, opts: { ua?: string; offsetHours?: number } = {}): Promise<{ channels: EpgChannel[]; programmes: Programme[] }> {
   const now = Date.now();
-  const p = new XmltvParser({ windowStartMs: now - 6 * HOUR, windowEndMs: now + 36 * HOUR, offsetMinutes: Math.round((opts.offsetHours ?? 0) * 60) });
+  const p = new XmltvParser({ windowStartMs: now - epgWindow.backHours * HOUR, windowEndMs: now + epgWindow.aheadHours * HOUR, offsetMinutes: Math.round((opts.offsetHours ?? 0) * 60) });
   const headers = opts.ua ? { 'User-Agent': opts.ua } : undefined;
   if (epgReader) {
     await epgReader(url, headers, async (chunk) => {
