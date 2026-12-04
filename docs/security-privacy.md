@@ -58,6 +58,15 @@ Ver ADR-0005. Antes de cada commit se revisa que no haya credenciales, dominios 
 - **Control desde el celular (TV 1.1):** `/control` es una página con botones; cada botón manda `POST /key` (o `/text` para
   buscar) con el mismo PIN y el mismo bloqueo por intentos. La tecla se inyecta con `Instrumentation`, que Android solo
   permite hacia ventanas de la propia app: no puede controlar otras apps ni el sistema. El texto solo llena el buscador.
+- **Vincular el celular (TV 1.2):** el PIN se escribe una vez en `/pair`; la TV entrega una clave aleatoria de 128 bits
+  que el celular guarda en su navegador y la TV en su base local (máximo 6; "Olvidar celulares vinculados" las borra).
+  Las teclas con una clave desconocida no cuentan como intentos de PIN.
+
+## T-Max TV: perfiles y control parental (TV 1.2)
+
+- Todo vive solo en la TV (tablas `tv_profile_stash`, `tv_locks` y ajustes locales). El PIN de control parental y los
+  PIN de perfil se guardan en la base local sin cifrar: protegen de los niños, no de alguien con acceso a la TV por ADB.
+- Lo bloqueado se filtra en la app (guía, búsqueda, películas y series); no se toca la lista del proveedor.
 
 ## Actualizaciones (0.7 / Roku 0.3)
 

@@ -101,6 +101,8 @@ class TmaxTvModule : Module() {
   @Volatile private var page: String = ""
   @Volatile private var pin: String = ""
   @Volatile private var remotePage: String = ""
+  // Celulares vinculados como control: el PIN se pide UNA vez y luego basta esta clave (la guarda la app).
+  @Volatile private var remoteTokens: Set<String> = emptySet()
   private var fails = 0
   private var lockUntil = 0L
 
@@ -141,6 +143,8 @@ class TmaxTvModule : Module() {
     Function("setPage") { html: String -> page = html }
 
     Function("setRemotePage") { html: String -> remotePage = html }
+
+    Function("setRemoteTokens") { tokens: List<String> -> remoteTokens = tokens.toSet() }
 
     Function("stopServer") { stopServer() }
 
@@ -275,11 +279,23 @@ class TmaxTvModule : Module() {
       respond(sock, 200, render(accept(parseForm(readBody(input, length)))))
     } else if (method == "POST" && path == "/key") {
       respond(sock, 200, remoteKey(parseForm(readBody(input, length))), "text/plain")
+    } else if (method == "POST" && path == "/pair") {
+      val form = parseForm(readBody(input, length))
+      if (checkPin(form) != null) {
+        respond(sock, 200, if (System.currentTimeMillis() < lockUntil) "lock" else "pin", "text/plain")
+      } else {
+        val bytes = ByteArray(16)
+        java.security.SecureRandom().nextBytes(bytes)
+        val token = bytes.joinToString("") { "%02x".format(it) }
+        remoteTokens = remoteTokens + token
+        sendEvent("onPhoneForm", mapOf("action" to "pair", "token" to token))
+        respond(sock, 200, "ok:$token", "text/plain")
+      }
     } else if (method == "POST" && path == "/text") {
       val form = parseForm(readBody(input, length))
-      val err = checkPin(form)
-      if (err == null) sendEvent("onPhoneForm", form + ("action" to "text"))
-      respond(sock, 200, if (err == null) "ok" else "pin", "text/plain")
+      val ok = (form["t"] ?: "") in remoteTokens
+      if (ok) sendEvent("onPhoneForm", mapOf("action" to "text", "text" to (form["text"] ?: "")))
+      respond(sock, 200, if (ok) "ok" else "pair", "text/plain")
     } else if (method == "GET" && path == "/control") {
       respond(sock, 200, remotePage.ifEmpty { render("") })
     } else if (method == "GET" && path == "/") {
@@ -332,7 +348,8 @@ class TmaxTvModule : Module() {
 
   /** Una tecla desde el celular: se entrega a la pantalla de T-Max igual que una del control. */
   private fun remoteKey(form: Map<String, String>): String {
-    if (checkPin(form) != null) return if (System.currentTimeMillis() < lockUntil) "lock" else "pin"
+    // Con la clave del celular vinculado (no cuenta como intento de PIN: un celular viejo no bloquea nada).
+    if ((form["t"] ?: "") !in remoteTokens) return "pair"
     val k = form["k"] ?: ""
     val code = remoteKeys[k] ?: (if (k.length == 1 && k[0].isDigit()) KeyEvent.KEYCODE_0 + (k[0] - '0') else null) ?: return "tecla"
     val hold = form["hold"] == "1"

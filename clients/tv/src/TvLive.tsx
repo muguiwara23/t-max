@@ -34,6 +34,7 @@ import { lastKey, makeHold, setCapture, useRemote, type RemoteEvent } from './re
 import { TV } from './tvTheme';
 import { TvRail, type Nav } from './ui';
 import TvVideo, { type Track, type TvVideoHandle, type TvVideoStatus } from './TvVideo';
+import { isLocked, onLocks, parentalPin, setLocked, visibleChannels, visibleGroups } from './parental';
 import { cycleSleep, onSleep, sleepLabel } from './sleep';
 import { BUFFER_LABEL, ENGINE_LABEL, ENGINE_SHORT, cycle, loadTvPrefs, onTvPrefs, setTvPref, sortChannels, type TvPrefs } from './tvPrefs';
 
@@ -205,12 +206,16 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   useEffect(() => {
     if (extVersion) setVersion((v) => v + 1);
   }, [extVersion]);
+  // Al bloquear/desbloquear algo, se recarga la guía.
+  useEffect(() => onLocks(() => setVersion((v) => v + 1)), []);
 
   useEffect(() => {
     (async () => {
       const src = await listSources();
       setSources(src);
-      const g = await listGroups(null);
+      const g0 = await listGroups(null);
+      // Control parental: los grupos bloqueados no aparecen (salvo que se haya escrito el PIN).
+      const g = { ...g0, sections: g0.sections.map((x) => ({ ...x, groups: visibleGroups(x.groups) })) };
       const pin = [...g.pinned, g.all].filter((x) => x.count > 0 || x.special);
       setPinned(pin);
       setSections(g.sections);
@@ -234,8 +239,9 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     if (!group) return;
     let alive = true;
     channelsIn(group.id, null)
-      .then((chs) => {
+      .then((all) => {
         if (!alive) return;
+        const chs = visibleChannels(all);
         const sorted = sortChannels(chs, prefs?.sort ?? 'list');
         setChannels(sorted);
         setProgs(new Map());
@@ -301,7 +307,8 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     // Con su grupo completo, para poder cambiar de canal con ↑/↓.
     if (watch.group_id) {
       channelsIn(watch.group_id, null)
-        .then((l) => {
+        .then((all) => {
+          const l = visibleChannels(all);
           const sorted = sortChannels(l, prefs?.sort ?? 'list');
           const i = sorted.findIndex((c) => c.key === watch.key);
           if (i >= 0) setPlaying({ list: sorted, index: i, groupId: watch.group_id });
@@ -321,6 +328,19 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   const flash = (msg: string) => {
     setToast(msg);
     setTimeout(() => setToast((t) => (t === msg ? null : t)), 2500);
+  };
+  // Bloquear necesita que exista el PIN de control parental (Ajustes). Quitar el bloqueo solo se puede
+  // ver si ya se escribió el PIN (si no, lo bloqueado ni aparece).
+  const toggleLock = async (kind: 'group' | 'channel', id: string) => {
+    if (!(await parentalPin())) {
+      flash('Primero crea un PIN en Ajustes → Control parental');
+      return;
+    }
+    const on = !isLocked(kind, id);
+    await setLocked(kind, id, on);
+    setGuideMenu(null);
+    setGroupMenu(null);
+    flash(on ? 'Bloqueado: se esconde hasta escribir el PIN' : 'Bloqueo quitado');
   };
 
   const showInfo = () => {
@@ -368,7 +388,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   };
 
   const pickListGroup = async (g: GroupItem) => {
-    const chs = sortChannels(await channelsIn(g.id, null).catch(() => []), prefs?.sort ?? 'list');
+    const chs = sortChannels(visibleChannels(await channelsIn(g.id, null).catch(() => [])), prefs?.sort ?? 'list');
     setListChannels(chs);
     setListGroupId(g.id);
     setLayer('list');
@@ -784,6 +804,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
           { label: 'Mover arriba', run: () => void moveChannel(c, -1) },
           { label: 'Mover abajo', run: () => void moveChannel(c, 1) },
           { label: 'Ocultar canal', run: () => void hideChannel(c) },
+          { label: isLocked('channel', c.key) ? 'Quitar bloqueo' : 'Bloquear con PIN', run: () => void toggleLock('channel', c.key) },
           { label: 'Abrir en reproductor externo', run: () => { setGuideMenu(null); void external(c); } },
         ];
 
@@ -1092,6 +1113,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
           <MenuRow first label="Mover arriba" run={() => void moveGroup(groupMenu, -1)} />
           <MenuRow label="Mover abajo" run={() => void moveGroup(groupMenu, 1)} />
           <MenuRow label="Ocultar grupo" run={() => void hideGroup(groupMenu)} />
+          <MenuRow label={isLocked('group', groupMenu.id) ? 'Quitar bloqueo' : 'Bloquear con PIN'} run={() => void toggleLock('group', groupMenu.id)} />
         </View>
       )}
 

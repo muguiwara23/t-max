@@ -9,6 +9,8 @@ interface TmaxTvNative {
   setPage(html: string): void;
   /** Página del control desde el celular (/control); solo en versiones nativas 1.1.0 o más nuevas. */
   setRemotePage?(html: string): void;
+  /** Claves de los celulares vinculados como control (1.2.0 o más nuevo). */
+  setRemoteTokens?(tokens: string[]): void;
   stopServer(): void;
   setCapture(mode: number): void;
   epgDownload(url: string, headers: Record<string, string>, timeoutMs: number): Promise<string>;

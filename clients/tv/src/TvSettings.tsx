@@ -10,7 +10,9 @@ import { hiddenChannels, listGroups, setChannelHidden, setGroupHidden, type Chan
 import { colors, font, radius } from '@shared/theme';
 import { T } from '@shared/ui/kit';
 
-import { PHONE_PORT } from './phone';
+import { PHONE_PORT, forgetRemotes } from './phone';
+import PinPad from './PinPad';
+import TvFamily from './TvFamily';
 import TvListOptions from './TvListOptions';
 import { afterRefresh } from './listPrefs';
 import { clearCache, compactData, storageInfo, type StorageInfo } from './storage';
@@ -33,8 +35,9 @@ function Opt({ label, on, onPress, first }: { label: string; on?: boolean; onPre
   );
 }
 
-export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, onChanged, onCheckUpdate }: {
+export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, onChanged, onCheckUpdate, onPickProfile }: {
   onCheckUpdate: () => void;
+  onPickProfile: () => void;
   version: number;
   phone: { ok: boolean; ip: string; pin: string };
   tvVersion: string;
@@ -43,6 +46,7 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
   onChanged: () => void;
 }) {
   const [prefs, setPrefs] = useState<TvPrefs | null>(null);
+  const [pad, setPad] = useState<{ title: string; hint?: string; check: (pin: string) => boolean | Promise<boolean> } | null>(null);
   const [sources, setSources] = useState<Source[]>([]);
   const [busy, setBusy] = useState<Record<string, string>>({});
   const [hiddenG, setHiddenG] = useState<GroupItem[]>([]);
@@ -106,6 +110,8 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
         <T kind="display" weight="bold" style={{ flex: 1 }}>Ajustes</T>
         <Opt label="← Volver" onPress={onBack} />
       </View>
+
+      <TvFamily askPin={(title, hint, check) => setPad({ title, hint, check })} onPickProfile={onPickProfile} />
 
       {prefs && (
         <>
@@ -213,6 +219,9 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
             <T kind="display" weight="bold" color={colors.accent}>http://{phone.ip}:{PHONE_PORT}</T>
             <T kind="title" weight="bold">PIN  {phone.pin}</T>
             <T color={colors.textSecondary}>Control remoto en el celular: <T weight="bold" color={colors.accent}>http://{phone.ip}:{PHONE_PORT}/control</T></T>
+            <View style={styles.rowWrap}>
+              <Opt label="Olvidar celulares vinculados" onPress={() => void forgetRemotes()} />
+            </View>
             <T kind="caption" color={colors.textSecondary}>Solo funciona en tu red local y mientras T-Max TV está abierta. El PIN cambia cada vez que abres la app.</T>
           </>
         ) : (
@@ -280,7 +289,22 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
         source={optFor}
         onClose={() => setOptFor(null)}
         onChanged={() => { void listSources().then(setSources); onChanged(); }}
+        askPin={(title, hint, check) => setPad({ title, hint, check })}
         onRefresh={async (src) => { const fresh = (await listSources()).find((x) => x.id === src.id); if (fresh) await refresh(fresh); }}
+      />
+    )}
+    {pad && (
+      <PinPad
+        key={pad.title}
+        title={pad.title}
+        hint={pad.hint}
+        onCancel={() => setPad(null)}
+        onSubmit={async (x) => {
+          const ok = await pad.check(x);
+          // check puede abrir otro PIN (p. ej. "escribe el actual" → "escribe el nuevo"): solo se cierra si no lo cambió.
+          if (ok) setPad((cur) => (cur === pad ? null : cur));
+          return ok;
+        }}
       />
     )}
     </View>

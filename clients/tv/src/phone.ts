@@ -1,5 +1,6 @@
 // "Configurar desde el celular": página que sirve el módulo nativo en la red local (con PIN)
 // y lo que se hace con el formulario que llega. Nunca se muestran datos ya guardados.
+import { getSetting, setSetting } from '@shared/data/db';
 import { listSources, saveSource, type SourceType } from '@shared/data/sources';
 import { refreshSource } from '@shared/data/sync';
 import { invalidatePlaybackCache } from '@shared/data/playback';
@@ -58,8 +59,8 @@ b:active,button:active{background:#3A3F48}.ok{background:#D7F36A;color:#0A0B0D;b
 #st{min-height:20px;color:#A4AAB4;margin:6px 0}a{color:#D7F36A}
 </style></head><body><main>
 <h1>Control T-Max TV</h1><div id="st"></div>
-<div class="card" id="pinbox"><small>PIN que se ve en la TV (Ajustes → Configurar desde el celular)</small><br><br>
-<input id="pin" inputmode="numeric" maxlength="4" placeholder="PIN"></div>
+<div class="card" id="pinbox"><small>Vincula este celular una sola vez con el PIN que se ve en la TV (Ajustes → Configurar desde el celular)</small><br><br>
+<input id="pin" inputmode="numeric" maxlength="4" placeholder="PIN"><button id="pair" style="width:100%;margin-top:10px;font-size:17px">Vincular</button></div>
 <div class="card"><div class="g g3">
 <b class="x"></b><b data-k="up">▲</b><b class="x"></b>
 <b data-k="left">◀</b><b data-k="ok" class="ok">OK</b><b data-k="right">▶</b>
@@ -77,17 +78,29 @@ b:active,button:active{background:#3A3F48}.ok{background:#D7F36A;color:#0A0B0D;b
 <button id="send" style="width:100%;margin-top:10px;font-size:17px">Buscar en la TV</button></div>
 <small><a href="/">← Agregar fuentes</a></small>
 <script>
-var pin=document.getElementById('pin'),st=document.getElementById('st');
-try{pin.value=localStorage.getItem('tmaxPin')||''}catch(e){}
+var pin=document.getElementById('pin'),st=document.getElementById('st'),box=document.getElementById('pinbox'),tok='';
+try{tok=localStorage.getItem('tmaxRemote')||''}catch(e){}
 function say(m){st.textContent=m}
+function show(){box.style.display=tok?'none':'block';say(tok?'Conectado a la TV ✓':'')}
+show();
+function send(path,body,cb){
+ fetch(path,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body})
+ .then(function(r){return r.text()}).then(cb).catch(function(){say('Sin conexión con la TV (¿misma red Wi-Fi? ¿T-Max abierta?)')});
+}
+document.getElementById('pair').onclick=function(){
+ if(!/^\\d{4}$/.test(pin.value)){say('Escribe los 4 números del PIN');return}
+ send('/pair','pin='+pin.value,function(t){
+  if(t.indexOf('ok:')===0){tok=t.slice(3);try{localStorage.setItem('tmaxRemote',tok)}catch(e){}show();return}
+  say(t==='lock'?'Demasiados intentos; espera un minuto':'El PIN no coincide con el de la TV');
+ });
+};
 function post(path,body){
- if(!/^\\d{4}$/.test(pin.value)){say('Escribe el PIN de la TV');pin.focus();return}
- try{localStorage.setItem('tmaxPin',pin.value)}catch(e){}
- fetch(path,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'pin='+pin.value+'&'+body})
- .then(function(r){return r.text()}).then(function(t){
-  if(t==='ok'){say('');return}
-  say(t==='pin'?'El PIN no coincide (cambia cada vez que se abre la app)':t==='lock'?'Demasiados intentos; espera un minuto':t==='app'?'Abre T-Max en la TV':'No se pudo');
- }).catch(function(){say('Sin conexión con la TV')});
+ if(!tok){say('Primero vincula el celular con el PIN');return}
+ send(path,'t='+tok+'&'+body,function(t){
+  if(t==='ok'){say('Conectado a la TV ✓');return}
+  if(t==='pair'){tok='';try{localStorage.removeItem('tmaxRemote')}catch(e){}show();say('La TV olvidó este celular; vincúlalo otra vez');return}
+  say(t==='app'?'Abre T-Max en la TV (debe estar al frente)':'No se pudo');
+ });
 }
 document.querySelectorAll('[data-k]').forEach(function(e){
  e.addEventListener('click',function(){if(navigator.vibrate)navigator.vibrate(15);post('/key','k='+e.dataset.k+(e.dataset.h?'&hold=1':''))});
@@ -100,10 +113,29 @@ export function startPhoneServer(pin: string): { ok: boolean; ip: string } {
   const ok = TmaxTv.startServer(PHONE_PORT, pin, PAGE);
   try {
     TmaxTv.setRemotePage?.(REMOTE);
+    void remoteTokens().then((t) => TmaxTv?.setRemoteTokens?.(t));
   } catch {
     // versión nativa anterior: sin control remoto
   }
   return { ok, ip: TmaxTv.localIp() };
+}
+
+// Celulares vinculados como control (se recuerdan aunque se cierre la app; máximo 6).
+export async function remoteTokens(): Promise<string[]> {
+  try {
+    return JSON.parse((await getSetting('tvRemoteTokens')) ?? '[]') as string[];
+  } catch {
+    return [];
+  }
+}
+export async function addRemoteToken(t: string): Promise<void> {
+  const list = [...(await remoteTokens()).filter((x) => x !== t), t].slice(-6);
+  await setSetting('tvRemoteTokens', JSON.stringify(list));
+  TmaxTv?.setRemoteTokens?.(list);
+}
+export async function forgetRemotes(): Promise<void> {
+  await setSetting('tvRemoteTokens', '[]');
+  TmaxTv?.setRemoteTokens?.([]);
 }
 
 /** Valida y guarda lo que llegó del celular. Devuelve un texto para mostrar en la TV. */

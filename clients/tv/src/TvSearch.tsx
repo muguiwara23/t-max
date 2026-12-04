@@ -10,6 +10,7 @@ import { T } from '@shared/ui/kit';
 import Poster, { TONES } from '@shared/ui/Poster';
 
 import { vodHiddenSources } from './listPrefs';
+import { visibleChannels, visibleVod } from './parental';
 import { stalkerSearch } from './stalkerVod';
 import { TV } from './tvTheme';
 import { MovieDetail, SeriesDetail } from './TvVod';
@@ -51,9 +52,9 @@ export default function TvSearch({ nav, initial }: { nav: Nav; initial?: { text:
       ])
         .then(async ([c, m, s, offM, offS]) => {
           if (!alive) return;
-          const mm = m.filter((x) => !offM.has(x.source_id));
-          const ss = s.filter((x) => !offS.has(x.source_id));
-          setChs(c.slice(0, 60));
+          const mm = visibleVod(m.filter((x) => !offM.has(x.source_id)));
+          const ss = visibleVod(s.filter((x) => !offS.has(x.source_id)));
+          setChs(visibleChannels(c).slice(0, 60));
           setMovies(mm.slice(0, 60));
           setSeries(ss.slice(0, 60));
           // Después, el catálogo de los portales Stalker (títulos que nunca se han abierto).
@@ -61,8 +62,8 @@ export default function TvSearch({ nav, initial }: { nav: Nav; initial?: { text:
           const [pm, ps] = await Promise.all([stalkerSearch(t, 'movie', offM).catch(() => []), stalkerSearch(t, 'series', offS).catch(() => [])]);
           if (!alive) return;
           const add = (base: VodItem[], more: VodItem[]) => [...base, ...more.filter((x) => !base.some((b) => b.key === x.key))].slice(0, 80);
-          setMovies(add(mm, pm));
-          setSeries(add(ss, ps));
+          setMovies(add(mm, visibleVod(pm)));
+          setSeries(add(ss, visibleVod(ps)));
         })
         .catch(() => {})
         .finally(() => alive && setBusy(false));

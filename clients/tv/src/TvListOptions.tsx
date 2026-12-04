@@ -10,6 +10,8 @@ import { listVodCategories } from '@shared/data/vod';
 import { colors, font, radius } from '@shared/theme';
 import { T } from '@shared/ui/kit';
 
+import { checkParentalPin, isLocked, onLocks, parentalPin, setLocked } from './parental';
+import type { AskPin } from './TvFamily';
 import { applyCats, CAT_MODE_LABEL, getCatMode, getListPrefs, saveCatOrder, setCatHidden, setCatMode, setListPrefs, type CatMode, type ListPrefs } from './listPrefs';
 import { stalkerCategories } from './stalkerVod';
 
@@ -22,7 +24,8 @@ const HOURS: (number | undefined)[] = [undefined, 0, 6, 8, 12, 24];
 const hoursLabel = (h: number | undefined) => (h === undefined ? 'Como en Ajustes' : h === 0 ? 'Solo a mano' : `Cada ${h} horas`);
 const nextMode = (m: CatMode): CatMode => (m === 'provider' ? 'name' : m === 'name' ? 'manual' : 'provider');
 
-export default function TvListOptions({ source, onClose, onChanged, onRefresh }: {
+export default function TvListOptions({ source, onClose, onChanged, onRefresh, askPin }: {
+  askPin: AskPin;
   source: Source;
   onClose: () => void;
   onChanged: () => void;
@@ -36,6 +39,10 @@ export default function TvListOptions({ source, onClose, onChanged, onRefresh }:
   const [hours, setHours] = useState<number | undefined>(sourceSettings(source).autoRefreshHours);
   const [rows, setRows] = useState<Row[] | null>(null);
   const [mode, setMode] = useState<CatMode>('provider');
+  // Modo "Bloquear con PIN": tocar un grupo lo bloquea o desbloquea (en lugar de ocultarlo).
+  const [lockMode, setLockMode] = useState(false);
+  const [, setLockV] = useState(0);
+  useEffect(() => onLocks(() => setLockV((v) => v + 1)), []);
   const [conn, setConn] = useState({ server: source.config.server ?? '', user: source.config.username ?? '', pass: '', url: '', mac: '' });
   const [msg, setMsg] = useState<string | null>(null);
 
@@ -80,8 +87,24 @@ export default function TvListOptions({ source, onClose, onChanged, onRefresh }:
 
   const k = page === 'tv' || page === 'movie' || page === 'series' ? page : null;
 
+  const lockKind = (kk: Kind) => (kk === 'tv' ? 'group' : 'vodcat') as 'group' | 'vodcat';
+  const toggleLockMode = async () => {
+    if (lockMode) return setLockMode(false);
+    if (!(await parentalPin())) return flash('Primero crea un PIN en Ajustes → Control parental');
+    askPin('PIN de control parental', 'Para bloquear o desbloquear grupos', async (x) => {
+      if (!(await checkParentalPin(x))) return false;
+      setLockMode(true);
+      return true;
+    });
+  };
+
   const toggleRow = async (r: Row) => {
     if (!k) return;
+    if (lockMode) {
+      await setLocked(lockKind(k), r.id, !isLocked(lockKind(k), r.id));
+      onChanged();
+      return;
+    }
     if (k === 'tv') await setGroupHidden(source.id, r.sg!, !r.hidden);
     else await setCatHidden(source.id, k, [r.id], !r.hidden);
     setRows((l) => l?.map((x) => (x.id === r.id ? { ...x, hidden: !r.hidden } : x)) ?? null);
@@ -202,8 +225,8 @@ export default function TvListOptions({ source, onClose, onChanged, onRefresh }:
       {page === 'groups' && prefs && (
         <View>
           <Item first label="TV en vivo" value="Grupos de canales" onPress={() => openKind('tv')} />
-          {source.type !== 'm3u' ? <Item label="Películas" value="Categorías de películas" onPress={() => openKind('movie')} /> : null}
-          {source.type !== 'm3u' ? <Item label="Series" value="Categorías de series" onPress={() => openKind('series')} /> : null}
+          <Item label="Películas" value="Categorías de películas" onPress={() => openKind('movie')} />
+          <Item label="Series" value="Categorías de series" onPress={() => openKind('series')} />
           <Item label="Mostrar grupos nuevos" value={prefs.showNew ? 'Sí: los que aparezcan al actualizar se ven' : 'No: llegan ocultos'}
             onPress={() => void setListPrefs(source.id, { showNew: !prefs.showNew }).then(setPrefs)} />
         </View>
@@ -215,7 +238,9 @@ export default function TvListOptions({ source, onClose, onChanged, onRefresh }:
             <Chip first label={`Orden: ${CAT_MODE_LABEL[mode]}`} onPress={() => void cycleMode()} />
             <Chip label="Mostrar todos" onPress={() => void setAll(false)} />
             <Chip label="Ocultar todos" onPress={() => void setAll(true)} />
+            <Chip label={lockMode ? 'Bloquear con PIN: activo ✓' : 'Bloquear con PIN'} onPress={() => void toggleLockMode()} />
           </View>
+          {lockMode ? <T kind="caption" color={colors.accent} style={{ marginBottom: 4 }}>Toca un grupo para bloquearlo (🔒) o desbloquearlo.</T> : null}
           {rows === null ? <T kind="caption" color={colors.textSecondary}>Cargando…</T> : rows.length === 0 ? (
             <T kind="caption" color={colors.textSecondary}>Esta lista no tiene grupos de este tipo.</T>
           ) : (
@@ -229,7 +254,8 @@ export default function TvListOptions({ source, onClose, onChanged, onRefresh }:
                     {({ focused }) => (
                       <>
                         <T kind="label" weight="semibold" lines={1} style={{ flex: 1 }} color={focused ? colors.onAccent : r.hidden ? colors.textTertiary : colors.text}>{r.name}</T>
-                        <View style={[styles.sw, !r.hidden && styles.swOn]}><View style={[styles.knob, !r.hidden && { alignSelf: 'flex-end' }]} /></View>
+                        {isLocked(lockKind(k), r.id) ? <T kind="label">🔒</T> : null}
+                        {lockMode ? null : <View style={[styles.sw, !r.hidden && styles.swOn]}><View style={[styles.knob, !r.hidden && { alignSelf: 'flex-end' }]} /></View>}
                       </>
                     )}
                   </Pressable>

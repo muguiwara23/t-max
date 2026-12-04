@@ -140,3 +140,11 @@ export function sortChannels(list: ChannelItem[], sort: ChannelSort): ChannelIte
   else out.sort((a, b) => (Number(a.number) || 1e9) - (Number(b.number) || 1e9));
   return out;
 }
+
+/** Vuelve a leer los ajustes (al cambiar de perfil cambian idioma y otros). */
+export async function reloadTvPrefs(): Promise<TvPrefs> {
+  cache = null;
+  const p = await loadTvPrefs();
+  listeners.forEach((l) => l(p));
+  return p;
+}

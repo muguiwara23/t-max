@@ -7,6 +7,20 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (1.2.0)
+
+- **Perfiles** (`src/profiles.ts`, Ajustes → Perfiles): favoritos, recientes, avance de películas/series, último canal e
+  idioma por persona. Las tablas de siempre guardan el perfil activo; al cambiar, lo del que sale va a `tv_profile_stash`
+  y entra lo del otro en una transacción (el resto del código no cambia). Lo existente queda en "Principal".
+  Con más de un perfil sale "¿Quién está viendo?" al abrir; cada perfil puede tener PIN.
+- **Perfil infantil:** no ve nada bloqueado; Ajustes, Agregar y salir del perfil piden el PIN de control parental.
+- **Control parental** (`src/parental.ts`): bloquear grupos y canales (menú de la guía) y categorías de películas/series
+  (Opciones de la lista → Manejar grupos → "Bloquear con PIN"). Lo bloqueado no aparece en ningún lado hasta escribir el
+  PIN ("Mostrar lo bloqueado" dura hasta cerrar la app). Teclado de PIN para el control: `src/PinPad.tsx`.
+- **Control desde el celular:** el celular se vincula una sola vez con el PIN (`/pair`) y luego usa una clave guardada.
+  Antes cada tecla llevaba el PIN, que cambia en cada arranque, y 5 teclas con el PIN viejo bloqueaban un minuto.
+- Opciones de la lista: las listas M3U ahora también muestran sus categorías de películas y series.
+
 ## Estado (1.1.0)
 
 - **Películas y series de listas M3U** (`packages/core/src/m3u-vod.ts`, `mapM3uVod`): al actualizar, lo que la lista marca

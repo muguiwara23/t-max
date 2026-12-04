@@ -15,6 +15,7 @@ import { T } from '@shared/ui/kit';
 import Poster, { TONES } from '@shared/ui/Poster';
 
 import { applyCats, vodHiddenSources } from './listPrefs';
+import { isLocked, locksActive, onLocks, visibleVod } from './parental';
 import { TV } from './tvTheme';
 import {
   isStalkerCat, isStalkerItem, rememberStalkerItem, stalkerCategories, stalkerEpisodeStream, stalkerInfo, stalkerItems,
@@ -46,6 +47,9 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
   const [open, setOpen] = useState<VodItem | null>(null);
   const [play, setPlay] = useState<VodPlayRequest | null>(null);
   const [version, setVersion] = useState(0);
+  // Control parental: al bloquear o escribir el PIN se recargan las categorías.
+  const [lockV, setLockV] = useState(0);
+  useEffect(() => onLocks(() => setLockV((v) => v + 1)), []);
   const [now, setNow] = useState(Date.now());
   const label = kind === 'movie' ? 'Películas' : 'Series';
 
@@ -68,7 +72,7 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
         { kind: 'cat', id: VOD_ALL, name: 'Todas', count: null },
       ];
       for (const s of srcs) {
-        const mine = (await applyCats(s.id, kind, list.filter((x) => x.id.startsWith(`${s.id}:`)))).filter((x) => !x.hidden);
+        const mine = (await applyCats(s.id, kind, list.filter((x) => x.id.startsWith(`${s.id}:`)))).filter((x) => !x.hidden && !(locksActive() && isLocked('vodcat', x.id)));
         if (mine.length === 0) continue;
         out.push({ kind: 'header', name: s.name });
         for (const x of mine) out.push({ kind: 'cat', id: x.id, name: x.name, count: x.count ?? null });
@@ -76,7 +80,7 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
       setCats(out);
       // Listas Stalker: sus categorías se piden al portal (el catálogo no se descarga completo).
       for (const s of (await stalkerVodSources()).filter((x) => !off.has(x.id))) {
-        const sc = (await applyCats(s.id, kind, await stalkerCategories(s.id, kind).catch(() => []))).filter((x) => !x.hidden);
+        const sc = (await applyCats(s.id, kind, await stalkerCategories(s.id, kind).catch(() => []))).filter((x) => !x.hidden && !(locksActive() && isLocked('vodcat', x.id)));
         if (sc.length === 0) continue;
         out.push({ kind: 'header', name: s.name });
         for (const x of sc) out.push({ kind: 'cat', id: x.id, name: x.name, count: null });
@@ -84,7 +88,7 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
       }
       if (c.length === 0) setCat((v) => (v === CONT ? VOD_ALL : v));
     })().catch(() => setCats([]));
-  }, [kind, extVersion, version]);
+  }, [kind, extVersion, version, lockV]);
 
   // Carteles de la categoría elegida (de 120 en 120).
   useEffect(() => {
@@ -99,7 +103,7 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
       stalkerItems(cat, 1)
         .then((r) => {
           if (!alive) return;
-          setItems(r.items);
+          setItems(visibleVod(r.items));
           setMore(r.more);
         })
         .catch((e: unknown) => {
@@ -112,7 +116,7 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
       Promise.all([listVodItems(kind, null, cat, PAGE, 0), vodHiddenSources(kind)])
         .then(([r, off]) => {
           if (!alive) return;
-          setItems(off.size ? r.filter((x) => !off.has(x.source_id)) : r);
+          setItems(visibleVod(off.size ? r.filter((x) => !off.has(x.source_id)) : r));
           setMore(r.length === PAGE);
         })
         .catch(() => setItems([]));
@@ -129,7 +133,7 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
       setLoading(true);
       stalkerItems(cat, page + 1)
         .then((r) => {
-          setItems((x) => [...x, ...r.items.filter((n) => !x.some((o) => o.key === n.key))]);
+          setItems((x) => [...x, ...visibleVod(r.items).filter((n) => !x.some((o) => o.key === n.key))]);
           setMore(r.more);
           setPage((p) => p + 1);
         })
@@ -139,7 +143,7 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
     }
     Promise.all([listVodItems(kind, null, cat, PAGE, items.length), vodHiddenSources(kind)])
       .then(([r, off]) => {
-        setItems((x) => [...x, ...r.filter((n) => !off.has(n.source_id))]);
+        setItems((x) => [...x, ...visibleVod(r).filter((n) => !off.has(n.source_id))]);
         setMore(r.length === PAGE);
       })
       .catch(() => setMore(false));

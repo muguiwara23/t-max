@@ -10,7 +10,7 @@ import { getDb } from '@shared/data/db';
 import { colors } from '@shared/theme';
 
 import { TmaxTv } from './modules/tmax-tv';
-import { handlePhoneForm, makePin, startPhoneServer } from './src/phone';
+import { addRemoteToken, handlePhoneForm, makePin, startPhoneServer } from './src/phone';
 import TvAddSource from './src/TvAddSource';
 import TvLive from './src/TvLive';
 import TvVod from './src/TvVod';
@@ -34,6 +34,10 @@ import { TV_VERSION } from './src/version';
 import { checkTvUpdate, installTvUpdate, type TvUpdate } from './src/tvUpdate';
 import { setCapture } from './src/remote';
 import { onSleep, setSleep, sleepUntil } from './src/sleep';
+import { loadLocks, parentalPin } from './src/parental';
+import PinPad from './src/PinPad';
+import ProfilePicker from './src/ProfilePicker';
+import { listProfiles, loadCurrentProfile, onProfile, switchProfile, type Profile } from './src/profiles';
 import { Pressable } from 'react-native';
 
 export { TV_VERSION };
@@ -81,6 +85,11 @@ export default function App() {
   // Temporizador para dormir: aviso el último minuto y, al terminar, pantalla negra sin video.
   const [searchText, setSearchText] = useState<{ text: string; n: number } | null>(null);
   const [asleep, setAsleep] = useState(false);
+  // Perfiles y control parental: hasta saber el perfil activo no se muestra nada (para no enseñar lo bloqueado).
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [picking, setPicking] = useState(false);
+  const [pinAsk, setPinAsk] = useState<{ title: string; hint?: string; check: (pin: string) => boolean | Promise<boolean>; then: () => void } | null>(null);
   const [sleepWarn, setSleepWarn] = useState(false);
 
   useEffect(() => {
@@ -91,6 +100,54 @@ export default function App() {
       .catch((e: unknown) => setFatal({ message: `Base de datos: ${e instanceof Error ? e.message : String(e)}`, stack: e instanceof Error ? e.stack : undefined }));
     return () => clearTimeout(t);
   }, []);
+
+  useEffect(() => {
+    if (!dbReady) return;
+    (async () => {
+      const p = await loadCurrentProfile().catch(() => null);
+      await loadLocks().catch(() => {});
+      const list = await listProfiles().catch(() => []);
+      setProfiles(list);
+      if (list.length > 1) setPicking(true);
+      setProfile(p ?? { id: 'main', name: 'Principal', kid: false, pin: '' });
+    })();
+    return onProfile(setProfile);
+  }, [dbReady]);
+
+  /** Pide un PIN y, si es correcto, sigue. */
+  const askPin = (title: string, hint: string | undefined, check: (pin: string) => boolean | Promise<boolean>, then: () => void) => {
+    setCapture('none');
+    setPinAsk({ title, hint, check, then });
+  };
+
+  /** Entrar a un perfil: su PIN si tiene; si se sale de uno infantil, el PIN de control parental. */
+  const pickProfile = async (p: Profile) => {
+    const cur = profile;
+    const go = () => {
+      void switchProfile(p.id)
+        .then((np) => {
+          setProfile(np);
+          setPicking(false);
+          section.current = 'live';
+          setScreen('live');
+        })
+        .catch((e: unknown) => setNotice(`No se pudo cambiar de perfil: ${e instanceof Error ? e.message : String(e)}`));
+    };
+    if (cur && p.id === cur.id) return setPicking(false);
+    if (p.pin) return askPin(`PIN de ${p.name}`, undefined, (x) => x === p.pin, go);
+    const parental = await parentalPin();
+    if (cur?.kid && !p.kid && parental) return askPin('PIN de control parental', 'Para salir del perfil infantil', (x) => x === parental, go);
+    go();
+  };
+
+  /** En perfil infantil, Ajustes y Agregar piden el PIN de control parental. */
+  const guarded = (open: () => void) => {
+    if (!profile?.kid) return open();
+    void parentalPin().then((pp) => {
+      if (!pp) return open();
+      askPin('PIN de control parental', 'Ajustes está protegido en el perfil infantil', (x) => x === pp, open);
+    });
+  };
 
   // Página para configurar desde el celular (solo red local, con PIN).
   useEffect(() => {
@@ -103,6 +160,12 @@ export default function App() {
       setPhone({ ok: false, ip: '', pin });
     }
     const sub = TmaxTv?.addListener('onPhoneForm', (form) => {
+      if (form.action === 'pair') {
+        void addRemoteToken(form.token ?? '');
+        setNotice('Celular vinculado como control remoto');
+        setTimeout(() => setNotice(null), 4000);
+        return;
+      }
       // Texto escrito en el control del celular → se abre el buscador con ese texto.
       if (form.action === 'text') {
         setSearchText({ text: (form.text ?? '').slice(0, 80), n: Date.now() });
@@ -303,25 +366,29 @@ export default function App() {
         setScreen('live');
       },
       refresh: () => void refreshAll(),
-      add: () => {
-        addFrom.current = section.current;
-        setScreen('add');
-      },
-      settings: () => setScreen('settings'),
+      add: () =>
+        guarded(() => {
+          addFrom.current = section.current;
+          setScreen('add');
+        }),
+      settings: () => guarded(() => setScreen('settings')),
     }),
-    [busy], // eslint-disable-line react-hooks/exhaustive-deps
+    [busy, profile], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   const fontsOk = fontsLoaded || !!fontError || fontsTimeout;
 
   if (fatal) return <ErrorScreen f={fatal} step={step} />;
 
-  if (!fontsOk || !dbReady) {
+  // Mientras se elige perfil o se pide un PIN, las pantallas no están (no reciben teclas del control).
+  const blocked = asleep || picking || !!pinAsk;
+
+  if (!fontsOk || !dbReady || !profile) {
     return (
       <View style={[styles.root, { alignItems: 'center', justifyContent: 'center', gap: 16 }]}>
         <ActivityIndicator color={colors.accent} size="large" />
         <Text style={{ color: colors.textSecondary, fontSize: 18 }}>
-          T-Max TV {TV_VERSION} · preparando {!fontsOk ? 'letras' : 'base de datos'}…
+          T-Max TV {TV_VERSION} · preparando {!fontsOk ? 'letras' : !dbReady ? 'base de datos' : 'perfil'}…
         </Text>
       </View>
     );
@@ -338,22 +405,22 @@ export default function App() {
           </Pressable>
         </View>
       )}
-      {!asleep && screen === 'live' && (
+      {!blocked && screen === 'live' && (
         <Boundary step="TV en vivo">
-          <TvLive extVersion={dataVersion} phone={phone} nav={nav} busy={busy} watch={watch} onWatched={() => setWatch(null)} />
+          <TvLive key={profile.id} extVersion={dataVersion} phone={phone} nav={nav} busy={busy} watch={watch} onWatched={() => setWatch(null)} />
         </Boundary>
       )}
-      {!asleep && screen === 'search' && (
+      {!blocked && screen === 'search' && (
         <Boundary step="Buscar">
-          <TvSearch nav={nav} initial={searchText} />
+          <TvSearch key={profile.id} nav={nav} initial={searchText} />
         </Boundary>
       )}
-      {!asleep && (screen === 'movies' || screen === 'series') && (
+      {!blocked && (screen === 'movies' || screen === 'series') && (
         <Boundary step={screen === 'movies' ? 'Películas' : 'Series'}>
-          <TvVod key={screen} kind={screen === 'movies' ? 'movie' : 'series'} nav={nav} extVersion={dataVersion} />
+          <TvVod key={`${screen}-${profile.id}`} kind={screen === 'movies' ? 'movie' : 'series'} nav={nav} extVersion={dataVersion} />
         </Boundary>
       )}
-      {!asleep && screen === 'settings' && (
+      {!blocked && screen === 'settings' && (
         <Boundary step="ajustes">
           <View style={StyleSheet.absoluteFill}>
             <TvSettings
@@ -364,11 +431,18 @@ export default function App() {
               onAdd={() => { addFrom.current = 'settings'; setScreen('add'); }}
               onChanged={() => setDataVersion((v) => v + 1)}
               onCheckUpdate={() => void checkNow()}
+              onPickProfile={() => {
+                void listProfiles().then((l) => {
+                  setProfiles(l);
+                  setCapture('none');
+                  setPicking(true);
+                });
+              }}
             />
           </View>
         </Boundary>
       )}
-      {!asleep && screen === 'add' && (
+      {!blocked && screen === 'add' && (
         <Boundary step="agregar fuente">
           <View style={[StyleSheet.absoluteFill, { padding: 24, backgroundColor: colors.bg }]}>
             <TvAddSource canCancel onCancel={() => setScreen(addFrom.current)} onSaved={() => { setDataVersion((v) => v + 1); setScreen(addFrom.current); }} />
@@ -420,6 +494,22 @@ export default function App() {
             )}
           </View>
         </View>
+      )}
+      {picking && !pinAsk && <ProfilePicker profiles={profiles} current={profile.id} onPick={(p) => void pickProfile(p)} />}
+      {pinAsk && (
+        <PinPad
+          key={pinAsk.title}
+          title={pinAsk.title}
+          hint={pinAsk.hint}
+          onCancel={() => setPinAsk(null)}
+          onSubmit={async (x) => {
+            if (!(await pinAsk.check(x))) return false;
+            const then = pinAsk.then;
+            setPinAsk(null);
+            then();
+            return true;
+          }}
+        />
       )}
       {sleepWarn && !asleep && (
         <View style={styles.notice} pointerEvents="none">
