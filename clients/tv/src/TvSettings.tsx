@@ -11,6 +11,7 @@ import { colors, font, radius } from '@shared/theme';
 import { T } from '@shared/ui/kit';
 
 import { PHONE_PORT, forgetRemotes } from './phone';
+import { displayModes } from './afr';
 import PinPad from './PinPad';
 import TvFamily from './TvFamily';
 import TvListOptions from './TvListOptions';
@@ -150,6 +151,18 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
             {options('subLang').map((a) => <Opt key={a} label={SUB_LABEL[a]} on={prefs.subLang === a} onPress={() => void setTvPref('subLang', a)} />)}
           </View>
           <T kind="caption" color={colors.textSecondary}>Al abrir un canal, película o episodio se elige solo el audio y los subtítulos en ese idioma, si los trae. Siempre puedes cambiarlos en el menú del video.</T>
+        </View>
+
+        <View style={styles.card}>
+          <T kind="title" weight="bold">Cuadros automáticos (AFR)</T>
+          <View style={styles.rowWrap}>
+            <Opt label="Apagado" on={prefs.afr === 'off'} onPress={() => void setTvPref('afr', 'off')} />
+            <Opt label="Encendido" on={prefs.afr === 'on'} onPress={() => void setTvPref('afr', 'on')} />
+          </View>
+          <T kind="caption" color={colors.textSecondary}>
+            En pantalla completa la TV cambia a la frecuencia del video (24, 25, 30, 50 o 60 Hz) para que no se vea a tirones; al cambiar, la pantalla parpadea un segundo. Solo funciona con ExoPlayer y si la pantalla ofrece esa frecuencia.
+          </T>
+          <T kind="caption" color={colors.textSecondary}>Frecuencias de esta pantalla: {displayModes().join(' · ') || 'no se pudieron leer'}</T>
         </View>
 
         <View style={styles.card}>

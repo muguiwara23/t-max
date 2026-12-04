@@ -36,6 +36,9 @@ import { setCapture } from './src/remote';
 import { onSleep, setSleep, sleepUntil } from './src/sleep';
 import { loadLocks, parentalPin } from './src/parental';
 import PinPad from './src/PinPad';
+import TvMulti from './src/TvMulti';
+import TvRecordings from './src/TvRecordings';
+import { recTick } from './src/tvRec';
 import ProfilePicker from './src/ProfilePicker';
 import { listProfiles, loadCurrentProfile, onProfile, switchProfile, type Profile } from './src/profiles';
 import { Pressable } from 'react-native';
@@ -72,7 +75,8 @@ export default function App() {
   const [dbReady, setDbReady] = useState(false);
   const [fatal, setFatal] = useState<Fatal | null>(null);
   const [step, setStep] = useState('arranque');
-  const [screen, setScreen] = useState<Section | 'settings' | 'add'>('live');
+  const [screen, setScreen] = useState<Section | 'settings' | 'add' | 'multi'>('live');
+  const [multiCh, setMultiCh] = useState<ChannelItem | null>(null);
   const section = useRef<Section>('live'); // a dónde regresar desde Ajustes o "agregar lista"
   const [busy, setBusy] = useState<string | null>(null);
   const [watch, setWatch] = useState<ChannelItem | null>(null);
@@ -210,8 +214,15 @@ export default function App() {
   // Al abrir: borrar instaladores de actualizaciones ya instaladas y, una vez al día, la guía vieja.
   useEffect(() => {
     if (!dbReady) return;
+    // Grabaciones: revisar cada 30 s qué empezar, seguir o terminar (también las que se cortaron al cerrar la app).
+    const r0 = setTimeout(() => void recTick().catch(() => {}), 5000);
+    const ri = setInterval(() => void recTick().catch(() => {}), 30000);
     const t = setTimeout(() => void cleanupOnStart().catch(() => {}), 15000);
-    return () => clearTimeout(t);
+    return () => {
+      clearTimeout(t);
+      clearTimeout(r0);
+      clearInterval(ri);
+    };
   }, [dbReady]);
 
   // Al abrir: revisar (máx. una vez al día) si hay una versión nueva de T-Max TV publicada.
@@ -372,6 +383,10 @@ export default function App() {
           setScreen('add');
         }),
       settings: () => guarded(() => setScreen('settings')),
+      multi: (c) => {
+        setMultiCh(c);
+        setScreen('multi');
+      },
     }),
     [busy, profile], // eslint-disable-line react-hooks/exhaustive-deps
   );
@@ -418,6 +433,20 @@ export default function App() {
       {!blocked && (screen === 'movies' || screen === 'series') && (
         <Boundary step={screen === 'movies' ? 'Películas' : 'Series'}>
           <TvVod key={`${screen}-${profile.id}`} kind={screen === 'movies' ? 'movie' : 'series'} nav={nav} extVersion={dataVersion} />
+        </Boundary>
+      )}
+      {!blocked && screen === 'recordings' && (
+        <Boundary step="grabaciones">
+          <TvRecordings key={profile.id} nav={nav} />
+        </Boundary>
+      )}
+      {!blocked && screen === 'multi' && multiCh && (
+        <Boundary step="multivista">
+          <TvMulti
+            initial={multiCh}
+            onExit={() => setScreen('live')}
+            onFull={(c) => nav.watch(c)}
+          />
         </Boundary>
       )}
       {!blocked && screen === 'settings' && (

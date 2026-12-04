@@ -15,7 +15,7 @@ export function TvButton({ label, onPress, primary, onFocus, first }: { label: s
   );
 }
 
-export type Section = 'search' | 'live' | 'movies' | 'series';
+export type Section = 'search' | 'live' | 'movies' | 'series' | 'recordings';
 
 /** Lo que la barra de íconos necesita de la app. */
 export interface Nav {
@@ -25,6 +25,8 @@ export interface Nav {
   refresh: () => void;
   add: () => void;
   settings: () => void;
+  /** Multivista con este canal en el primer cuadro. */
+  multi: (c: import('@shared/data/queries').ChannelItem) => void;
 }
 
 const ITEMS: { id: Section | 'refresh' | 'add' | 'settings'; icon: IconName; label: string }[] = [
@@ -32,6 +34,7 @@ const ITEMS: { id: Section | 'refresh' | 'add' | 'settings'; icon: IconName; lab
   { id: 'live', icon: 'live', label: 'TV en vivo' },
   { id: 'movies', icon: 'movies', label: 'Películas' },
   { id: 'series', icon: 'series', label: 'Series' },
+  { id: 'recordings', icon: 'dvr', label: 'Grabaciones' },
   { id: 'refresh', icon: 'refresh', label: 'Actualizar listas' },
   { id: 'add', icon: 'plus', label: 'Agregar lista' },
   { id: 'settings', icon: 'settings', label: 'Ajustes' },

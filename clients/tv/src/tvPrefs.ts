@@ -16,6 +16,8 @@ export type GuideBack = '6' | '24' | '72' | '168';
 export type GuideAhead = '36' | '72' | '168';
 /** Minutos antes del programa en que suena el recordatorio. */
 export type RemindBefore = '0' | '1' | '5' | '10';
+/** Cuadros automáticos: la pantalla cambia a la frecuencia del video. */
+export type Afr = 'off' | 'on';
 export type Accent = 'lima' | 'azul' | 'naranja' | 'rosa' | 'morado' | 'turquesa';
 
 export interface TvPrefs {
@@ -29,6 +31,7 @@ export interface TvPrefs {
   guideAhead: GuideAhead;
   remindBefore: RemindBefore;
   accent: Accent;
+  afr: Afr;
 }
 
 export const ENGINE_LABEL: Record<Engine, string> = { auto: 'Automático (ExoPlayer, si falla mpv)', exo: 'ExoPlayer', mpv: 'mpv' };
@@ -57,16 +60,17 @@ const ALLOWED: { [K in keyof TvPrefs]: readonly TvPrefs[K][] } = {
   guideAhead: ['36', '72', '168'],
   remindBefore: ['0', '1', '5', '10'],
   accent: ['lima', 'azul', 'naranja', 'rosa', 'morado', 'turquesa'],
+  afr: ['off', 'on'],
 };
 export function options<K extends keyof TvPrefs>(key: K): readonly TvPrefs[K][] {
   return ALLOWED[key];
 }
 const KEYS: Record<keyof TvPrefs, string> = {
   engine: 'tvEngine', buffer: 'tvBuffer', sort: 'tvSort', auto: 'tvAutoRefresh',
-  audioLang: 'tvAudioLang', subLang: 'tvSubLang', guideBack: 'tvGuideBack', guideAhead: 'tvGuideAhead', remindBefore: 'tvRemindBefore', accent: 'tvAccent',
+  audioLang: 'tvAudioLang', subLang: 'tvSubLang', guideBack: 'tvGuideBack', guideAhead: 'tvGuideAhead', remindBefore: 'tvRemindBefore', accent: 'tvAccent', afr: 'tvAfr',
 };
 
-const DEFAULTS: TvPrefs = { engine: 'auto', buffer: 'mid', sort: 'list', auto: '24', audioLang: 'auto', subLang: 'off', guideBack: '6', guideAhead: '36', remindBefore: '1', accent: 'lima' };
+const DEFAULTS: TvPrefs = { engine: 'auto', buffer: 'mid', sort: 'list', auto: '24', audioLang: 'auto', subLang: 'off', guideBack: '6', guideAhead: '36', remindBefore: '1', accent: 'lima', afr: 'off' };
 let cache: TvPrefs | null = null;
 const listeners = new Set<(p: TvPrefs) => void>();
 

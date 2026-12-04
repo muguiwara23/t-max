@@ -86,3 +86,9 @@ Ver ADR-0005. Antes de cada commit se revisa que no haya credenciales, dominios 
 - La instalación la confirma la persona en el instalador de Android; Android solo la acepta si el `.apk` está firmado con
   la misma llave que la app instalada.
 
+## T-Max TV: grabaciones (TV 1.3)
+
+- Se guardan solo en la TV o en su memoria USB, dentro de la carpeta de la app (`Android/data/<paquete>/files/grabaciones`):
+  sin permisos de almacenamiento y sin subir nada a ningún lado. Android las borra si se desinstala la app.
+- El grabador usa el mismo enlace y cabeceras que el reproductor (puede llevar credenciales del proveedor); no se
+  escriben en registros. "Borrar" solo acepta rutas dentro de esa carpeta.

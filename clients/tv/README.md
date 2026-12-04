@@ -7,6 +7,19 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (1.3.0)
+
+- **Cuadros automáticos (AFR)** (Ajustes; `src/afr.ts`, `setFrameRate` nativo): en pantalla completa con ExoPlayer se
+  elige el modo de pantalla de la misma resolución cuya frecuencia sea múltiplo exacto de los cuadros del video
+  (`preferredDisplayModeId`). Al salir vuelve al modo normal. Ajustes muestra las frecuencias que ofrece la pantalla.
+- **Multivista** (`src/TvMulti.tsx`): 2 o 4 canales con ExoPlayer y buffer bajo; suena el cuadro con foco; OK = elegir
+  canal (grupo → canal); "Ver en grande" abre el que suena. Se entra desde el menú de pantalla completa.
+- **Grabaciones** (`src/tvRec.ts`, `TmaxRecorder.kt`, sección "Grabaciones" en la barra): copia el flujo tal cual a un
+  `.ts` en la memoria USB o de la TV (`getExternalFilesDirs`, sin permisos). MPEG-TS continuo con reconexión, y HLS
+  (variante de mayor calidad, segmentos nuevos cada media duración; las listas cifradas no se graban). Solo con la app
+  abierta; si se cerró, al volver dentro del horario sigue en el mismo archivo. Usa la tabla `recordings` compartida.
+  Grabar: menú de pantalla completa, menú de la guía ("Grabar ahora") u OK dos veces en un programa futuro (AVISO → GRABAR).
+
 ## Estado (1.2.0)
 
 - **Perfiles** (`src/profiles.ts`, Ajustes → Perfiles): favoritos, recientes, avance de películas/series, último canal e

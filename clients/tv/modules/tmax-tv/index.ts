@@ -11,6 +11,16 @@ interface TmaxTvNative {
   setRemotePage?(html: string): void;
   /** Claves de los celulares vinculados como control (1.2.0 o más nuevo). */
   setRemoteTokens?(tokens: string[]): void;
+  /** 1.3.0 o más nuevo: cuadros automáticos (AFR). */
+  displayModes?(): string[];
+  setFrameRate?(fps: number): boolean;
+  /** 1.3.0 o más nuevo: grabaciones en la memoria de la TV o en USB. */
+  recStorages?(): { path: string; removable: boolean; free: number; total: number }[];
+  recStart?(id: string, url: string, headers: Record<string, string>, path: string): boolean;
+  recStop?(id: string): void;
+  recInfo?(id: string): { state: 'none' | 'recording' | 'done' | 'failed'; bytes?: number; error?: string | null; reconnects?: number };
+  recForget?(id: string): void;
+  deleteFile?(path: string): boolean;
   stopServer(): void;
   setCapture(mode: number): void;
   epgDownload(url: string, headers: Record<string, string>, timeoutMs: number): Promise<string>;

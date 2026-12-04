@@ -35,6 +35,7 @@ import { TV } from './tvTheme';
 import { TvRail, type Nav } from './ui';
 import TvVideo, { type Track, type TvVideoHandle, type TvVideoStatus } from './TvVideo';
 import { isLocked, onLocks, parentalPin, setLocked, visibleChannels, visibleGroups } from './parental';
+import { cancelRecAt, listRecs, onRecs, recKeys, recordNow, recordingNow, recSupported, scheduleRec, stopRec } from './tvRec';
 import { cycleSleep, onSleep, sleepLabel } from './sleep';
 import { BUFFER_LABEL, ENGINE_LABEL, ENGINE_SHORT, cycle, loadTvPrefs, onTvPrefs, setTvPref, sortChannels, type TvPrefs } from './tvPrefs';
 
@@ -135,6 +136,17 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   const [progCh, setProgCh] = useState<ChannelItem | null>(null);
   const [progList, setProgList] = useState<ProgrammeRow[] | null>(null);
   const [remKeys, setRemKeys] = useState<Set<string>>(new Set());
+  // Grabaciones: programas ya programados (canal@inicio) y canales que se graban ahora.
+  const [recSet, setRecSet] = useState<Set<string>>(new Set());
+  const [recLive, setRecLive] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    const load = () => {
+      void recKeys().then(setRecSet).catch(() => {});
+      void recordingNow().then(setRecLive).catch(() => {});
+    };
+    load();
+    return onRecs(load);
+  }, []);
   const [catchup, setCatchup] = useState<{ key: string; p: ProgrammeRow; target: PlaybackTarget } | null>(null);
   const [status, setStatus] = useState<TvVideoStatus | null>(null);
   const [exoErr, setExoErr] = useState<string | null>(null);
@@ -329,6 +341,24 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     setToast(msg);
     setTimeout(() => setToast((t) => (t === msg ? null : t)), 2500);
   };
+  /** Multivista: se abre con este canal en el primer cuadro. */
+  const openMulti = (c: ChannelItem) => {
+    setLayer('none');
+    nav.multi(c);
+  };
+
+  /** Grabar lo que pasa ahora en el canal (hasta que acabe el programa) o detener la grabación. */
+  const recToggle = async (c: ChannelItem, p: ProgrammeRow | null) => {
+    if (!recSupported()) return flash('Esta versión no puede grabar; actualiza la app');
+    if (recLive.has(c.key)) {
+      const db = (await listRecs()).find((r) => r.channel_key === c.key && r.status === 'recording');
+      if (db) await stopRec(db.id);
+      return flash('Grabación detenida; está en Grabaciones');
+    }
+    const r = await recordNow(c, p ? { title: p.title, end: p.end } : null);
+    flash(r.ok ? `Grabando ${p?.title ?? c.name}. Queda en Grabaciones` : (r.reason ?? 'No se pudo grabar'));
+  };
+
   // Bloquear necesita que exista el PIN de control parental (Ajustes). Quitar el bloqueo solo se puede
   // ver si ya se escribió el PIN (si no, lo bloqueado ni aparece).
   const toggleLock = async (kind: 'group' | 'channel', id: string) => {
@@ -468,11 +498,18 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   const onProg = async (c: ChannelItem, p: ProgrammeRow) => {
     const t = Date.now();
     if (p.start > t) {
+      // OK en un programa que no ha empezado: nada → aviso → grabar → nada.
       const id = reminderId(c.key, p.start);
-      if (remKeys.has(id)) {
+      if (recSet.has(`${c.key}@${p.start}`)) {
+        await cancelRecAt(c.key, p.start).catch(() => {});
+        flash('Grabación quitada');
+      } else if (remKeys.has(id)) {
         await removeReminder(id).catch(() => {});
         setRemKeys((k) => new Set([...k].filter((x) => x !== id)));
-        flash('Recordatorio quitado');
+        if (recSupported()) {
+          const r = await scheduleRec(c, p);
+          flash(r.ok ? `Se grabará: ${p.title} (deja T-Max abierta)` : (r.reason ?? 'No se pudo programar'));
+        } else flash('Recordatorio quitado');
       } else {
         await addReminder(c, p).catch(() => {});
         setRemKeys((k) => new Set([...k, id]));
@@ -793,6 +830,8 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
           { label: `Motor: ${ENGINE_SHORT[prefs.engine]}`, run: () => void setTvPref('engine', cycle(['auto', 'exo', 'mpv'] as const, prefs.engine)) },
           { label: `Buffer: ${BUFFER_LABEL[prefs.buffer]}`, run: () => void setTvPref('buffer', cycle(['none', 'low', 'mid', 'high'] as const, prefs.buffer)) },
           { label: sleepLabel(), run: () => cycleSleep() },
+          { label: recLive.has(c.key) ? '⏺ Grabando · detener' : '⏺ Grabar', run: () => void recToggle(c, cur ?? null) },
+          { label: 'Multivista', run: () => openMulti(c) },
           { label: 'Reproductor externo', run: () => void external(c) },
           { label: 'Detalle', run: () => setLayer('details') },
           { label: 'Volver a la guía', run: () => exitFull() },
@@ -801,6 +840,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
           { label: 'Ver en pantalla completa', run: () => { const i = channels.findIndex((x) => x.key === c.key); if (i >= 0) play(channels, i, group?.id ?? null); enterFull(); } },
           { label: isFav(c) ? '★ Quitar de Favoritos' : '☆ Agregar a Favoritos', run: () => void toggleFav(c).then(() => setGuideMenu(null)) },
           { label: 'Programación (→)', run: () => void openProgs(c) },
+          { label: recLive.has(c.key) ? '⏺ Detener grabación' : '⏺ Grabar ahora', run: () => { setGuideMenu(null); void recToggle(c, nowOf(progs.get(c.key) ?? extra.get(c.key) ?? []) ?? null); } },
           { label: 'Mover arriba', run: () => void moveChannel(c, -1) },
           { label: 'Mover abajo', run: () => void moveChannel(c, 1) },
           { label: 'Ocultar canal', run: () => void hideChannel(c) },
@@ -912,7 +952,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
       {/* ===== Video: el mismo en la vista previa y en pantalla completa ===== */}
       {channel && prefs && (
         <View style={full ? StyleSheet.absoluteFill : [styles.previewVideo, previewRect]} pointerEvents="none">
-          <TvVideo ref={video} channel={channel} engine={prefs.engine} buffer={prefs.buffer} audioLang={prefs.audioLang} subLang={prefs.subLang} style={StyleSheet.absoluteFill} override={catchup?.target ?? null}
+          <TvVideo ref={video} channel={channel} engine={prefs.engine} buffer={prefs.buffer} audioLang={prefs.audioLang} subLang={prefs.subLang} afr={prefs.afr === 'on' && full} style={StyleSheet.absoluteFill} override={catchup?.target ?? null}
             onStatus={(s) => { setStatus(s); if (s.exoError) setExoErr(s.exoError); }} />
           {status && (status.state === 'loading' || status.state === 'error') && (
             <View style={styles.center}>
@@ -1097,6 +1137,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
                         {liveP ? <T kind="caption" weight="bold" color={f ? colors.onAccent : colors.live}>AHORA</T> : null}
                         {cu ? <T kind="caption" weight="bold" color={f ? colors.onAccent : colors.accent}>VER</T> : null}
                         {rem ? <T kind="caption" weight="bold" color={f ? colors.onAccent : colors.accent}>AVISO</T> : null}
+                        {recSet.has(`${progCh.key}@${p.start}`) ? <T kind="caption" weight="bold" color={f ? colors.onAccent : colors.live}>⏺ GRABAR</T> : null}
                       </>
                     )}
                   </Pressable>

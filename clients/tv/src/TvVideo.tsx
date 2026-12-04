@@ -11,6 +11,7 @@ import { resolvePlayback, swapStreamExt, type PlaybackTarget } from '@shared/dat
 import type { ChannelItem } from '@shared/data/queries';
 import Video, { type VideoHandle } from '@shared/ui/Video';
 
+import { exoFps, setFrameRate } from './afr';
 import { applyExoLangs, mpvLangProps } from './lang';
 import { exoBuffer, mpvBuffer, type AudioLang, type BufferLevel, type Engine, type SubLang } from './tvPrefs';
 
@@ -46,6 +47,10 @@ interface Props {
   /** Idioma que se elige solo al abrir (Ajustes → Idioma). */
   audioLang?: AudioLang;
   subLang?: SubLang;
+  /** Sin sonido (multivista: solo suena el cuadro elegido). */
+  muted?: boolean;
+  /** Cuadros automáticos: cambiar la frecuencia de la pantalla a la del video (solo pantalla completa). */
+  afr?: boolean;
 }
 
 /** ¿Este canal tiene otro formato que probar (.ts ↔ .m3u8)? */
@@ -76,7 +81,7 @@ function exoInfo(p: VideoPlayer, format: string): string {
   return parts.join(' · ');
 }
 
-const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, engine: chosen, buffer, style, onStatus, override, audioLang = 'auto', subLang = 'off' }, ref) {
+const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, engine: chosen, buffer, style, onStatus, override, audioLang = 'auto', subLang = 'off', muted = false, afr = false }, ref) {
   const engine: Engine = override ? 'exo' : chosen;
   // Motor activo para ESTE canal (en automático puede pasar de exo a mpv).
   const [active, setActive] = useState<'exo' | 'mpv'>(engine === 'mpv' ? 'mpv' : 'exo');
@@ -101,6 +106,29 @@ const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, eng
   useEffect(() => {
     player.bufferOptions = exoBuffer(buffer);
   }, [buffer, player]);
+
+  useEffect(() => {
+    player.muted = muted;
+  }, [muted, player]);
+
+  // Cuadros automáticos (solo con ExoPlayer, que informa los cuadros por segundo del video).
+  const afrOwner = useRef({});
+  useEffect(() => {
+    if (!afr || active !== 'exo') {
+      setFrameRate(afrOwner.current, 0);
+      return;
+    }
+    const apply = () => {
+      const f = exoFps(player);
+      if (f) setFrameRate(afrOwner.current, f);
+    };
+    apply();
+    const sub = player.addListener('videoTrackChange', apply);
+    return () => {
+      sub.remove();
+      setFrameRate(afrOwner.current, 0);
+    };
+  }, [afr, active, player]);
 
   // Canal o motor elegido cambian → volver a empezar por el motor preferido.
   useEffect(() => {
@@ -248,6 +276,7 @@ const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, eng
           ref={mpv}
           channel={channel}
           bare
+          muted={muted}
           style={StyleSheet.absoluteFill}
           onState={(s) => (mpvPaused.current = s === 'paused', statusRef.current?.({ engine: 'mpv', state: s === 'playing' ? 'playing' : s === 'paused' ? 'paused' : 'loading', info: 'mpv' }))}
           onStarted={(_ms, format) => statusRef.current?.({ engine: 'mpv', state: 'playing', info: `mpv · ${format.toUpperCase()}` })}

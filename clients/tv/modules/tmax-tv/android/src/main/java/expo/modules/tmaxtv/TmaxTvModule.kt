@@ -149,6 +149,79 @@ class TmaxTvModule : Module() {
     Function("stopServer") { stopServer() }
 
     Function("setCapture") { mode: Int -> TmaxKeys.capture = mode }
+
+    // ---- Cuadros automáticos (AFR): la pantalla cambia a la frecuencia del video (24/25/30/50/60 Hz) ----
+    Function("displayModes") {
+      val act = appContext.currentActivity ?: return@Function emptyList<String>()
+      @Suppress("DEPRECATION")
+      val d = act.windowManager.defaultDisplay
+      d.supportedModes.map { "${it.physicalWidth}x${it.physicalHeight}@${"%.3f".format(it.refreshRate)}" }
+    }
+
+    Function("setFrameRate") { fps: Double ->
+      val act = appContext.currentActivity ?: return@Function false
+      act.runOnUiThread {
+        try {
+          @Suppress("DEPRECATION")
+          val d = act.windowManager.defaultDisplay
+          val cur = d.mode
+          val lp = act.window.attributes
+          var target = 0
+          if (fps > 1) {
+            // Misma resolución; frecuencia que sea múltiplo exacto de los cuadros del video (24→24/48/120…).
+            var bestK = Int.MAX_VALUE
+            for (m in d.supportedModes) {
+              if (m.physicalWidth != cur.physicalWidth || m.physicalHeight != cur.physicalHeight) continue
+              val ratio = m.refreshRate / fps
+              val k = Math.round(ratio).toInt()
+              if (k < 1 || Math.abs(ratio - k) > 0.01) continue
+              if (k < bestK) {
+                bestK = k
+                target = m.modeId
+              }
+            }
+          }
+          if (lp.preferredDisplayModeId != target) {
+            lp.preferredDisplayModeId = target
+            act.window.attributes = lp
+          }
+        } catch (e: Exception) {
+          Log.w("TmaxTv", "AFR: ${e.message}")
+        }
+      }
+      true
+    }
+
+    // ---- Grabaciones ----
+    /** Carpetas donde se puede grabar: la memoria de la TV y cada memoria USB conectada. */
+    Function("recStorages") {
+      val ctx = appContext.reactContext ?: return@Function emptyList<Map<String, Any>>()
+      ctx.getExternalFilesDirs("grabaciones").filterNotNull().map { dir ->
+        dir.mkdirs()
+        mapOf(
+          "path" to dir.absolutePath,
+          "removable" to (try { android.os.Environment.isExternalStorageRemovable(dir) } catch (_: Exception) { false }),
+          "free" to dir.usableSpace.toDouble(),
+          "total" to dir.totalSpace.toDouble(),
+        )
+      }
+    }
+
+    Function("recStart") { id: String, url: String, headers: Map<String, String>, path: String -> TmaxRecorder.start(id, url, headers, path) }
+
+    Function("recStop") { id: String -> TmaxRecorder.stop(id) }
+
+    Function("recInfo") { id: String -> TmaxRecorder.info(id) }
+
+    Function("recForget") { id: String -> TmaxRecorder.forget(id) }
+
+    Function("deleteFile") { path: String ->
+      val ctx = appContext.reactContext ?: return@Function false
+      // Solo archivos dentro de las carpetas de grabaciones de la app.
+      val f = File(path).canonicalFile
+      val ok = ctx.getExternalFilesDirs("grabaciones").filterNotNull().any { f.path.startsWith(it.canonicalPath + File.separator) }
+      ok && f.delete()
+    }
   }
 
   private val readers = ConcurrentHashMap<Int, Reader>()

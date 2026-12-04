@@ -14,12 +14,14 @@ import { T } from '@shared/ui/kit';
 
 import { makeHold, setCapture, useRemote } from './remote';
 import { resolveVod } from './stalkerVod';
+import { exoFps, setFrameRate } from './afr';
 import { applyExoLangs } from './lang';
 import { cycleSleep, sleepLabel } from './sleep';
 import { exoBuffer, loadTvPrefs } from './tvPrefs';
 
 /** label puede ser una función para que el botón muestre el valor nuevo sin cerrar las opciones. */
 type Opt = { label: string | (() => string); run: () => void; on?: boolean };
+const afrOwner = {};
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 const optLabel = (o: Opt) => (typeof o.label === 'function' ? o.label() : o.label);
 
@@ -128,6 +130,14 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
     const pickLangs = () => {
       void loadTvPrefs().then((p) => applyExoLangs(player, p.audioLang, p.subLang)).catch(() => {});
     };
+    // Cuadros automáticos (Ajustes → Reproducción).
+    const afrApply = () => {
+      void loadTvPrefs().then((p) => {
+        const f = exoFps(player);
+        if (p.afr === 'on' && f) setFrameRate(afrOwner, f);
+      }).catch(() => {});
+    };
+    const s7 = player.addListener('videoTrackChange', afrApply);
     const s5 = player.addListener('availableAudioTracksChange', pickLangs);
     const s6 = player.addListener('availableSubtitleTracksChange', pickLangs);
     const s4 = player.addListener('playToEnd', () => {
@@ -142,6 +152,8 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
       s4.remove();
       s5.remove();
       s6.remove();
+      s7.remove();
+      setFrameRate(afrOwner, 0);
     };
   }, [player, index]); // eslint-disable-line react-hooks/exhaustive-deps
 
