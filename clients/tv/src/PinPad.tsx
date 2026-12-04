@@ -4,6 +4,7 @@ import { BackHandler, Pressable, StyleSheet, View } from 'react-native';
 
 import { T } from '@shared/ui/kit';
 import { colors } from '@shared/theme';
+import { FocusTrap } from './ui';
 
 interface Props {
   title: string;
@@ -50,7 +51,7 @@ export default function PinPad({ title, hint, onSubmit, onCancel }: Props) {
 
   return (
     <View style={styles.back}>
-      <View style={styles.box}>
+      <FocusTrap style={styles.box}>
         <T kind="title" weight="bold">{title}</T>
         {hint ? <T kind="caption" color={colors.textSecondary} style={{ textAlign: 'center' }}>{hint}</T> : null}
         <View style={styles.dots}>
@@ -70,7 +71,7 @@ export default function PinPad({ title, hint, onSubmit, onCancel }: Props) {
             </Pressable>
           ))}
         </View>
-      </View>
+      </FocusTrap>
     </View>
   );
 }

@@ -42,6 +42,7 @@ import { recTick } from './src/tvRec';
 import ProfilePicker from './src/ProfilePicker';
 import { listProfiles, loadCurrentProfile, onProfile, switchProfile, type Profile } from './src/profiles';
 import { Pressable } from 'react-native';
+import { FocusTrap } from './src/ui';
 
 export { TV_VERSION };
 
@@ -485,7 +486,7 @@ export default function App() {
       )}
       {alarm && (
         <View style={styles.dialogWrap}>
-          <View style={styles.dialog}>
+          <FocusTrap style={styles.dialog}>
             <Text style={{ color: colors.accent, fontSize: 14, fontFamily: 'Manrope_700Bold' }}>RECORDATORIO</Text>
             <Text style={{ color: colors.text, fontSize: 20, fontFamily: 'Manrope_700Bold' }}>{alarm.title}</Text>
             <Text style={{ color: colors.textSecondary, fontSize: 14, fontFamily: 'Manrope_500Medium' }}>
@@ -499,12 +500,12 @@ export default function App() {
                 {({ focused }) => <Text style={{ color: focused ? colors.onAccent : colors.text, fontSize: 14, fontFamily: 'Manrope_700Bold' }}>Cerrar</Text>}
               </Pressable>
             </View>
-          </View>
+          </FocusTrap>
         </View>
       )}
       {update && (
         <View style={styles.dialogWrap}>
-          <View style={styles.dialog}>
+          <FocusTrap style={styles.dialog}>
             <Text style={{ color: colors.text, fontSize: 20, fontFamily: 'Manrope_700Bold' }}>Hay una versión nueva de T-Max TV</Text>
             <Text style={{ color: colors.textSecondary, fontSize: 14, fontFamily: 'Manrope_500Medium' }}>
               Tienes la {TV_VERSION}; ya salió la {update.version}{update.date ? ` (${update.date})` : ''}. Se descarga aquí mismo y Android te pide confirmar la instalación. La primera vez te pedirá permitir que T-Max TV instale apps.
@@ -521,7 +522,7 @@ export default function App() {
                 </Pressable>
               </View>
             )}
-          </View>
+          </FocusTrap>
         </View>
       )}
       {picking && !pinAsk && <ProfilePicker profiles={profiles} current={profile.id} onPick={(p) => void pickProfile(p)} />}

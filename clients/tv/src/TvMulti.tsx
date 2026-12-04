@@ -11,6 +11,7 @@ import { T } from '@shared/ui/kit';
 import { visibleChannels, visibleGroups } from './parental';
 import { setCapture } from './remote';
 import TvVideo, { type TvVideoStatus } from './TvVideo';
+import { FocusTrap } from './ui';
 
 type Layout = 2 | 4;
 
@@ -101,7 +102,7 @@ export default function TvMulti({ initial, onExit, onFull }: { initial: ChannelI
       </View>
 
       {picker && (
-        <View style={[styles.picker, { height: H }]}>
+        <FocusTrap style={[styles.picker, { height: H }]}>
           <T kind="title" weight="bold">{picker.group ? picker.group.name : `Cuadro ${picker.slot + 1}: elige un grupo`}</T>
           {picker.group ? (
             <FlatList
@@ -128,7 +129,7 @@ export default function TvMulti({ initial, onExit, onFull }: { initial: ChannelI
               )}
             />
           )}
-        </View>
+        </FocusTrap>
       )}
     </View>
   );

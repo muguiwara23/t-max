@@ -318,7 +318,7 @@ export function MovieDetail({ item, onPlay, onChanged }: { item: VodItem; onPlay
       <View style={{ flex: 1, gap: 8 }}>
         <T kind="display" weight="bold" lines={2}>{title}</T>
         {meta ? <T kind="label" color={colors.textSecondary}>{meta}</T> : null}
-        <View style={{ flexDirection: 'row', gap: 10, marginVertical: 6 }}>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginVertical: 6 }}>
           {resume !== null ? (
             <>
               <Btn first label={`Continuar (${clock(resume)})`} onPress={() => start(resume)} primary />
@@ -328,7 +328,7 @@ export function MovieDetail({ item, onPlay, onChanged }: { item: VodItem; onPlay
             <Btn first label="Reproducir" onPress={() => start(null)} primary />
           )}
           <Btn label={fav ? '★ En Favoritos' : '☆ Favorito'} onPress={() => { void toggleVodFavorite({ key: item.key, kind: 'movie', title, poster }, !fav).then(onChanged); setFav(!fav); }} />
-          {resume !== null ? <Btn label="Quitar de Continuar viendo" onPress={() => { void forgetProgress([item.key]).then(onChanged); setU(null); }} /> : null}
+          {resume !== null ? <Btn label="Quitar de Continuar" onPress={() => { void forgetProgress([item.key]).then(onChanged); setU(null); }} /> : null}
         </View>
         {d?.synopsis ? <T kind="body" color={colors.textSecondary} lines={7}>{d.synopsis}</T> : null}
         {d?.director ? <T kind="caption" color={colors.textTertiary} lines={1}>Dirección: {d.director}</T> : null}
@@ -394,11 +394,11 @@ export function SeriesDetail({ item, onPlay, onChanged }: { item: VodItem; onPla
       <View style={{ flex: 1, gap: 8 }}>
         <T kind="display" weight="bold" lines={1}>{title}</T>
         {d?.summary.synopsis ? <T kind="label" color={colors.textSecondary} lines={3}>{d.summary.synopsis}</T> : null}
-        <View style={{ flexDirection: 'row', gap: 10, marginVertical: 4 }}>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginVertical: 4 }}>
           {cont ? <Btn first primary label={`${cont.resume ? 'Continuar' : 'Ver'} ${episodeLabel(cont.episode)}`} onPress={() => playEp(cont.episode)} /> : null}
           <Btn first={!cont} label={fav ? '★ En Favoritos' : '☆ Favorito'} onPress={() => { void toggleVodFavorite({ key: item.key, kind: 'series', title, poster }, !fav).then(onChanged); setFav(!fav); }} />
           {cont ? (
-            <Btn label="Quitar de Continuar viendo" onPress={() => {
+            <Btn label="Quitar de Continuar" onPress={() => {
               void forgetSeriesProgress(item.key)
                 .then(() => userVodFor(episodes.map(keyOf)).then(setProgress))
                 .then(onChanged)

@@ -1,5 +1,5 @@
 // Piezas de interfaz de T-Max TV.
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, TVFocusGuideView, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { colors, radius } from '@shared/theme';
 import Icon, { type IconName } from '@shared/ui/Icon';
@@ -70,3 +70,15 @@ const styles = StyleSheet.create({
   rail: { width: 36, height: 36, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
   railOn: { backgroundColor: colors.raised },
 });
+
+/**
+ * Encierra el foco: mientras este bloque está en pantalla, las flechas no pueden sacar la selección
+ * de él (se usa en menús, paneles y diálogos para que no se "escape" a lo que está detrás).
+ */
+export function FocusTrap({ style, children }: { style?: StyleProp<ViewStyle>; children: React.ReactNode }) {
+  return (
+    <TVFocusGuideView autoFocus trapFocusUp trapFocusDown trapFocusLeft trapFocusRight style={style}>
+      {children}
+    </TVFocusGuideView>
+  );
+}

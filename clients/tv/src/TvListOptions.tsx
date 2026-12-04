@@ -12,6 +12,7 @@ import { T } from '@shared/ui/kit';
 
 import { checkParentalPin, isLocked, onLocks, parentalPin, setLocked } from './parental';
 import type { AskPin } from './TvFamily';
+import { FocusTrap } from './ui';
 import { applyCats, CAT_MODE_LABEL, getCatMode, getListPrefs, saveCatOrder, setCatHidden, setCatMode, setListPrefs, type CatMode, type ListPrefs } from './listPrefs';
 import { stalkerCategories } from './stalkerVod';
 
@@ -186,7 +187,7 @@ export default function TvListOptions({ source, onClose, onChanged, onRefresh, a
   const title = page === 'main' ? source.name : page === 'groups' ? 'Manejar grupos' : page === 'conn' ? 'Datos de conexión' : `Grupos · ${KIND_LABEL[page]}`;
 
   return (
-    <View style={[styles.panel, { height: H }]}>
+    <FocusTrap style={[styles.panel, { height: H }]}>
       <T kind="title" weight="bold" lines={1}>{title}</T>
       <T kind="caption" color={colors.textSecondary} style={{ marginBottom: 8 }}>{source.type.toUpperCase()} · Atrás = {page === 'main' ? 'cerrar' : 'regresar'}</T>
       {msg ? <T kind="caption" weight="bold" color={colors.accent} style={{ marginBottom: 6 }}>{msg}</T> : null}
@@ -282,7 +283,7 @@ export default function TvListOptions({ source, onClose, onChanged, onRefresh, a
           <Chip label="Guardar y actualizar" onPress={() => void saveConn()} />
         </ScrollView>
       )}
-    </View>
+    </FocusTrap>
   );
 }
 

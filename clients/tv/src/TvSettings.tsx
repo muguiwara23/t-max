@@ -15,6 +15,7 @@ import { displayModes } from './afr';
 import PinPad from './PinPad';
 import TvFamily from './TvFamily';
 import TvListOptions from './TvListOptions';
+import { FocusTrap } from './ui';
 import { afterRefresh } from './listPrefs';
 import { clearCache, compactData, storageInfo, type StorageInfo } from './storage';
 import { ACCENT_HEX, ACCENT_LABEL, AHEAD_LABEL, AUDIO_LABEL, AUTO_LABEL, BACK_LABEL, BUFFER_LABEL, ENGINE_LABEL, REMIND_LABEL, SORT_LABEL, SUB_LABEL, loadTvPrefs, onTvPrefs, options, setTvPref, type TvPrefs } from './tvPrefs';
@@ -106,7 +107,8 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
 
   return (
     <View style={{ flex: 1 }}>
-    <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.wrap}>
+    {/* Con un panel abierto, los ajustes de atrás se esconden: así el foco no se escapa ni se encima nada. */}
+    <ScrollView style={[{ flex: 1 }, (showHiddenC || optFor || pad) && { display: 'none' }]} contentContainerStyle={styles.wrap}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
         <T kind="display" weight="bold" style={{ flex: 1 }}>Ajustes</T>
         <Opt label="← Volver" onPress={onBack} />
@@ -280,7 +282,7 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
       </View>
     </ScrollView>
     {showHiddenC && (
-      <View style={styles.side}>
+      <FocusTrap style={styles.side}>
         <T kind="title" weight="bold">Canales ocultos</T>
         <T kind="caption" color={colors.textSecondary} style={{ marginBottom: 8 }}>OK = volver a mostrar · Atrás = cerrar</T>
         <FlatList
@@ -294,7 +296,7 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
             </Pressable>
           )}
         />
-      </View>
+      </FocusTrap>
     )}
     {optFor && (
       <TvListOptions

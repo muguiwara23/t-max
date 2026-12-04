@@ -18,6 +18,7 @@ import { exoFps, setFrameRate } from './afr';
 import { applyExoLangs } from './lang';
 import { cycleSleep, sleepLabel } from './sleep';
 import { exoBuffer, loadTvPrefs } from './tvPrefs';
+import { FocusTrap } from './ui';
 
 /** label puede ser una función para que el botón muestre el valor nuevo sin cerrar las opciones. */
 type Opt = { label: string | (() => string); run: () => void; on?: boolean };
@@ -284,7 +285,7 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
         </View>
       )}
       {opts && (
-        <View style={styles.optBar}>
+        <FocusTrap style={styles.optBar}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.optRow}>
             <T kind="caption" weight="bold" color={colors.textSecondary} style={{ marginRight: 4 }}>{opts.title.toUpperCase()}</T>
             {opts.items.map((o, i) => (
@@ -293,7 +294,7 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
               </Pressable>
             ))}
           </ScrollView>
-        </View>
+        </FocusTrap>
       )}
     </View>
   );

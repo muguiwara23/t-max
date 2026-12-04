@@ -7,6 +7,16 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (1.3.1)
+
+- **Foco encerrado en menús y paneles** (`FocusTrap` en `src/ui.tsx`, con `TVFocusGuideView` y `trapFocus*`): menú del
+  canal y del grupo, Programación, listas de pantalla completa, barra de opciones del video, Opciones de la lista,
+  canales ocultos, teclado de PIN, diálogos y selector de multivista. Las flechas ya no sacan la selección del panel.
+- En Ajustes, al abrir un panel se esconde lo de atrás (no se encima nada).
+- Menú de pantalla completa más corto: sin Buffer (está en Ajustes), Detalle (→) ni Volver a la guía (Atrás).
+- Botones de la ficha de película/serie pasan a otra línea si no caben; claves estables en los menús (el foco no salta
+  cuando cambia el texto de un botón).
+
 ## Estado (1.3.0)
 
 - **Cuadros automáticos (AFR)** (Ajustes; `src/afr.ts`, `setFrameRate` nativo): en pantalla completa con ExoPlayer se

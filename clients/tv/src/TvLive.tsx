@@ -32,7 +32,7 @@ import { canCatchup, catchupTarget } from './catchup';
 import { cachedStalkerEpg, stalkerEpg } from './stalkerEpg';
 import { lastKey, makeHold, setCapture, useRemote, type RemoteEvent } from './remote';
 import { TV } from './tvTheme';
-import { TvRail, type Nav } from './ui';
+import { FocusTrap, TvRail, type Nav } from './ui';
 import TvVideo, { type Track, type TvVideoHandle, type TvVideoStatus } from './TvVideo';
 import { isLocked, onLocks, parentalPin, setLocked, visibleChannels, visibleGroups } from './parental';
 import { cancelRecAt, listRecs, onRecs, recKeys, recordNow, recordingNow, recSupported, scheduleRec, stopRec } from './tvRec';
@@ -828,13 +828,10 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
           { label: 'Audio', run: () => void openTracks('audio') },
           { label: 'Subtítulos', run: () => void openTracks('subs') },
           { label: `Motor: ${ENGINE_SHORT[prefs.engine]}`, run: () => void setTvPref('engine', cycle(['auto', 'exo', 'mpv'] as const, prefs.engine)) },
-          { label: `Buffer: ${BUFFER_LABEL[prefs.buffer]}`, run: () => void setTvPref('buffer', cycle(['none', 'low', 'mid', 'high'] as const, prefs.buffer)) },
           { label: sleepLabel(), run: () => cycleSleep() },
           { label: recLive.has(c.key) ? '⏺ Grabando · detener' : '⏺ Grabar', run: () => void recToggle(c, cur ?? null) },
           { label: 'Multivista', run: () => openMulti(c) },
           { label: 'Reproductor externo', run: () => void external(c) },
-          { label: 'Detalle', run: () => setLayer('details') },
-          { label: 'Volver a la guía', run: () => exitFull() },
         ]
       : [
           { label: 'Ver en pantalla completa', run: () => { const i = channels.findIndex((x) => x.key === c.key); if (i >= 0) play(channels, i, group?.id ?? null); enterFull(); } },
@@ -1001,7 +998,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
 
       {/* Ajustes del canal: una sola línea abajo, se recorre con ← → */}
       {full && channel && (layer === 'menu' || (layer === 'tracks' && tracks)) && (
-        <View style={styles.optBar}>
+        <FocusTrap style={styles.optBar}>
           {layer === 'tracks' && tracks ? (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.optRow}>
               <T kind="caption" weight="bold" color={colors.textSecondary} style={{ marginRight: 4 }}>{tracks.kind === 'audio' ? 'AUDIO' : 'SUBTÍTULOS'}</T>
@@ -1017,7 +1014,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
               {menuItems(channel, true).map((m, i) => <OptChip key={i} label={m.label} run={m.run} first={i === 0} />)}
             </ScrollView>
           )}
-        </View>
+        </FocusTrap>
       )}
 
       {full && channel && layer === 'details' && (
@@ -1042,7 +1039,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
       )}
 
       {full && (layer === 'list' || layer === 'groups') && (
-        <View style={styles.side}>
+        <FocusTrap style={styles.side}>
           {layer === 'groups' && (
             <View style={[styles.col, { width: 210 }]}>
               <T kind="caption" weight="bold" color={colors.textSecondary} style={styles.colHead}>GRUPOS</T>
@@ -1098,12 +1095,12 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
               }}
             />
           </View>
-        </View>
+        </FocusTrap>
       )}
 
       {/* ===== Menú del canal en la guía ===== */}
       {!full && progCh && (
-        <View style={[styles.leftPanel, { bottom: 18, width: 380 }]}>
+        <FocusTrap style={[styles.leftPanel, { bottom: 18, width: 380 }]}>
           <T kind="body" weight="bold" lines={1}>{progCh.number ?? ''}  {progCh.name}</T>
           <T kind="caption" color={colors.textSecondary} style={{ marginBottom: 6 }}>
             OK: ahora = ver · después = recordatorio{progCh.catchup_days > 0 && progCh.source_type === 'xtream' ? ` · antes = ver programa pasado (${progCh.catchup_days} días)` : ''}
@@ -1145,24 +1142,24 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
               }}
             />
           )}
-        </View>
+        </FocusTrap>
       )}
 
       {!full && groupMenu && (
-        <View style={styles.leftPanel}>
+        <FocusTrap style={styles.leftPanel}>
           <T kind="body" weight="bold" lines={2} style={{ marginBottom: 6 }}>Grupo: {groupMenu.name}</T>
           <MenuRow first label="Mover arriba" run={() => void moveGroup(groupMenu, -1)} />
           <MenuRow label="Mover abajo" run={() => void moveGroup(groupMenu, 1)} />
           <MenuRow label="Ocultar grupo" run={() => void hideGroup(groupMenu)} />
           <MenuRow label={isLocked('group', groupMenu.id) ? 'Quitar bloqueo' : 'Bloquear con PIN'} run={() => void toggleLock('group', groupMenu.id)} />
-        </View>
+        </FocusTrap>
       )}
 
       {!full && guideMenu && (
-        <View style={styles.leftPanel}>
+        <FocusTrap style={styles.leftPanel}>
           <T kind="body" weight="bold" lines={2} style={{ marginBottom: 6 }}>{guideMenu.name}</T>
-          {menuItems(guideMenu, false).map((m, i) => <MenuRow key={m.label} label={m.label} run={m.run} first={i === 0} />)}
-        </View>
+          {menuItems(guideMenu, false).map((m, i) => <MenuRow key={i} label={m.label} run={m.run} first={i === 0} />)}
+        </FocusTrap>
       )}
 
       {num ? <View style={styles.num} pointerEvents="none"><T kind="display" weight="bold">{num}</T></View> : null}
