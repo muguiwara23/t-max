@@ -123,7 +123,12 @@ export async function replaceVodContent(sourceId: string, categories: VodCategor
     await db.runAsync('DELETE FROM vod_categories WHERE source_id = ?', [sourceId]);
     await db.runAsync('DELETE FROM vod_items WHERE source_id = ?', [sourceId]);
     await insertMany(db, 'vod_categories', ['id', 'source_id', 'kind', 'source_category_id', 'name', 'sort'], categories);
-    await insertMany(db, 'vod_items', ['key', 'source_id', 'kind', 'source_item_id', 'category_id', 'title', 'poster', 'rating', 'year', 'ext', 'sort'], items);
+    await insertMany(
+      db,
+      'vod_items',
+      ['key', 'source_id', 'kind', 'source_item_id', 'category_id', 'title', 'poster', 'rating', 'year', 'ext', 'sort', 'extra'],
+      items.map((x) => ({ ...x, extra: x.extra ?? null })),
+    );
   });
 }
 

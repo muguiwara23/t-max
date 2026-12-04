@@ -524,6 +524,19 @@ export class StalkerClient {
     return parseStalkerVodPage(res, this.cfg.portalUrl);
   }
 
+  /**
+   * Buscar en el catálogo del portal (títulos que no se han abierto). Primero sin categoría; algunos
+   * portales solo responden con la categoría "todas" (`*`), así que se reintenta con ella.
+   */
+  async vodSearch(module: StalkerVodModule, text: string, page = 1): Promise<StalkerVodPage> {
+    const first = parseStalkerVodPage(await this.call({ type: module, action: 'get_ordered_list', search: text, sortby: 'added', p: String(page) }), this.cfg.portalUrl);
+    if (first.items.length) return first;
+    return parseStalkerVodPage(
+      await this.call({ type: module, action: 'get_ordered_list', search: text, category: '*', genre: '*', sortby: 'added', p: String(page) }),
+      this.cfg.portalUrl,
+    );
+  }
+
   /** Temporadas de una serie, cada una con sus episodios. */
   async vodSeasons(module: StalkerVodModule, movieId: string): Promise<StalkerSeason[]> {
     const seasons = parseStalkerSeasons(await this.call({ type: module, action: 'get_ordered_list', movie_id: movieId, season_id: '0', episode_id: '0', p: '1' }));

@@ -6,6 +6,7 @@ import {
   XmltvParser,
   XtreamClient,
   redact,
+  splitM3u,
   type EpgChannel,
   type HttpClient,
   type Programme,
@@ -16,7 +17,7 @@ import { replaceSourceContent, replaceVodContent } from './db';
 import { logEvent } from './diag';
 import { mapM3u, mapProgrammes, mapProviderLive, resolveEpgIds, type ChannelRow } from './mapping';
 import { getSecrets, recordRefresh, sourceSettings, type Source } from './sources';
-import { mapVod } from './vod-mapping';
+import { mapM3uVod, mapVod } from './vod-mapping';
 import { stalkerFor } from './stalker-session';
 
 export type Progress = (msg: string) => void;
@@ -111,6 +112,8 @@ export async function refreshSource(source: Source, progress: Progress = () => {
     let epgUrl: string | null = null;
     let account: Source['account'] = null;
     let xclient: XtreamClient | null = null;
+    let m3uVod: ReturnType<typeof mapM3uVod> | null = null;
+    let m3uVodCounts: { movies: number; series: number } | null = null;
 
     if (source.type === 'xtream') {
       const client = new XtreamClient(http, {
@@ -138,7 +141,11 @@ export async function refreshSource(source: Source, progress: Progress = () => {
       }
       const parsed = parser.end();
       if (parsed.entries.length === 0) throw new AppError('PARSE_M3U_INVALID', 'La lista no tiene canales.');
-      ({ groups, channels } = mapM3u(source.id, parsed.entries));
+      // Películas y series que vengan en la lista se apartan de TV en vivo.
+      const split = splitM3u(parsed.entries);
+      m3uVod = mapM3uVod(source.id, split.movies, split.shows);
+      m3uVodCounts = { movies: split.movies.length, series: split.shows.length };
+      ({ groups, channels } = mapM3u(source.id, split.live));
       epgUrl = source.config.epgUrl || secrets.epgUrlSecret || parsed.header['x-tvg-url'] || parsed.header['url-tvg'] || null;
       if (epgUrl && epgUrl.includes(',')) epgUrl = epgUrl.split(',')[0]!.trim();
     } else {
@@ -167,9 +174,18 @@ export async function refreshSource(source: Source, progress: Progress = () => {
       }
     }
 
-    // Películas y series (solo Xtream por ahora). Si fallan, TV en vivo se guarda igual.
-    let vodCounts: { movies: number; series: number } | null = null;
+    // Películas y series (Xtream, y las que vienen dentro de una lista M3U). Si fallan, TV en vivo se guarda igual.
+    let vodCounts: { movies: number; series: number } | null = m3uVodCounts;
     let vodError: string | null = null;
+    if (m3uVod) {
+      try {
+        await replaceVodContent(source.id, m3uVod.categories, m3uVod.items);
+      } catch (e) {
+        result = 'partial';
+        vodCounts = null;
+        vodError = 'Películas/series: ' + redact(humanError(e), secretList);
+      }
+    }
     if (xclient) {
       try {
         progress('Descargando películas y series…');

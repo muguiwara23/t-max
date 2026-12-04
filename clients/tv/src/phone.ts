@@ -40,12 +40,69 @@ for(const a of document.querySelectorAll('.tabs a'))a.className=a.dataset.k==k?'
 <div data-t="xtream,m3u"><label>Guía XMLTV (opcional)</label><input name="epg" inputmode="url" autocapitalize="off" placeholder="Vacío = la que indique la fuente"></div>
 <label>PIN que se ve en la TV</label><input name="pin" inputmode="numeric" maxlength="4" required>
 <button>Guardar en la TV</button></form></div>
-<div class="card"><small>Para cambiar o borrar una fuente usa Ajustes en la TV.</small></div>
+<div class="card"><a href="/control" style="color:#D7F36A;font-weight:700">Usar el celular como control remoto →</a><br><br><small>Para cambiar o borrar una fuente usa Ajustes en la TV.</small></div>
 </main></body></html>`;
+
+// Control remoto desde el celular: cada botón manda una tecla a la TV (con el PIN, que el celular
+// recuerda en su navegador). "Escribir" manda texto al buscador de la TV.
+const REMOTE = `<!doctype html><html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no"><title>Control T-Max TV</title>
+<style>
+body{margin:0;background:#0A0B0D;color:#F4F5F7;font:16px -apple-system,Roboto,sans-serif;-webkit-user-select:none;user-select:none}
+main{max-width:420px;margin:auto;padding:16px}h1{color:#D7F36A;margin:6px 0;font-size:22px}
+.card{background:#14161A;border-radius:18px;padding:14px;margin:12px 0}
+.g{display:grid;gap:10px}.g3{grid-template-columns:repeat(3,1fr)}
+b,button{display:flex;align-items:center;justify-content:center;min-height:58px;border:0;border-radius:16px;background:#262A31;color:#F4F5F7;font-size:20px;font-weight:700;-webkit-tap-highlight-color:transparent}
+b:active,button:active{background:#3A3F48}.ok{background:#D7F36A;color:#0A0B0D;border-radius:50%;min-height:84px}
+.x{visibility:hidden}small{color:#8A9099}input{width:100%;box-sizing:border-box;padding:12px 14px;border-radius:12px;border:0;background:#262A31;color:#F4F5F7;font-size:17px}
+#st{min-height:20px;color:#A4AAB4;margin:6px 0}a{color:#D7F36A}
+</style></head><body><main>
+<h1>Control T-Max TV</h1><div id="st"></div>
+<div class="card" id="pinbox"><small>PIN que se ve en la TV (Ajustes → Configurar desde el celular)</small><br><br>
+<input id="pin" inputmode="numeric" maxlength="4" placeholder="PIN"></div>
+<div class="card"><div class="g g3">
+<b class="x"></b><b data-k="up">▲</b><b class="x"></b>
+<b data-k="left">◀</b><b data-k="ok" class="ok">OK</b><b data-k="right">▶</b>
+<b class="x"></b><b data-k="down">▼</b><b class="x"></b>
+</div></div>
+<div class="card"><div class="g g3">
+<b data-k="back">Atrás</b><b data-k="ok" data-h="1" style="font-size:15px">Mantener OK</b><b data-k="playPause">⏯</b>
+<b data-k="chUp">CH +</b><b data-k="info">Info</b><b data-k="chDown">CH −</b>
+</div></div>
+<div class="card"><div class="g g3">
+<b data-k="1">1</b><b data-k="2">2</b><b data-k="3">3</b><b data-k="4">4</b><b data-k="5">5</b><b data-k="6">6</b>
+<b data-k="7">7</b><b data-k="8">8</b><b data-k="9">9</b><b class="x"></b><b data-k="0">0</b><b class="x"></b>
+</div></div>
+<div class="card"><small>Buscar en la TV</small><br><br><input id="txt" placeholder="Canal, película o serie" autocapitalize="off">
+<button id="send" style="width:100%;margin-top:10px;font-size:17px">Buscar en la TV</button></div>
+<small><a href="/">← Agregar fuentes</a></small>
+<script>
+var pin=document.getElementById('pin'),st=document.getElementById('st');
+try{pin.value=localStorage.getItem('tmaxPin')||''}catch(e){}
+function say(m){st.textContent=m}
+function post(path,body){
+ if(!/^\\d{4}$/.test(pin.value)){say('Escribe el PIN de la TV');pin.focus();return}
+ try{localStorage.setItem('tmaxPin',pin.value)}catch(e){}
+ fetch(path,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'pin='+pin.value+'&'+body})
+ .then(function(r){return r.text()}).then(function(t){
+  if(t==='ok'){say('');return}
+  say(t==='pin'?'El PIN no coincide (cambia cada vez que se abre la app)':t==='lock'?'Demasiados intentos; espera un minuto':t==='app'?'Abre T-Max en la TV':'No se pudo');
+ }).catch(function(){say('Sin conexión con la TV')});
+}
+document.querySelectorAll('[data-k]').forEach(function(e){
+ e.addEventListener('click',function(){if(navigator.vibrate)navigator.vibrate(15);post('/key','k='+e.dataset.k+(e.dataset.h?'&hold=1':''))});
+});
+document.getElementById('send').onclick=function(){var v=document.getElementById('txt').value.trim();if(v)post('/text','text='+encodeURIComponent(v))};
+</script></main></body></html>`;
 
 export function startPhoneServer(pin: string): { ok: boolean; ip: string } {
   if (!TmaxTv) return { ok: false, ip: '' };
   const ok = TmaxTv.startServer(PHONE_PORT, pin, PAGE);
+  try {
+    TmaxTv.setRemotePage?.(REMOTE);
+  } catch {
+    // versión nativa anterior: sin control remoto
+  }
   return { ok, ip: TmaxTv.localIp() };
 }
 

@@ -4,19 +4,24 @@ import { useEffect, useRef, useState } from 'react';
 import { BackHandler, FlatList, Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { searchChannels, type ChannelItem } from '@shared/data/queries';
-import { vodHiddenSources } from './listPrefs';
 import { searchVod, type VodItem, type VodPlayRequest } from '@shared/data/vod';
 import { colors, font, radius } from '@shared/theme';
 import { T } from '@shared/ui/kit';
 import Poster, { TONES } from '@shared/ui/Poster';
 
+import { vodHiddenSources } from './listPrefs';
+import { stalkerSearch } from './stalkerVod';
 import { TV } from './tvTheme';
 import { MovieDetail, SeriesDetail } from './TvVod';
 import TvVodPlayer from './TvVodPlayer';
 import { TvRail, type Nav } from './ui';
 
-export default function TvSearch({ nav }: { nav: Nav }) {
-  const [q, setQ] = useState('');
+export default function TvSearch({ nav, initial }: { nav: Nav; initial?: { text: string; n: number } | null }) {
+  const [q, setQ] = useState(initial?.text ?? '');
+  // Texto que llega del control del celular mientras el buscador ya está abierto.
+  useEffect(() => {
+    if (initial) setQ(initial.text);
+  }, [initial?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   const [chs, setChs] = useState<ChannelItem[]>([]);
   const [movies, setMovies] = useState<VodItem[]>([]);
   const [series, setSeries] = useState<VodItem[]>([]);
@@ -35,6 +40,7 @@ export default function TvSearch({ nav }: { nav: Nav }) {
       return;
     }
     setBusy(true);
+    let alive = true;
     const timer = setTimeout(() => {
       Promise.all([
         searchChannels(t, null),
@@ -43,15 +49,28 @@ export default function TvSearch({ nav }: { nav: Nav }) {
         vodHiddenSources('movie'),
         vodHiddenSources('series'),
       ])
-        .then(([c, m, s, offM, offS]) => {
+        .then(async ([c, m, s, offM, offS]) => {
+          if (!alive) return;
+          const mm = m.filter((x) => !offM.has(x.source_id));
+          const ss = s.filter((x) => !offS.has(x.source_id));
           setChs(c.slice(0, 60));
-          setMovies(m.filter((x) => !offM.has(x.source_id)).slice(0, 60));
-          setSeries(s.filter((x) => !offS.has(x.source_id)).slice(0, 60));
+          setMovies(mm.slice(0, 60));
+          setSeries(ss.slice(0, 60));
+          // Después, el catálogo de los portales Stalker (títulos que nunca se han abierto).
+          if (t.length < 3 || /^\d+$/.test(t)) return;
+          const [pm, ps] = await Promise.all([stalkerSearch(t, 'movie', offM).catch(() => []), stalkerSearch(t, 'series', offS).catch(() => [])]);
+          if (!alive) return;
+          const add = (base: VodItem[], more: VodItem[]) => [...base, ...more.filter((x) => !base.some((b) => b.key === x.key))].slice(0, 80);
+          setMovies(add(mm, pm));
+          setSeries(add(ss, ps));
         })
         .catch(() => {})
-        .finally(() => setBusy(false));
+        .finally(() => alive && setBusy(false));
     }, 500);
-    return () => clearTimeout(timer);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
   }, [q]);
 
   useEffect(() => {
@@ -112,7 +131,7 @@ export default function TvSearch({ nav }: { nav: Nav }) {
             returnKeyType="search"
             style={styles.input}
           />
-          {busy ? <T kind="caption" color={colors.textSecondary}>Buscando…</T> : null}
+          {busy ? <T kind="caption" color={colors.textSecondary}>Buscando… (también en los portales Stalker)</T> : null}
           {none ? <T kind="label" color={colors.textSecondary}>No se encontró nada con «{q.trim()}».</T> : null}
           {q.trim().length < 2 ? <T kind="label" color={colors.textSecondary}>Escribe al menos 2 letras. Presiona OK en el cuadro para abrir el teclado.</T> : null}
           {chs.length > 0 && (

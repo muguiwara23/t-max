@@ -62,24 +62,32 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
     barTimer.current = setTimeout(() => setBar(false), 4000);
   };
 
-  // Cargar el elemento actual.
+  // Cargar el elemento actual. Si el servidor responde con error (p. ej. 500 porque todavía tiene
+  // abierta la conexión anterior), se pide un enlace nuevo y se reintenta hasta 2 veces, esperando un poco.
+  const tries = useRef(0);
+  const loadSeq = useRef(0);
+  const load = (resumeAt: number | null) => {
+    const seq = ++loadSeq.current;
+    resolveVod(item)
+      .then(async (t) => {
+        if (seq !== loadSeq.current) return;
+        setUrl(t.uri);
+        if (resumeAt && resumeAt > 5) startAt.current = resumeAt;
+        await player.replaceAsync({ uri: t.uri, headers: t.headers });
+        player.play();
+      })
+      .catch((e: unknown) => seq === loadSeq.current && setMsg(`No se pudo abrir: ${e instanceof Error ? e.message : String(e)}`));
+  };
   useEffect(() => {
-    let alive = true;
+    tries.current = 0;
     setMsg('Cargando…');
     setPos(0);
     setDur(0);
     live.current.pos = 0;
     live.current.dur = 0;
-    resolveVod(item)
-      .then(async (t) => {
-        if (!alive) return;
-        setUrl(t.uri);
-        await player.replaceAsync({ uri: t.uri, headers: t.headers });
-        player.play();
-      })
-      .catch((e: unknown) => alive && setMsg(`No se pudo abrir: ${e instanceof Error ? e.message : String(e)}`));
+    load(null);
     return () => {
-      alive = false;
+      loadSeq.current++;
     };
   }, [index]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -92,7 +100,17 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
           startAt.current = null;
         }
       } else if (status === 'loading') setMsg('Cargando…');
-      else if (status === 'error') setMsg(`No se pudo reproducir: ${error?.message ?? 'error desconocido'}. Presiona ↓ para abrirlo en un reproductor externo.`);
+      else if (status === 'error') {
+        const why = error?.message ?? 'error desconocido';
+        if (tries.current < 2) {
+          tries.current++;
+          setMsg(`El servidor respondió con error (${why}). Reintentando (${tries.current} de 2)…`);
+          const at = live.current.pos || startAt.current || 0;
+          setTimeout(() => load(at), 2500 * tries.current);
+          return;
+        }
+        setMsg(`No se pudo reproducir: ${why}. Presiona ↓ para abrirlo en un reproductor externo.`);
+      }
     });
     const s2 = player.addListener('timeUpdate', ({ currentTime }) => {
       live.current.pos = currentTime;

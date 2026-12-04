@@ -278,7 +278,7 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
             <View style={{ flex: 1, marginLeft: 12 }}>
               <T kind="title" weight="bold" lines={1}>{item.title}</T>
               {item.subtitle ? <T kind="label" color={colors.textSecondary} lines={1}>{item.subtitle}</T> : null}
-              <StreamInfo facts={{ ...facts, format: item.ext ?? (item.localUrl ? item.localUrl.split('.').pop() : undefined) }} />
+              <StreamInfo facts={{ ...facts, format: (item.ext && !/^https?:/i.test(item.ext) ? item.ext : null) ?? (item.localUrl ? item.localUrl.split('.').pop() : undefined) }} />
             </View>
           </View>
 

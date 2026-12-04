@@ -3,8 +3,12 @@
 //     Solo entrega el formulario a JavaScript; nunca muestra datos guardados.
 //  2) Teclas del control leídas directamente de Android (como hacen las apps nativas de TV):
 //     flechas, OK (con "mantener"), Menú, Info, CH+/CH−, números y multimedia.
+//  3) Control desde el celular: la página /control manda teclas que se entregan a T-Max como si
+//     vinieran del control físico (Android no deja mandarlas a otras apps; con el mismo PIN).
 package expo.modules.tmaxtv
 
+import android.app.Instrumentation
+import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
 import expo.modules.kotlin.modules.Module
@@ -96,6 +100,7 @@ class TmaxTvModule : Module() {
   @Volatile private var server: ServerSocket? = null
   @Volatile private var page: String = ""
   @Volatile private var pin: String = ""
+  @Volatile private var remotePage: String = ""
   private var fails = 0
   private var lockUntil = 0L
 
@@ -134,6 +139,8 @@ class TmaxTvModule : Module() {
     }
 
     Function("setPage") { html: String -> page = html }
+
+    Function("setRemotePage") { html: String -> remotePage = html }
 
     Function("stopServer") { stopServer() }
 
@@ -265,15 +272,16 @@ class TmaxTvModule : Module() {
       if (h.lowercase().startsWith("content-length:")) length = h.substringAfter(":").trim().toIntOrNull() ?: 0
     }
     if (method == "POST" && path == "/add") {
-      val body = ByteArray(length.coerceIn(0, 32768))
-      var read = 0
-      while (read < body.size) {
-        val n = input.read(body, read, body.size - read)
-        if (n < 0) break
-        read += n
-      }
-      val form = parseForm(String(body, 0, read, Charsets.UTF_8))
-      respond(sock, 200, render(accept(form)))
+      respond(sock, 200, render(accept(parseForm(readBody(input, length)))))
+    } else if (method == "POST" && path == "/key") {
+      respond(sock, 200, remoteKey(parseForm(readBody(input, length))), "text/plain")
+    } else if (method == "POST" && path == "/text") {
+      val form = parseForm(readBody(input, length))
+      val err = checkPin(form)
+      if (err == null) sendEvent("onPhoneForm", form + ("action" to "text"))
+      respond(sock, 200, if (err == null) "ok" else "pin", "text/plain")
+    } else if (method == "GET" && path == "/control") {
+      respond(sock, 200, remotePage.ifEmpty { render("") })
     } else if (method == "GET" && path == "/") {
       respond(sock, 200, render(""))
     } else {
@@ -281,7 +289,19 @@ class TmaxTvModule : Module() {
     }
   }
 
-  private fun accept(form: Map<String, String>): String {
+  private fun readBody(input: InputStream, length: Int): String {
+    val body = ByteArray(length.coerceIn(0, 32768))
+    var read = 0
+    while (read < body.size) {
+      val n = input.read(body, read, body.size - read)
+      if (n < 0) break
+      read += n
+    }
+    return String(body, 0, read, Charsets.UTF_8)
+  }
+
+  /** null = PIN correcto; si no, un texto con el problema (5 fallos = bloqueo de un minuto). */
+  private fun checkPin(form: Map<String, String>): String? {
     val now = System.currentTimeMillis()
     if (now < lockUntil) return "<p class=err>Demasiados intentos con PIN incorrecto. Espera un minuto.</p>"
     if ((form["pin"] ?: "") != pin) {
@@ -293,6 +313,50 @@ class TmaxTvModule : Module() {
       return "<p class=err>El PIN no coincide con el que se ve en la TV.</p>"
     }
     fails = 0
+    return null
+  }
+
+  private val remoteKeys = mapOf(
+    "up" to KeyEvent.KEYCODE_DPAD_UP,
+    "down" to KeyEvent.KEYCODE_DPAD_DOWN,
+    "left" to KeyEvent.KEYCODE_DPAD_LEFT,
+    "right" to KeyEvent.KEYCODE_DPAD_RIGHT,
+    "ok" to KeyEvent.KEYCODE_DPAD_CENTER,
+    "back" to KeyEvent.KEYCODE_BACK,
+    "menu" to KeyEvent.KEYCODE_MENU,
+    "info" to KeyEvent.KEYCODE_INFO,
+    "chUp" to KeyEvent.KEYCODE_CHANNEL_UP,
+    "chDown" to KeyEvent.KEYCODE_CHANNEL_DOWN,
+    "playPause" to KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+  )
+
+  /** Una tecla desde el celular: se entrega a la pantalla de T-Max igual que una del control. */
+  private fun remoteKey(form: Map<String, String>): String {
+    if (checkPin(form) != null) return if (System.currentTimeMillis() < lockUntil) "lock" else "pin"
+    val k = form["k"] ?: ""
+    val code = remoteKeys[k] ?: (if (k.length == 1 && k[0].isDigit()) KeyEvent.KEYCODE_0 + (k[0] - '0') else null) ?: return "tecla"
+    val hold = form["hold"] == "1"
+    // Se inyecta como una tecla real (Instrumentation): así también mueve el foco entre botones.
+    // Android solo lo permite hacia ventanas de la propia app; si T-Max no está al frente, falla.
+    try {
+      val ins = Instrumentation()
+      val t = SystemClock.uptimeMillis()
+      ins.sendKeySync(KeyEvent(t, t, KeyEvent.ACTION_DOWN, code, 0))
+      if (hold) {
+        // "Mantener" = la misma tecla repetida, como cuando se deja presionado el botón del control.
+        Thread.sleep(500)
+        ins.sendKeySync(KeyEvent(t, SystemClock.uptimeMillis(), KeyEvent.ACTION_DOWN, code, 1, 0, 0, 0, KeyEvent.FLAG_LONG_PRESS))
+      }
+      ins.sendKeySync(KeyEvent(t, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, code, 0))
+    } catch (e: Exception) {
+      Log.w("TmaxTv", "tecla desde el celular: ${e.message}")
+      return "app"
+    }
+    return "ok"
+  }
+
+  private fun accept(form: Map<String, String>): String {
+    checkPin(form)?.let { return it }
     sendEvent("onPhoneForm", form)
     return "<p class=ok>Recibido. Revisa la TV: ahí verás si la fuente se agregó bien.</p>"
   }
@@ -311,10 +375,10 @@ class TmaxTvModule : Module() {
     return out
   }
 
-  private fun respond(sock: Socket, code: Int, html: String) {
+  private fun respond(sock: Socket, code: Int, html: String, type: String = "text/html") {
     val bytes = html.toByteArray(Charsets.UTF_8)
     val status = if (code == 200) "200 OK" else "404 Not Found"
-    val head = "HTTP/1.1 $status\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${bytes.size}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+    val head = "HTTP/1.1 $status\r\nContent-Type: $type; charset=utf-8\r\nContent-Length: ${bytes.size}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
     val out = sock.getOutputStream()
     out.write(head.toByteArray(Charsets.US_ASCII))
     out.write(bytes)

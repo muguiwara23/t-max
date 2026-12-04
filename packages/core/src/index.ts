@@ -5,6 +5,7 @@ export * from './errors.ts';
 export * from './http.ts';
 export * from './redact.ts';
 export * from './m3u.ts';
+export * from './m3u-vod.ts';
 export * from './xmltv.ts';
 export * from './xtream.ts';
 export * from './stalker.ts';

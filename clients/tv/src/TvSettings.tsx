@@ -212,6 +212,7 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
             <T color={colors.textSecondary}>Con el celular en el mismo Wi-Fi que la TV, abre esta dirección en el navegador:</T>
             <T kind="display" weight="bold" color={colors.accent}>http://{phone.ip}:{PHONE_PORT}</T>
             <T kind="title" weight="bold">PIN  {phone.pin}</T>
+            <T color={colors.textSecondary}>Control remoto en el celular: <T weight="bold" color={colors.accent}>http://{phone.ip}:{PHONE_PORT}/control</T></T>
             <T kind="caption" color={colors.textSecondary}>Solo funciona en tu red local y mientras T-Max TV está abierta. El PIN cambia cada vez que abres la app.</T>
           </>
         ) : (

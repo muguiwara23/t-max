@@ -216,9 +216,27 @@ async function clientFor(sourceId: string): Promise<XtreamClient> {
 const movieCache = new Map<string, VodMovieDetail>();
 const seriesCache = new Map<string, { at: number; detail: SeriesDetail }>();
 
+/** ¿La fuente es una lista M3U? (sus películas y series no tienen ficha en un servidor). */
+async function isM3uSource(sourceId: string): Promise<boolean> {
+  return (await listSources()).find((s) => s.id === sourceId)?.type === 'm3u';
+}
+
 export async function movieDetail(item: Pick<VodItemRow, 'key' | 'source_id' | 'source_item_id'>): Promise<VodMovieDetail> {
   const hit = movieCache.get(item.key);
   if (hit) return hit;
+  if (await isM3uSource(item.source_id)) {
+    // Lista M3U: solo hay título, póster y enlace (guardado en `ext`).
+    const db = await getDb();
+    const row = await db.getFirstAsync<{ title: string; poster: string | null; year: number | null; ext: string | null; category_id: string | null }>(
+      'SELECT title, poster, year, ext, category_id FROM vod_items WHERE key = ?', [item.key]);
+    const d: VodMovieDetail = {
+      sourceItemId: item.source_item_id, title: row?.title ?? '', poster: row?.poster ?? null, categoryId: row?.category_id ?? null,
+      rating: null, year: row?.year ?? null, containerExtension: row?.ext ?? null, tmdbId: null,
+      synopsis: null, durationSec: null, genres: [], cast: [], director: null, backdrop: null,
+    };
+    movieCache.set(item.key, d);
+    return d;
+  }
   const d = await (await clientFor(item.source_id)).vodInfo(item.source_item_id);
   movieCache.set(item.key, d);
   return d;
@@ -227,6 +245,26 @@ export async function movieDetail(item: Pick<VodItemRow, 'key' | 'source_id' | '
 export async function seriesDetail(item: Pick<VodItemRow, 'key' | 'source_id' | 'source_item_id'>): Promise<SeriesDetail> {
   const hit = seriesCache.get(item.key);
   if (hit && Date.now() - hit.at < 30 * 60000) return hit.detail;
+  if (await isM3uSource(item.source_id)) {
+    // Lista M3U: los episodios se guardaron con la serie al actualizar; el enlace va en `containerExtension`.
+    const db = await getDb();
+    const row = await db.getFirstAsync<{ title: string; poster: string | null; category_id: string | null; extra: string | null }>(
+      'SELECT title, poster, category_id, extra FROM vod_items WHERE key = ?', [item.key]);
+    let eps: { id: string; season: number; episode: number; title: string; url: string }[] = [];
+    try {
+      eps = (JSON.parse(row?.extra ?? '{}') as { m3u?: { episodes?: typeof eps } }).m3u?.episodes ?? [];
+    } catch {
+      eps = [];
+    }
+    const seasons = [...new Set(eps.map((e) => e.season))].sort((a, b) => a - b);
+    const d: SeriesDetail = {
+      summary: { sourceItemId: item.source_item_id, title: row?.title ?? '', poster: row?.poster ?? null, categoryId: row?.category_id ?? null, synopsis: null, genres: [], rating: null, year: null, tmdbId: null },
+      seasons: seasons.map((n) => ({ number: n, name: `Temporada ${n}`, episodeCount: eps.filter((e) => e.season === n).length })),
+      episodes: eps.map((e) => ({ sourceItemId: e.id, season: e.season, episode: e.episode, title: e.title, durationSec: null, containerExtension: e.url, synopsis: null })),
+    };
+    seriesCache.set(item.key, { at: Date.now(), detail: d });
+    return d;
+  }
   const d = await (await clientFor(item.source_id)).seriesInfo(item.source_item_id);
   seriesCache.set(item.key, { at: Date.now(), detail: d });
   return d;
@@ -266,6 +304,8 @@ export interface VodPlayRequest {
 
 export function playUrl(it: VodPlayItem): Promise<string> {
   if (it.localUrl) return Promise.resolve(it.localUrl);
+  // Listas M3U: el enlace completo viene en `ext`.
+  if (it.ext && /^https?:\/\//i.test(it.ext)) return Promise.resolve(it.ext);
   return it.kind === 'movie' ? movieUrl(it.sourceId, it.streamId, it.ext) : episodeUrl(it.sourceId, it.streamId, it.ext);
 }
 

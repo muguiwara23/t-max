@@ -7,6 +7,19 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (1.1.0)
+
+- **Películas y series de listas M3U** (`packages/core/src/m3u-vod.ts`, `mapM3uVod`): al actualizar, lo que la lista marca
+  como película o serie (tvg-type, rutas `/movie/` y `/series/`, o archivos .mp4/.mkv…) sale de TV en vivo y pasa a
+  Películas y Series, con sus grupos como categorías. Los episodios se agrupan por nombre (`S01E02`, `1x02`). La película
+  guarda su enlace en `ext` y la serie sus episodios en `extra`. También aplica al celular (sin probar en dispositivo).
+- **Buscar en el catálogo Stalker** (`vodSearch` en el núcleo, `stalkerSearch`): el buscador también pregunta a los
+  portales por películas y series que nunca se han abierto.
+- **Control desde el celular** (`http://IP:8888/control`): flechas, OK, mantener OK, atrás, CH±, números, pausa e Info,
+  y un campo para escribir en el buscador. Las teclas se inyectan en nativo (`Instrumentation`) como las del control.
+- Películas: si el servidor responde con error al abrir, se pide un enlace nuevo y se reintenta 2 veces; las listas
+  Xtream/M3U mandan su User-Agent propio también en películas y episodios.
+
 ## Estado (1.0.0)
 
 - **Idioma preferido** (Ajustes → Idioma; `src/lang.ts`): al abrir un canal, película o episodio se elige solo el audio y

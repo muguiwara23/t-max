@@ -79,6 +79,7 @@ export default function App() {
   const [update, setUpdate] = useState<TvUpdate | null>(null);
   const [updPct, setUpdPct] = useState<number | null>(null);
   // Temporizador para dormir: aviso el último minuto y, al terminar, pantalla negra sin video.
+  const [searchText, setSearchText] = useState<{ text: string; n: number } | null>(null);
   const [asleep, setAsleep] = useState(false);
   const [sleepWarn, setSleepWarn] = useState(false);
 
@@ -102,6 +103,13 @@ export default function App() {
       setPhone({ ok: false, ip: '', pin });
     }
     const sub = TmaxTv?.addListener('onPhoneForm', (form) => {
+      // Texto escrito en el control del celular → se abre el buscador con ese texto.
+      if (form.action === 'text') {
+        setSearchText({ text: (form.text ?? '').slice(0, 80), n: Date.now() });
+        section.current = 'search';
+        setScreen('search');
+        return;
+      }
       setNotice('Recibiendo fuente desde el celular…');
       handlePhoneForm(form, (m) => setNotice(`Desde el celular: ${m}`))
         .then((msg) => {
@@ -337,7 +345,7 @@ export default function App() {
       )}
       {!asleep && screen === 'search' && (
         <Boundary step="Buscar">
-          <TvSearch nav={nav} />
+          <TvSearch nav={nav} initial={searchText} />
         </Boundary>
       )}
       {!asleep && (screen === 'movies' || screen === 'series') && (

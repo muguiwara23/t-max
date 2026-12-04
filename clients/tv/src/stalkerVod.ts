@@ -2,9 +2,10 @@
 // así que no se descarga completo: categorías y páginas se piden al entrar y se guardan en memoria.
 // Un título que se abre se guarda en la base local (con su comando del portal) para que aparezca en
 // "Continuar viendo" y Favoritos aunque se cierre la app.
-import type { Episode, SeriesDetail, StalkerVodItem, StalkerVodModule, StalkerVodRef } from '@tmax/core';
+import type { Episode, SeriesDetail, StalkerVodItem, StalkerVodModule, StalkerVodPage, StalkerVodRef } from '@tmax/core';
 
 import { getDb } from '@shared/data/db';
+import { settingsFor } from '@shared/data/prefs';
 import { getSecrets, listSources, type Source } from '@shared/data/sources';
 import { stalkerFor } from '@shared/data/stalker-session';
 import { playUrl, userVodFor, type VodCategory, type VodItem, type VodPlayItem } from '@shared/data/vod';
@@ -60,6 +61,11 @@ export async function stalkerCategories(sourceId: string, kind: 'movie' | 'serie
 export async function stalkerItems(category: string, page: number): Promise<{ items: VodItem[]; more: boolean }> {
   const { sourceId, module, cat } = parseCat(category);
   const res = await (await client(sourceId)).vodPage(module, cat, page);
+  const items = await mapItems(sourceId, module, category, page, res);
+  return { items, more: page * res.perPage < res.total && res.items.length > 0 };
+}
+
+async function mapItems(sourceId: string, module: StalkerVodModule, category: string, page: number, res: StalkerVodPage): Promise<VodItem[]> {
   const items: VodItem[] = res.items.map((x: StalkerVodItem, i) => {
     const series = module === 'series' || x.isSeries;
     const key = series ? seriesKey(sourceId, x.id) : movieKey(sourceId, x.id);
@@ -76,7 +82,28 @@ export async function stalkerItems(category: string, page: number): Promise<{ it
     const u = user.get(it.key);
     if (u) Object.assign(it, { favorite: u.favorite, position: u.position, duration: u.duration, completed: u.completed });
   }
-  return { items, more: page * res.perPage < res.total && res.items.length > 0 };
+  return items;
+}
+
+/**
+ * Buscar en el catálogo de los portales Stalker (también títulos que nunca se han abierto).
+ * `skip` = listas con las películas o series apagadas. Un portal que falle no detiene a los demás.
+ */
+export async function stalkerSearch(text: string, kind: 'movie' | 'series', skip: Set<string>): Promise<VodItem[]> {
+  const out: VodItem[] = [];
+  for (const src of (await stalkerVodSources()).filter((x) => !skip.has(x.id))) {
+    const c = await client(src.id).catch(() => null);
+    if (!c) continue;
+    // Las series pueden estar en su propio módulo o dentro de "vod" marcadas como serie.
+    const modules: StalkerVodModule[] = kind === 'movie' ? ['vod'] : ['series', 'vod'];
+    for (const m of modules) {
+      const res = await c.vodSearch(m, text).catch(() => null);
+      if (!res) continue;
+      const items = await mapItems(src.id, m, catId(src.id, m, '*'), 1, res);
+      out.push(...items.filter((x) => x.kind === kind && !out.some((o) => o.key === x.key)));
+    }
+  }
+  return out;
 }
 
 /** ¿El título viene de una lista Stalker? */
@@ -155,5 +182,8 @@ export async function resolveVod(it: VodPlayItem): Promise<{ uri: string; header
     const link = await (await client(it.sourceId)).vodLink(ref);
     return { uri: link.url, headers: link.headers };
   }
-  return { uri: await playUrl(it) };
+  // Xtream / M3U: se manda el User-Agent propio de la lista, si tiene (algunos servidores lo exigen).
+  const uri = await playUrl(it);
+  const ua = (await settingsFor(it.sourceId).catch(() => null))?.userAgent;
+  return ua ? { uri, headers: { 'User-Agent': ua } } : { uri };
 }

@@ -7,6 +7,8 @@ interface TmaxTvNative {
   localIp(): string;
   startServer(port: number, pin: string, html: string): boolean;
   setPage(html: string): void;
+  /** Página del control desde el celular (/control); solo en versiones nativas 1.1.0 o más nuevas. */
+  setRemotePage?(html: string): void;
   stopServer(): void;
   setCapture(mode: number): void;
   epgDownload(url: string, headers: Record<string, string>, timeoutMs: number): Promise<string>;

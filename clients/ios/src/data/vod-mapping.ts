@@ -1,6 +1,6 @@
 // Películas y series: conversión pura a filas locales y reglas de avance.
 // Sin dependencias de React Native: se prueba en Node (test/vod.test.ts).
-import type { Category, Episode, SeriesSummary, VodMovie } from '@tmax/core';
+import type { Category, Episode, M3uMovie, M3uShow, SeriesSummary, VodMovie } from '@tmax/core';
 
 export type VodKind = 'movie' | 'series';
 
@@ -24,8 +24,11 @@ export interface VodItemRow {
   poster: string | null;
   rating: string | null;
   year: number | null;
+  /** Xtream: extensión del archivo. Listas M3U: el enlace completo de la película. */
   ext: string | null;
   sort: number;
+  /** Listas M3U: los episodios de la serie (JSON `{ m3u: { episodes } }`). */
+  extra?: string | null;
 }
 
 export const movieKey = (sourceId: string, id: string) => `${sourceId}:m:${id}`;
@@ -71,6 +74,36 @@ export function mapVod(
 }
 
 /** "0", "", "N/A" no son calificaciones. */
+/**
+ * Películas y series que venían dentro de una lista M3U. Las categorías son sus `group-title`.
+ * La película guarda su enlace en `ext`; la serie guarda sus episodios en `extra`.
+ */
+export function mapM3uVod(sourceId: string, movies: M3uMovie[], shows: M3uShow[]): { categories: VodCategoryRow[]; items: VodItemRow[] } {
+  const categories: VodCategoryRow[] = [];
+  const catOf = (kind: VodKind, group: string | null): string | null => {
+    if (!group) return null;
+    const p = kind === 'movie' ? 'm' : 's';
+    const id = `${sourceId}:${p}c:${group}`;
+    if (!categories.some((c) => c.id === id)) categories.push({ id, source_id: sourceId, kind, source_category_id: group, name: group, sort: categories.length });
+    return id;
+  };
+  const items: VodItemRow[] = [];
+  movies.forEach((m, i) => {
+    items.push({
+      key: movieKey(sourceId, m.id), source_id: sourceId, kind: 'movie', source_item_id: m.id, category_id: catOf('movie', m.group),
+      title: m.title, poster: m.poster, rating: null, year: m.year, ext: m.url, sort: i, extra: null,
+    });
+  });
+  shows.forEach((s, i) => {
+    items.push({
+      key: seriesKey(sourceId, s.id), source_id: sourceId, kind: 'series', source_item_id: s.id, category_id: catOf('series', s.group),
+      title: s.title, poster: s.poster, rating: null, year: null, ext: null, sort: i,
+      extra: JSON.stringify({ m3u: { episodes: s.episodes } }),
+    });
+  });
+  return { categories, items };
+}
+
 export function cleanRating(r: string | null): string | null {
   if (!r) return null;
   const n = Number.parseFloat(r.replace(',', '.'));

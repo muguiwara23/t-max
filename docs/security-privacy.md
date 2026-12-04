@@ -55,6 +55,9 @@ Ver ADR-0005. Antes de cada commit se revisa que no haya credenciales, dominios 
 - PIN de 4 dígitos que cambia en cada arranque; tras 5 PIN incorrectos se bloquea 1 minuto. El formulario solo **agrega** fuentes: nunca muestra las que ya están guardadas.
 - Las contraseñas llegan por HTTP sin cifrar dentro de la red de la casa (mismo riesgo aceptado que en Roku). Las credenciales se guardan en el almacén cifrado de Android (SecureStore).
 - "Abrir en reproductor externo" entrega la URL del canal (que puede llevar credenciales del proveedor) a la app que el usuario elija; se avisa en la documentación.
+- **Control desde el celular (TV 1.1):** `/control` es una página con botones; cada botón manda `POST /key` (o `/text` para
+  buscar) con el mismo PIN y el mismo bloqueo por intentos. La tecla se inyecta con `Instrumentation`, que Android solo
+  permite hacia ventanas de la propia app: no puede controlar otras apps ni el sistema. El texto solo llena el buscador.
 
 ## Actualizaciones (0.7 / Roku 0.3)
 
