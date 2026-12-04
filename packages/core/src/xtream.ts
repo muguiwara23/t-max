@@ -202,7 +202,7 @@ export function parseSeriesInfo(json: unknown, id: string): SeriesDetail {
       title: toStr(info.name) ?? `Serie ${id}`,
       poster: toStr(info.cover),
       categoryId: toStr(info.category_id),
-      synopsis: toStr(info.plot),
+      synopsis: toStr(info.plot) ?? toStr(info.description) ?? toStr(info.overview),
       genres: list(info.genre),
       rating: toStr(info.rating),
       year: yearOf(info.releaseDate ?? info.release_date),

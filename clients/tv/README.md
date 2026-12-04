@@ -7,6 +7,15 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (1.3.2)
+
+- Vista previa de la guía más grande (400×225 puntos).
+- Menús de la guía (canal, grupo, Programación): panel a la derecha de arriba abajo, con el resto oscurecido.
+- Pantalla completa: una sola columna a la izquierda — grupos **o** canales, nunca las dos encimadas.
+- Ficha de serie: año, géneros, calificación, número de temporadas y episodios, sinopsis y el resumen del episodio
+  con foco. Los títulos de episodio ya no repiten el nombre de la serie ni el `S01E01`.
+- Ícono y banner nuevos (azul sobre gris oscuro). El banner va en 640×360 en `drawable-xhdpi` para verse nítido.
+
 ## Estado (1.3.1)
 
 - **Foco encerrado en menús y paneles** (`FocusTrap` en `src/ui.tsx`, con `TVFocusGuideView` y `trapFocus*`): menú del

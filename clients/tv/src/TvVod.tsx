@@ -340,6 +340,16 @@ export function MovieDetail({ item, onPlay, onChanged }: { item: VodItem; onPlay
   );
 }
 
+/** "Serie - S01E02 - Título" → "Título" (muchos proveedores repiten el nombre de la serie en cada episodio). */
+function cleanEpisodeTitle(raw: string, series: string, n: number): string {
+  let t = raw.trim();
+  const low = t.toLowerCase();
+  const s = series.trim().toLowerCase();
+  if (s && low.startsWith(s)) t = t.slice(s.length);
+  t = t.replace(/^[\s\-–—:|.]+/, '').replace(/^s\d{1,2}\s*e\d{1,4}\b/i, '').replace(/^[\s\-–—:|.]+/, '').trim();
+  return t || `Episodio ${n}`;
+}
+
 // ---------- ficha de serie ----------
 export function SeriesDetail({ item, onPlay, onChanged }: { item: VodItem; onPlay: (r: VodPlayRequest) => void; onChanged: () => void }) {
   const [d, setD] = useState<SeriesDetail | null>(null);
@@ -347,6 +357,8 @@ export function SeriesDetail({ item, onPlay, onChanged }: { item: VodItem; onPla
   const [fav, setFav] = useState(item.favorite);
   const [progress, setProgress] = useState<Map<string, UserVod>>(new Map());
   const [season, setSeason] = useState<number | null>(null);
+  // Episodio con el foco: se muestra su resumen debajo de la sinopsis.
+  const [focusEp, setFocusEp] = useState<Episode | null>(null);
 
   const stk = !!stalkerInfo(item);
   useEffect(() => {
@@ -379,7 +391,7 @@ export function SeriesDetail({ item, onPlay, onChanged }: { item: VodItem; onPla
     key: keyOf(e), kind: 'episode', sourceId: item.source_id,
     ...(stk ? stalkerEpisodeStream(item, e) : { streamId: e.sourceItemId, ext: e.containerExtension }),
     title,
-    subtitle: `${episodeLabel(e)}${e.title && !/^episod/i.test(e.title) ? ` · ${e.title}` : ''}`, poster, parentKey: item.key, durationSec: e.durationSec,
+    subtitle: `${episodeLabel(e)} · ${cleanEpisodeTitle(e.title || '', title, e.episode)}`, poster, parentKey: item.key, durationSec: e.durationSec,
   });
   const playEp = (e: Episode) => {
     const p = progress.get(keyOf(e));
@@ -392,8 +404,15 @@ export function SeriesDetail({ item, onPlay, onChanged }: { item: VodItem; onPla
         <Poster uri={poster} title={title} width={170} tone={TONES[1]!} radiusPx={radius.md} />
       </View>
       <View style={{ flex: 1, gap: 8 }}>
-        <T kind="display" weight="bold" lines={1}>{title}</T>
-        {d?.summary.synopsis ? <T kind="label" color={colors.textSecondary} lines={3}>{d.summary.synopsis}</T> : null}
+        <T kind="display" weight="bold" lines={2}>{title}</T>
+        {d ? (
+          <T kind="label" color={colors.textSecondary} lines={1}>
+            {[d.summary.year, d.summary.genres.slice(0, 3).join(', ') || null, d.summary.rating ? `★ ${d.summary.rating}` : null, `${seasons.length} temporada${seasons.length === 1 ? '' : 's'} · ${episodes.length} episodios`].filter(Boolean).join('  ·  ')}
+          </T>
+        ) : null}
+        <T kind="body" color={colors.textSecondary} lines={4}>
+          {d?.summary.synopsis ?? (d ? 'Sin sinopsis.' : 'Cargando…')}
+        </T>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginVertical: 4 }}>
           {cont ? <Btn first primary label={`${cont.resume ? 'Continuar' : 'Ver'} ${episodeLabel(cont.episode)}`} onPress={() => playEp(cont.episode)} /> : null}
           <Btn first={!cont} label={fav ? '★ En Favoritos' : '☆ Favorito'} onPress={() => { void toggleVodFavorite({ key: item.key, kind: 'series', title, poster }, !fav).then(onChanged); setFav(!fav); }} />
@@ -417,19 +436,19 @@ export function SeriesDetail({ item, onPlay, onChanged }: { item: VodItem; onPla
           </ScrollView>
         ) : null}
         <FlatList
-          style={{ height: Math.max(140, Dimensions.get('window').height - 64 - 210) }}
+          style={{ height: Math.max(140, Dimensions.get('window').height - 64 - 300) }}
           data={list}
           keyExtractor={(e) => e.sourceItemId}
           renderItem={({ item: e }) => {
             const p = progress.get(keyOf(e));
             const pct = p && p.duration > 0 ? Math.min(100, (p.position / p.duration) * 100) : 0;
             return (
-              <Pressable onPress={() => playEp(e)} style={({ focused }) => [styles.epRow, focused && styles.focus]}>
+              <Pressable onPress={() => playEp(e)} onFocus={() => setFocusEp(e)} style={({ focused }) => [styles.epRow, focused && styles.focus]}>
                 {({ focused }) => (
                   <>
                     <T kind="label" weight="bold" color={focused ? colors.onAccent : colors.textSecondary} style={{ width: 70 }}>{episodeLabel(e)}</T>
                     <View style={{ flex: 1 }}>
-                      <T kind="label" weight="semibold" lines={1} color={focused ? colors.onAccent : colors.text}>{e.title || `Episodio ${e.episode}`}</T>
+                      <T kind="label" weight="semibold" lines={1} color={focused ? colors.onAccent : colors.text}>{cleanEpisodeTitle(e.title || '', title, e.episode)}</T>
                       {pct > 0 ? <View style={[styles.pbar, { position: 'relative', marginTop: 4, left: 0, right: 0 }]}><View style={[styles.pfill, { width: `${p?.completed ? 100 : pct}%` }]} /></View> : null}
                     </View>
                     <T kind="caption" color={focused ? colors.onAccent : colors.textTertiary}>{p?.completed ? 'Visto' : humanDuration(e.durationSec) ?? ''}</T>
@@ -440,6 +459,7 @@ export function SeriesDetail({ item, onPlay, onChanged }: { item: VodItem; onPla
           }}
           ListEmptyComponent={<T kind="label" color={colors.textSecondary}>{err ? `No se pudo cargar la serie: ${err}` : d ? 'Esta temporada no tiene episodios.' : 'Cargando episodios…'}</T>}
         />
+        {focusEp?.synopsis ? <T kind="caption" color={colors.textSecondary} lines={2}>{episodeLabel(focusEp)} · {focusEp.synopsis}</T> : null}
       </View>
     </View>
   );

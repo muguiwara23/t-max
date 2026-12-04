@@ -1041,10 +1041,10 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
       {full && (layer === 'list' || layer === 'groups') && (
         <FocusTrap style={styles.side}>
           {layer === 'groups' && (
-            <View style={[styles.col, { width: 210 }]}>
-              <T kind="caption" weight="bold" color={colors.textSecondary} style={styles.colHead}>GRUPOS</T>
+            <View style={styles.col}>
+              <T kind="caption" weight="bold" color={colors.textSecondary} style={styles.colHead}>GRUPOS · → canales · Atrás = cerrar</T>
               <FlatList
-                style={{ height: H - 76 }} // altura fija: con flex la lista no se dibujaba en la TV
+                style={{ height: H - 44 }} // altura fija: con flex la lista no se dibujaba en la TV
                 data={allGroups}
                 keyExtractor={(g) => g.id}
                 renderItem={({ item, index: i }) => (
@@ -1061,10 +1061,12 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
               />
             </View>
           )}
-          <View style={[styles.col, { width: 320 }]}>
-            <T kind="caption" weight="bold" color={colors.textSecondary} style={styles.colHead}>CANALES · ← grupos</T>
+          {layer === 'list' && (<View style={styles.col}>
+            <T kind="caption" weight="bold" color={colors.textSecondary} style={styles.colHead} lines={1}>
+              {(allGroups.find((g) => g.id === listGroupId)?.name ?? 'CANALES').toUpperCase()} · ← grupos
+            </T>
             <FlatList
-              style={{ height: H - 76 }} // altura fija: con flex la lista no se dibujaba en la TV
+              style={{ height: H - 44 }} // altura fija: con flex la lista no se dibujaba en la TV
               data={listChannels}
               keyExtractor={chKey}
               initialScrollIndex={listIdx > 3 ? listIdx - 3 : undefined}
@@ -1094,13 +1096,14 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
                 );
               }}
             />
-          </View>
+          </View>)}
         </FocusTrap>
       )}
 
       {/* ===== Menú del canal en la guía ===== */}
+      {!full && (progCh || groupMenu || guideMenu) ? <View style={styles.backdrop} pointerEvents="none" /> : null}
       {!full && progCh && (
-        <FocusTrap style={[styles.leftPanel, { bottom: 18, width: 380 }]}>
+        <FocusTrap style={styles.sheet}>
           <T kind="body" weight="bold" lines={1}>{progCh.number ?? ''}  {progCh.name}</T>
           <T kind="caption" color={colors.textSecondary} style={{ marginBottom: 6 }}>
             OK: ahora = ver · después = recordatorio{progCh.catchup_days > 0 && progCh.source_type === 'xtream' ? ` · antes = ver programa pasado (${progCh.catchup_days} días)` : ''}
@@ -1146,7 +1149,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
       )}
 
       {!full && groupMenu && (
-        <FocusTrap style={styles.leftPanel}>
+        <FocusTrap style={styles.sheet}>
           <T kind="body" weight="bold" lines={2} style={{ marginBottom: 6 }}>Grupo: {groupMenu.name}</T>
           <MenuRow first label="Mover arriba" run={() => void moveGroup(groupMenu, -1)} />
           <MenuRow label="Mover abajo" run={() => void moveGroup(groupMenu, 1)} />
@@ -1156,7 +1159,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
       )}
 
       {!full && guideMenu && (
-        <FocusTrap style={styles.leftPanel}>
+        <FocusTrap style={styles.sheet}>
           <T kind="body" weight="bold" lines={2} style={{ marginBottom: 6 }}>{guideMenu.name}</T>
           {menuItems(guideMenu, false).map((m, i) => <MenuRow key={i} label={m.label} run={m.run} first={i === 0} />)}
         </FocusTrap>
@@ -1215,8 +1218,12 @@ const styles = StyleSheet.create({
   optRow: { alignItems: 'center', gap: 8, paddingHorizontal: 10 },
   chip: { height: 34, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: colors.raised, justifyContent: 'center' },
   leftPanel: { position: 'absolute', left: 18, top: 18, width: 300, borderRadius: radius.lg, backgroundColor: '#0D0F12F2', padding: 12, gap: 2 },
-  side: { position: 'absolute', left: 18, top: 18, bottom: 18, flexDirection: 'row', gap: 8 },
-  col: { borderRadius: radius.lg, backgroundColor: '#0D0F12F2', padding: 6 },
+  // Menús de la guía: panel a la derecha, de arriba abajo, con lo de atrás oscurecido.
+  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: '#000000B3' },
+  sheet: { position: 'absolute', right: 0, top: 0, bottom: 0, width: 380, backgroundColor: '#14171C', paddingHorizontal: 16, paddingVertical: 14, gap: 2 },
+  // Pantalla completa: una sola columna a la izquierda (grupos o canales, nunca las dos encimadas).
+  side: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 380, backgroundColor: '#0B0D10EE', paddingTop: 12, paddingHorizontal: 10 },
+  col: { flex: 1 },
   colHead: { marginLeft: 8, marginBottom: 4 },
   live: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 8, height: 20, borderRadius: radius.pill, backgroundColor: '#FF5A4E33' },
   dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.live },

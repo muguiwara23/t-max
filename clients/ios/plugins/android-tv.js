@@ -8,9 +8,15 @@ function withBanner(config) {
   return withDangerousMod(config, [
     'android',
     async (c) => {
-      const dir = path.join(c.modRequest.platformProjectRoot, 'app/src/main/res/drawable');
+      // El banner mide 320×180 dp. Si la imagen es de 640×360 px (o más) va en drawable-xhdpi para que en una
+      // TV 1080p se vea nítida; una de 320×180 px va en drawable (se estira y se ve borrosa).
+      const src = path.join(c.modRequest.projectRoot, 'assets/tv-banner.png');
+      const png = fs.readFileSync(src);
+      const width = png.readUInt32BE(16);
+      const res = path.join(c.modRequest.platformProjectRoot, 'app/src/main/res');
+      const dir = path.join(res, width >= 640 ? 'drawable-xhdpi' : 'drawable');
       fs.mkdirSync(dir, { recursive: true });
-      fs.copyFileSync(path.join(c.modRequest.projectRoot, 'assets/tv-banner.png'), path.join(dir, 'tv_banner.png'));
+      fs.copyFileSync(src, path.join(dir, 'tv_banner.png'));
       return c;
     },
   ]);
