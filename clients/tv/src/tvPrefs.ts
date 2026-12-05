@@ -89,8 +89,8 @@ const KEYS: Record<keyof TvPrefs, string> = {
   audioLang: 'tvAudioLang', subLang: 'tvSubLang', guideBack: 'tvGuideBack', guideAhead: 'tvGuideAhead', remindBefore: 'tvRemindBefore', accent: 'tvAccent', afr: 'tvAfr', startFull: 'tvStartFull', timeshift: 'tvTimeshift', decode: 'tvDecode', numbering: 'tvNumbering', fontSize: 'tvFontSize',
 };
 
-// Orden por número: los canales 100, 100.1, 100.2… quedan juntos (en el orden de la lista llegaban al final).
-const DEFAULTS: TvPrefs = { engine: 'auto', buffer: 'mid', sort: 'number', auto: '24', audioLang: 'auto', subLang: 'off', guideBack: '6', guideAhead: '36', remindBefore: '1', accent: 'lima', afr: 'off', startFull: 'off', timeshift: 'on', decode: 'tv', numbering: 'group', fontSize: 'normal' };
+// Orden de la lista = el orden en que los manda el servidor (Dispatcharr ya los manda como en su pantalla).
+const DEFAULTS: TvPrefs = { engine: 'auto', buffer: 'mid', sort: 'list', auto: '24', audioLang: 'auto', subLang: 'off', guideBack: '6', guideAhead: '36', remindBefore: '1', accent: 'lima', afr: 'off', startFull: 'off', timeshift: 'on', decode: 'tv', numbering: 'group', fontSize: 'normal' };
 let cache: TvPrefs | null = null;
 const listeners = new Set<(p: TvPrefs) => void>();
 

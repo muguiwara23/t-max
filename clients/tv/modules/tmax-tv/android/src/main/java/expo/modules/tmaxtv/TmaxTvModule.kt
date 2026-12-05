@@ -65,6 +65,8 @@ object TmaxKeys {
     KeyEvent.KEYCODE_MEDIA_PLAY to "play",
     KeyEvent.KEYCODE_MEDIA_PAUSE to "pause",
     KeyEvent.KEYCODE_LAST_CHANNEL to "last",
+    // Atrás solo se avisa (para "mantener Atrás"); nunca se consume aquí: lo sigue manejando la app.
+    KeyEvent.KEYCODE_BACK to "back",
   )
 
   private fun nameOf(code: Int): String? {
@@ -92,6 +94,7 @@ object TmaxKeys {
       Log.w("TmaxTv", "No se pudo avisar la tecla", e)
       return false
     }
+    if (name == "back") return false
     // 3 = OK y ← → (recorrer la programación dentro de la guía); ↑ ↓ siguen siendo de Android.
     return capture == 2 || ((capture == 1 || capture == 3) && name == "select") ||
       (capture == 3 && (name == "left" || name == "right")) || name[0].isDigit()

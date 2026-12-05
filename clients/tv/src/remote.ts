@@ -47,6 +47,7 @@ export function useRemote(handler: (e: RemoteEvent) => void): void {
     if (!TmaxTv) return;
     const sub = TmaxTv.addListener('onKey', (e) => {
       lastKey = `${e.key} ${e.action}${e.repeat ? ` ×${e.repeat}` : ''}`;
+      if (e.key === 'back') return; // Atrás va por BackHandler; "mantener Atrás" por useBackHold
       ref.current({ key: e.key as RemoteKey, action: e.action, repeat: e.repeat });
     });
     return () => sub.remove();
@@ -87,4 +88,32 @@ export function makeHold(onShort: () => void, onLong: () => void, onHoldStart?: 
     }
     return true;
   };
+}
+
+/**
+ * "Mantener Atrás": avisa una vez cuando Atrás lleva un momento presionado (la primera repetición de
+ * Android). Devuelve la hora del último aviso, para que el BackHandler ignore el "soltar" que sigue.
+ */
+export function useBackHold(onHold: () => void): { lastAt: { current: number } } {
+  const ref = useRef(onHold);
+  ref.current = onHold;
+  const lastAt = useRef(0);
+  const fired = useRef(false);
+  useEffect(() => {
+    if (!TmaxTv) return;
+    const sub = TmaxTv.addListener('onKey', (e) => {
+      if (e.key !== 'back') return;
+      if (e.action === 'up') {
+        fired.current = false;
+        return;
+      }
+      if (e.repeat >= 1 && !fired.current) {
+        fired.current = true;
+        lastAt.current = Date.now();
+        ref.current();
+      }
+    });
+    return () => sub.remove();
+  }, []);
+  return { lastAt };
 }

@@ -61,7 +61,9 @@ export function mapProviderLive(sourceId: string, cats: Category[], live: LiveCh
     catchup_days: c.catchupDays,
     stream_url: null,
     cmd: c.stalkerCmd ?? null,
-    sort: c.number ?? i + 1,
+    // El orden en que los manda el servidor (Dispatcharr los manda ya ordenados por su número real, con
+    // decimales; en "num" convierte 2000.1 en otro entero libre, así que ordenar por "num" los desacomoda).
+    sort: i + 1,
   }));
   return { groups, channels };
 }

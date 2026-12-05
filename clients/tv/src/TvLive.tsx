@@ -30,7 +30,7 @@ import { T } from '@shared/ui/kit';
 import { TmaxTv } from '../modules/tmax-tv';
 import { canCatchup, catchupTarget } from './catchup';
 import { cachedStalkerEpg, stalkerArchive, stalkerEpg } from './stalkerEpg';
-import { lastKey, makeHold, setCapture, useRemote, type RemoteEvent } from './remote';
+import { lastKey, makeHold, setCapture, useBackHold, useRemote, type RemoteEvent } from './remote';
 import { TV } from './tvTheme';
 import { FocusTrap, TrapV, TvRail, useFirstFocus, type Nav } from './ui';
 import TvVideo, { type Track, type TvVideoHandle, type TvVideoStatus } from './TvVideo';
@@ -40,8 +40,9 @@ import { FITS, FIT_LABEL, cycleFit, fitFor, loadFits, setFit } from './fit';
 import { DECODE_LABEL, chanPref, cycleOpt, engineFor, learnEngine, loadChannelPrefs, onChannelPrefs, setChanPref } from './channelPrefs';
 import { PHONE_PORT } from './phone';
 import { saveFavoriteOrder } from './favorites';
+import { groupSort, loadGroupSorts, setGroupSort } from './groupSort';
 import { cycleSleep, onSleep, sleepLabel } from './sleep';
-import { BUFFER_LABEL, ENGINE_LABEL, ENGINE_SHORT, cycle, loadTvPrefs, onTvPrefs, setTvPref, sortChannels, type TvPrefs } from './tvPrefs';
+import { BUFFER_LABEL, ENGINE_LABEL, ENGINE_SHORT, cycle, loadTvPrefs, onTvPrefs, setTvPref, sortChannels, type TvPrefs, SORT_LABEL } from './tvPrefs';
 
 type Layer = 'none' | 'info' | 'list' | 'groups' | 'details' | 'menu' | 'tracks';
 interface Playing { list: ChannelItem[]; index: number; groupId: string | null }
@@ -131,6 +132,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   const [openSrc, setOpenSrc] = useState<Record<string, boolean>>({});
   const [group, setGroup] = useState<GroupItem | null>(null);
   const [channels, setChannels] = useState<ChannelItem[]>([]);
+  const [sortV, setSortV] = useState(0); // cambia al elegir el orden de un grupo
   const [progs, setProgs] = useState<Map<string, ProgrammeRow[]>>(new Map());
   // Guía corta pedida al portal para canales Stalker sin guía XMLTV (se llena al ir viéndolos).
   const [extra, setExtra] = useState<Map<string, ProgrammeRow[]>>(new Map());
@@ -181,7 +183,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   const numOf = (c: ChannelItem, i: number) => (prefs?.numbering === 'list' ? String(c.number ?? '') : String(i + 1));
   /** Orden de los canales de un grupo: Favoritos y Recientes tienen el suyo; los demás, el de Ajustes. */
   const ordered = (groupId: string | null | undefined, list: ChannelItem[]) =>
-    groupId === FAVORITES || groupId === RECENTS ? list : sortChannels(list, prefs?.sort ?? 'list');
+    groupId === FAVORITES || groupId === RECENTS ? list : sortChannels(list, groupSort(groupId) ?? prefs?.sort ?? 'list');
 
   const [playing, setPlaying] = useState<Playing | null>(null);
   const [full, setFull] = useState(false);
@@ -299,6 +301,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     loadTvPrefs().then(setPrefs).catch(() => {});
     const off = onTvPrefs(setPrefs);
     void loadFits();
+    void loadGroupSorts().then(() => setSortV((v) => v + 1));
     void loadChannelPrefs().then(() => setNow(Date.now()));
     const offCp = onChannelPrefs(() => setNow(Date.now()));
     const offSleep = onSleep(() => setNow(Date.now())); // para que el botón "Dormir" muestre lo nuevo
@@ -383,7 +386,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     return () => {
       alive = false;
     };
-  }, [group, version, prefs?.sort]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [group, version, prefs?.sort, sortV]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     let alive = true;
@@ -752,6 +755,16 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   };
 
   // ---------- ocultar y ordenar ----------
+  /** Orden de este grupo: como Ajustes → orden de la lista → por número → por nombre → manual → … */
+  const cycleGroupSort = async () => {
+    if (!group) return;
+    const opts = ['list', 'number', 'name', 'manual'] as const;
+    const cur = groupSort(group.id);
+    const next = cur === undefined ? opts[0] : opts[opts.indexOf(cur) + 1];
+    await setGroupSort(group.id, next);
+    setSortV((v) => v + 1);
+    flash(`Orden del grupo: ${next ? SORT_LABEL[next] : 'como Ajustes'}`);
+  };
   const moveChannel = async (c: ChannelItem, d: number) => {
     const i = channels.findIndex((x) => x.key === c.key);
     const j = i + d;
@@ -769,9 +782,10 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     setChannels(ordered);
     aimRow(c.key);
     await saveChannelOrder(ordered.map((x) => x.key)).catch(() => {});
-    if (prefs?.sort !== 'manual') {
-      await setTvPref('sort', 'manual');
-      flash('Orden manual activado (Ajustes → Orden de canales)');
+    // Mover un canal pone en "Manual" solo este grupo (los demás siguen como estaban).
+    if (group && (groupSort(group.id) ?? prefs?.sort) !== 'manual') {
+      await setGroupSort(group.id, 'manual');
+      flash('Este grupo quedó en orden manual');
     }
   };
 
@@ -1008,8 +1022,15 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   });
 
   // ---------- Atrás ----------
+  // Mantener Atrás en la guía = el canal que suena, a pantalla completa.
+  const backHold = useBackHold(() => {
+    if (full || guideMenu || groupMenu || progCh || !channel) return;
+    enterFull();
+  });
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      // El "soltar" de mantener Atrás no cuenta como Atrás.
+      if (Date.now() - backHold.lastAt.current < 2000) return true;
       if (guideMenu || groupMenu || progCh) {
         setGuideMenu(null);
         setGroupMenu(null);
@@ -1207,6 +1228,9 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
           { label: isFav(c) ? '★ Quitar de Favoritos' : '☆ Agregar a Favoritos', run: () => void toggleFav(c).then(() => setGuideMenu(null)) },
           { label: 'Programación (→)', run: () => void openProgs(c) },
           { label: recLive.has(c.key) ? '⏺ Detener grabación' : '⏺ Grabar ahora', run: () => { setGuideMenu(null); void recToggle(c, nowOf(progs.get(c.key) ?? extra.get(c.key) ?? []) ?? null); } },
+          ...(group && group.id !== FAVORITES && group.id !== RECENTS
+            ? [{ label: `Ordenar este grupo: ${groupSort(group.id) ? SORT_LABEL[groupSort(group.id)!] : `como Ajustes (${SORT_LABEL[prefs?.sort ?? 'list']})`}`, run: () => void cycleGroupSort() }]
+            : []),
           { label: 'Mover arriba', run: () => void moveChannel(c, -1) },
           { label: 'Mover abajo', run: () => void moveChannel(c, 1) },
           { label: 'Ocultar canal', run: () => void hideChannel(c) },

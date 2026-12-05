@@ -7,6 +7,17 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (1.6.5)
+
+- **Orden de los canales como en Dispatcharr.** Dispatcharr manda los canales de Xtream ya ordenados por su número real
+  (con decimales), pero en `num` convierte cada número con decimales en el siguiente entero libre (2000.1 → p. ej.
+  2013). Nosotros ordenábamos por `num`. Ahora "Orden de la lista" (predeterminado) es el orden exacto en que llegan
+  (`sort: i + 1` en `mapProviderLive`). Hace falta actualizar la lista una vez.
+- **Orden por grupo:** mantener OK en un canal → "Ordenar este grupo" (como Ajustes → orden de la lista → número →
+  nombre → manual). Mover un canal deja en manual solo ese grupo (`src/groupSort.ts`).
+- **Mantener Atrás** en la guía: el canal que suena pasa a pantalla completa (`useBackHold`; el nativo avisa la tecla
+  Atrás sin consumirla).
+
 ## Estado (1.6.4)
 
 - **Números de canal con decimales:** el núcleo redondeaba `num` de Xtream (y `tvg-chno` de M3U, y el número de
