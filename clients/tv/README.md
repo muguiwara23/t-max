@@ -7,6 +7,22 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (1.6.0)
+
+- **Menús compactos por páginas.** Canal: ⏯ (⏪ ⏩ En vivo con pausa) · Favorito · Audio · Subtítulos · Imagen › ·
+  Ajustes del canal › · Más ›. Películas/series: ⏪ ⏯ ⏩ · Audio · Subtítulos · Imagen › · Más ›. Atrás vuelve a la
+  página principal. Todo se esconde solo a los 8 s sin tocar el control.
+- **Imagen 4:3 y 16:9** (además de Ajustar/Llenar/Estirar): caja con esa forma y el video estirado dentro (corrige
+  fuentes estiradas); en mpv `video-aspect-override`.
+- **Pantalla completa:** ← o → abre la guía de canales **a la derecha** (la información técnica pasó a Más). EN VIVO
+  arriba a la izquierda y la hora arriba a la derecha; insignias de calidad (Full HD, fps, códec) en la información.
+- **Numeración 1, 2, 3… por grupo** o la de la lista (Ajustes → Listas y app). El número escrito con
+  el control usa la misma numeración.
+- **Listas circulares:** abajo en el último canal/grupo vuelve al primero y arriba en el primero va al último (guía,
+  grupos y listas de pantalla completa).
+- **Siguiente episodio solo:** al terminar, "Siguiente en 10 s" con Ver ahora / Salir.
+- **Letra grande** (Ajustes → Colores y letra; se aplica al abrir la app) y **fondo difuminado** en las fichas.
+
 ## Estado (1.5.0)
 
 - **Cortes al reproducir:** después de un corte, ExoPlayer seguía con solo 1 s de colchón (el parche de expo-video

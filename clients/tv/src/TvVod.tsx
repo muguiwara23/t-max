@@ -325,6 +325,8 @@ export function MovieDetail({ item, onPlay, onChanged }: { item: VodItem; onPlay
 
   return (
     <View style={[StyleSheet.absoluteFill, styles.detail]}>
+      {/* Fondo: la imagen de la película (o su póster) difuminada. */}
+      {d?.backdrop ?? poster ? <Image source={{ uri: (d?.backdrop ?? poster)! }} blurRadius={18} resizeMode="cover" style={[StyleSheet.absoluteFill, { opacity: 0.22 }]} /> : null}
       {d?.backdrop ? <Image source={{ uri: d.backdrop }} style={[StyleSheet.absoluteFill, { opacity: 0.18 }]} resizeMode="cover" /> : null}
       <Poster uri={poster} title={title} width={170} tone={TONES[0]!} radiusPx={radius.md} />
       <View style={{ flex: 1, gap: 8 }}>
@@ -412,6 +414,7 @@ export function SeriesDetail({ item, onPlay, onChanged }: { item: VodItem; onPla
 
   return (
     <View style={[StyleSheet.absoluteFill, styles.detail]}>
+      {poster ? <Image source={{ uri: poster }} blurRadius={18} resizeMode="cover" style={[StyleSheet.absoluteFill, { opacity: 0.22 }]} /> : null}
       <View style={{ width: 170, gap: 10 }}>
         <Poster uri={poster} title={title} width={170} tone={TONES[1]!} radiusPx={radius.md} />
       </View>

@@ -24,6 +24,9 @@ export type StartFull = 'off' | 'on';
 export type Timeshift = 'off' | 'on';
 /** Audio: lo decodifica la TV (y si no puede, la app) o siempre la app (software). */
 export type DecodeAudio = 'tv' | 'sw';
+/** Número de canal: el de la lista (p. ej. Dispatcharr 100.1) o 1, 2, 3… dentro de cada grupo. */
+export type Numbering = 'group' | 'list';
+export type FontSize = 'normal' | 'large';
 export type Accent = 'lima' | 'azul' | 'naranja' | 'rosa' | 'morado' | 'turquesa';
 
 export interface TvPrefs {
@@ -41,6 +44,8 @@ export interface TvPrefs {
   startFull: StartFull;
   timeshift: Timeshift;
   decode: DecodeAudio;
+  numbering: Numbering;
+  fontSize: FontSize;
 }
 
 export const ENGINE_LABEL: Record<Engine, string> = { auto: 'Automático (ExoPlayer, si falla mpv)', exo: 'ExoPlayer', mpv: 'mpv' };
@@ -73,16 +78,18 @@ const ALLOWED: { [K in keyof TvPrefs]: readonly TvPrefs[K][] } = {
   startFull: ['off', 'on'],
   timeshift: ['on', 'off'],
   decode: ['tv', 'sw'],
+  numbering: ['group', 'list'],
+  fontSize: ['normal', 'large'],
 };
 export function options<K extends keyof TvPrefs>(key: K): readonly TvPrefs[K][] {
   return ALLOWED[key];
 }
 const KEYS: Record<keyof TvPrefs, string> = {
   engine: 'tvEngine', buffer: 'tvBuffer', sort: 'tvSort', auto: 'tvAutoRefresh',
-  audioLang: 'tvAudioLang', subLang: 'tvSubLang', guideBack: 'tvGuideBack', guideAhead: 'tvGuideAhead', remindBefore: 'tvRemindBefore', accent: 'tvAccent', afr: 'tvAfr', startFull: 'tvStartFull', timeshift: 'tvTimeshift', decode: 'tvDecode',
+  audioLang: 'tvAudioLang', subLang: 'tvSubLang', guideBack: 'tvGuideBack', guideAhead: 'tvGuideAhead', remindBefore: 'tvRemindBefore', accent: 'tvAccent', afr: 'tvAfr', startFull: 'tvStartFull', timeshift: 'tvTimeshift', decode: 'tvDecode', numbering: 'tvNumbering', fontSize: 'tvFontSize',
 };
 
-const DEFAULTS: TvPrefs = { engine: 'auto', buffer: 'mid', sort: 'list', auto: '24', audioLang: 'auto', subLang: 'off', guideBack: '6', guideAhead: '36', remindBefore: '1', accent: 'lima', afr: 'off', startFull: 'off', timeshift: 'on', decode: 'tv' };
+const DEFAULTS: TvPrefs = { engine: 'auto', buffer: 'mid', sort: 'list', auto: '24', audioLang: 'auto', subLang: 'off', guideBack: '6', guideAhead: '36', remindBefore: '1', accent: 'lima', afr: 'off', startFull: 'off', timeshift: 'on', decode: 'tv', numbering: 'group', fontSize: 'normal' };
 let cache: TvPrefs | null = null;
 const listeners = new Set<(p: TvPrefs) => void>();
 

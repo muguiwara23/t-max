@@ -16,7 +16,8 @@ import { makeHold, setCapture, useRemote } from './remote';
 import { resolveVod } from './stalkerVod';
 import { TmaxTv } from '../modules/tmax-tv';
 import { exoFps, setFrameRate } from './afr';
-import { FIT_LABEL, cycleFit, fitFor, loadFits } from './fit';
+import { qualityBadges } from './quality';
+import { FITS, FIT_LABEL, cycleFit, fitFor, fitRatio, loadFits, setFit } from './fit';
 import { applyExoLangs } from './lang';
 import { cycleSleep, sleepLabel } from './sleep';
 import { exoBuffer, loadTvPrefs, peekTvPrefs } from './tvPrefs';
@@ -32,7 +33,9 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
   useKeepAwake();
   const [index, setIndex] = useState(req.index);
   const [bar, setBar] = useState(true);
-  const [opts, setOpts] = useState<{ title: string; items: Opt[] } | null>(null);
+  const [opts, setOpts] = useState<{ title: string; items: Opt[]; page?: 'main' | 'image' | 'more' } | null>(null);
+  // Siguiente episodio: cuenta atrás al terminar uno (null = no hay cuenta).
+  const [nextIn, setNextIn] = useState<number | null>(null);
   const [pos, setPos] = useState(0);
   const [dur, setDur] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -157,7 +160,7 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
     const s6 = player.addListener('availableSubtitleTracksChange', pickLangs);
     const s4 = player.addListener('playToEnd', () => {
       void save(true);
-      if (index + 1 < req.queue.length) setIndex(index + 1);
+      if (index + 1 < req.queue.length) setNextIn(10); // "Siguiente en 10 s" (se puede cancelar)
       else onClose();
     });
     return () => {
@@ -172,36 +175,57 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
     };
   }, [player, index]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Las flechas y OK son del reproductor, salvo cuando están abiertas las opciones de abajo.
+  // Las flechas y OK son del reproductor, salvo con las opciones abiertas o el aviso de siguiente episodio.
   useEffect(() => {
-    setCapture(opts ? 'none' : 'all');
-  }, [opts]);
+    setCapture(opts || nextIn !== null ? 'none' : 'all');
+  }, [opts, nextIn !== null]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (nextIn === null) return;
+    if (nextIn <= 0) {
+      setNextIn(null);
+      setIndex((i) => Math.min(i + 1, req.queue.length - 1));
+      return;
+    }
+    const t = setTimeout(() => setNextIn((n) => (n === null ? null : n - 1)), 1000);
+    return () => clearTimeout(t);
+  }, [nextIn]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => setCapture('none'), []);
 
-  const openOptions = () => {
-    const items: Opt[] = [
-      // Controles visibles: la selección empieza en Pausa/Play.
-      { label: '⏪ 10 s', run: () => { player.seekBy(-10); setTick((t) => t + 1); } },
-      { label: () => (player.playing ? '⏸ Pausa' : '▶ Play'), focus: true, run: () => { if (player.playing) player.pause(); else player.play(); setTimeout(() => setTick((t) => t + 1), 150); } },
-      { label: '⏩ 10 s', run: () => { player.seekBy(10); setTick((t) => t + 1); } },
-      { label: 'Audio', run: () => tracks('audio') },
-      { label: 'Subtítulos', run: () => tracks('subs') },
-      {
-        label: () => `Velocidad: ${String(player.playbackRate).replace('.', ',')}×`,
-        run: () => {
-          const i = SPEEDS.indexOf(player.playbackRate);
-          player.playbackRate = SPEEDS[(i + 1) % SPEEDS.length] ?? 1;
-          setTick((t) => t + 1);
+  const openOptions = (page: 'main' | 'image' | 'more' = 'main') => {
+    const back: Opt = { label: '‹ Volver', run: () => openOptions('main') };
+    let items: Opt[];
+    if (page === 'image') {
+      items = [back, ...FITS.map((f) => ({ label: () => `${FIT_LABEL[f]}${fitFor('vod') === f ? '  ✓' : ''}`, run: () => void setFit('vod', f).then(() => setTick((t) => t + 1)) }))];
+    } else if (page === 'more') {
+      items = [
+        back,
+        {
+          label: () => `Velocidad: ${String(player.playbackRate).replace('.', ',')}×`,
+          run: () => {
+            const i = SPEEDS.indexOf(player.playbackRate);
+            player.playbackRate = SPEEDS[(i + 1) % SPEEDS.length] ?? 1;
+            setTick((t) => t + 1);
+          },
         },
-      },
-      { label: sleepLabel, run: () => { cycleSleep(); setTick((t) => t + 1); } },
-      { label: () => `Imagen: ${FIT_LABEL[fitFor('vod')]}`, run: () => void cycleFit('vod').then(() => setTick((t) => t + 1)) },
-    ];
-    if (index + 1 < req.queue.length) items.push({ label: 'Siguiente episodio', run: () => { void save(); setOpts(null); setIndex(index + 1); } });
-    if (index > 0) items.push({ label: 'Episodio anterior', run: () => { void save(); setOpts(null); setIndex(index - 1); } });
-    items.push({ label: 'Reproductor externo', run: () => void external() });
-    items.push({ label: 'Salir', run: () => void close() });
-    setOpts({ title: 'Controles', items });
+        { label: sleepLabel, run: () => { cycleSleep(); setTick((t) => t + 1); } },
+      ];
+      if (index + 1 < req.queue.length) items.push({ label: 'Siguiente episodio', run: () => { void save(); setOpts(null); setIndex(index + 1); } });
+      if (index > 0) items.push({ label: 'Episodio anterior', run: () => { void save(); setOpts(null); setIndex(index - 1); } });
+      items.push({ label: 'Reproductor externo', run: () => void external() });
+      items.push({ label: 'Salir', run: () => void close() });
+    } else {
+      items = [
+        // Controles visibles: la selección empieza en Pausa/Play.
+        { label: '⏪ 10 s', run: () => { player.seekBy(-10); setTick((t) => t + 1); } },
+        { label: () => (player.playing ? '⏸ Pausa' : '▶ Play'), focus: true, run: () => { if (player.playing) player.pause(); else player.play(); setTimeout(() => setTick((t) => t + 1), 150); } },
+        { label: '⏩ 10 s', run: () => { player.seekBy(10); setTick((t) => t + 1); } },
+        { label: 'Audio', run: () => tracks('audio') },
+        { label: 'Subtítulos', run: () => tracks('subs') },
+        { label: () => `Imagen: ${FIT_LABEL[fitFor('vod')]} ›`, run: () => openOptions('image') },
+        { label: 'Más ›', run: () => openOptions('more') },
+      ];
+    }
+    setOpts({ title: 'Controles', items, page });
   };
 
   const tracks = (kind: 'audio' | 'subs') => {
@@ -250,7 +274,7 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
   const idle = useRef<ReturnType<typeof setTimeout> | null>(null);
   const kick = () => {
     if (idle.current) clearTimeout(idle.current);
-    idle.current = setTimeout(() => setOpts((o) => (o && o.title === 'Controles' ? null : o)), 8000);
+    idle.current = setTimeout(() => setOpts(null), 8000);
   };
   useEffect(() => {
     if (opts) kick();
@@ -260,6 +284,7 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
   }, [opts]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useRemote((e) => {
+    if (nextIn !== null) return;
     if (opts) {
       kick();
       return; // con los controles abiertos, Android mueve la selección
@@ -284,8 +309,13 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (nextIn !== null) {
+        setNextIn(null);
+        return true;
+      }
       if (opts) {
-        setOpts(null);
+        if (opts.page && opts.page !== 'main') openOptions('main');
+        else setOpts(null);
         return true;
       }
       void close();
@@ -298,7 +328,15 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
 
   return (
     <View style={[StyleSheet.absoluteFill, { backgroundColor: '#000' }]}>
-      <VideoView player={player} style={StyleSheet.absoluteFill} nativeControls={false} contentFit={fitFor('vod')} />
+      {fitRatio(fitFor('vod')) ? (
+        <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
+          <View style={{ height: '100%', aspectRatio: fitRatio(fitFor('vod'))!, maxWidth: '100%' }}>
+            <VideoView player={player} style={StyleSheet.absoluteFill} nativeControls={false} contentFit="fill" />
+          </View>
+        </View>
+      ) : (
+        <VideoView player={player} style={StyleSheet.absoluteFill} nativeControls={false} contentFit={fitFor('vod') as 'contain' | 'cover' | 'fill'} />
+      )}
       {msg ? (
         <View style={styles.center} pointerEvents="none">
           <View style={styles.msg}><T kind="body" weight="bold" style={{ textAlign: 'center' }}>{msg}</T></View>
@@ -308,6 +346,11 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
         <View style={[styles.bar, opts && { bottom: 78 }]} pointerEvents="none">
           <T kind="title" weight="bold" lines={1}>{item.title}</T>
           {item.subtitle ? <T kind="label" color={colors.textSecondary} lines={1}>{item.subtitle}</T> : null}
+          {qualityBadges(player).length ? (
+            <View style={{ flexDirection: 'row', gap: 6, marginTop: 2 }}>
+              {qualityBadges(player).map((b) => <View key={b} style={styles.badge}><T kind="caption" weight="bold">{b}</T></View>)}
+            </View>
+          ) : null}
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 4 }}>
             <T kind="caption" color={colors.textSecondary}>{clock(pos)}</T>
             <View style={styles.track}><View style={[styles.fill, { width: `${pct}%` }]} /></View>
@@ -316,12 +359,26 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
           {!opts ? <T kind="caption" color={colors.textTertiary} lines={1}>OK = controles (pausa, ⏪ ⏩, audio…) · ← → = retroceder / adelantar · Atrás = salir</T> : null}
         </View>
       )}
+      {nextIn !== null && req.queue[index + 1] ? (
+        <FocusTrap style={styles.next}>
+          <T kind="caption" weight="bold" color={colors.textSecondary}>SIGUIENTE EN {nextIn} S</T>
+          <T kind="body" weight="bold" lines={1}>{req.queue[index + 1]!.subtitle ?? req.queue[index + 1]!.title}</T>
+          <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
+            <Pressable hasTVPreferredFocus onPress={() => { setNextIn(null); setIndex(index + 1); }} style={({ focused }) => [styles.chip, focused && styles.focus]}>
+              {({ focused }) => <T kind="label" weight="bold" color={focused ? colors.onAccent : colors.text}>Ver ahora</T>}
+            </Pressable>
+            <Pressable onPress={() => { setNextIn(null); void close(); }} style={({ focused }) => [styles.chip, focused && styles.focus]}>
+              {({ focused }) => <T kind="label" weight="bold" color={focused ? colors.onAccent : colors.text}>Salir</T>}
+            </Pressable>
+          </View>
+        </FocusTrap>
+      ) : null}
       {opts && (
         <FocusTrap style={styles.optBar}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.optRow}>
             <T kind="caption" weight="bold" color={colors.textSecondary} style={{ marginRight: 4 }}>{opts.title.toUpperCase()}</T>
             {opts.items.map((o, i) => (
-              <Pressable key={i} hasTVPreferredFocus={opts.items.some((x) => x.focus) ? !!o.focus : i === 0} onPress={o.run} style={({ focused }) => [styles.chip, o.on && styles.on, focused && styles.focus]}>
+              <Pressable key={`${opts.page ?? opts.title}-${i}`} hasTVPreferredFocus={opts.items.some((x) => x.focus) ? !!o.focus : i === 0} onPress={o.run} style={({ focused }) => [styles.chip, o.on && styles.on, focused && styles.focus]}>
                 {({ focused }) => <T kind="label" weight="semibold" lines={1} color={focused ? colors.onAccent : o.on ? colors.accent : colors.text}>{optLabel(o)}{o.on ? '  ✓' : ''}</T>}
               </Pressable>
             ))}
@@ -339,6 +396,8 @@ const styles = StyleSheet.create({
   track: { flex: 1, height: 5, borderRadius: 3, backgroundColor: colors.hover, overflow: 'hidden' },
   fill: { height: 5, backgroundColor: colors.accent },
   optBar: { position: 'absolute', left: 24, right: 24, bottom: 20, height: 50, borderRadius: radius.lg, backgroundColor: colors.overlayPanel, justifyContent: 'center' },
+  next: { position: 'absolute', right: 24, bottom: 24, width: 360, padding: 14, gap: 2, borderRadius: radius.lg, backgroundColor: colors.overlayPanel },
+  badge: { paddingHorizontal: 7, paddingVertical: 1, borderRadius: 5, borderWidth: 1, borderColor: colors.textTertiary },
   optRow: { alignItems: 'center', gap: 8, paddingHorizontal: 10 },
   chip: { height: 34, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: colors.raised, justifyContent: 'center' },
   on: { backgroundColor: colors.raised },

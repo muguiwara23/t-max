@@ -13,7 +13,8 @@ import Video, { type VideoHandle } from '@shared/ui/Video';
 
 import { TmaxTv } from '../modules/tmax-tv';
 import { exoFps, setFrameRate } from './afr';
-import { mpvFitProps, type Fit } from './fit';
+import { qualityBadges } from './quality';
+import { fitRatio, mpvFitProps, type Fit } from './fit';
 import { applyExoLangs, mpvLangProps } from './lang';
 import { exoBuffer, mpvBuffer, type AudioLang, type BufferLevel, type Engine, type SubLang } from './tvPrefs';
 
@@ -36,6 +37,8 @@ export interface TvVideoHandle {
   target(): PlaybackTarget | null;
   /** Datos técnicos del video en este momento (motor, formato, códec, resolución). */
   info(): string | null;
+  /** Insignias de calidad (Full HD, 50 fps, H.264…); vacío con mpv. */
+  badges(): string[];
 }
 
 interface Props {
@@ -302,12 +305,22 @@ const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, eng
     },
     target: () => target.current,
     info: () => (active === 'exo' ? exoInfo(player, target.current?.format ?? '') : null),
+    badges: () => (active === 'exo' ? qualityBadges(player) : []),
   }), [active, player]);
 
   return (
     <View style={[styles.box, style]}>
       {active === 'exo' ? (
-        <VideoView player={player} style={StyleSheet.absoluteFill} nativeControls={false} contentFit={fit} />
+        fitRatio(fit) ? (
+          // 4:3 / 16:9: caja con esa forma, centrada, y el video estirado dentro (corrige fuentes estiradas).
+          <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
+            <View style={{ height: '100%', aspectRatio: fitRatio(fit)!, maxWidth: '100%' }}>
+              <VideoView player={player} style={StyleSheet.absoluteFill} nativeControls={false} contentFit="fill" />
+            </View>
+          </View>
+        ) : (
+          <VideoView player={player} style={StyleSheet.absoluteFill} nativeControls={false} contentFit={fit as 'contain' | 'cover' | 'fill'} />
+        )
       ) : (
         <Video
           ref={mpv}

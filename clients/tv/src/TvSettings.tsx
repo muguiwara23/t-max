@@ -223,6 +223,11 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
 
         <View style={styles.card}>
           <T kind="title" weight="bold">Canales y actualización</T>
+          <T kind="label" color={colors.textSecondary}>Número de canal</T>
+          <View style={styles.rowWrap}>
+            <Opt label="1, 2, 3… en cada grupo" on={prefs.numbering === 'group'} onPress={() => void setTvPref('numbering', 'group')} />
+            <Opt label="El de la lista (p. ej. 100.1)" on={prefs.numbering === 'list'} onPress={() => void setTvPref('numbering', 'list')} />
+          </View>
           <T kind="label" color={colors.textSecondary} style={{ marginTop: 8 }}>Orden de canales</T>
           <View style={styles.rowWrap}>
             {(['list', 'name', 'number', 'manual'] as const).map((s) => <Opt key={s} label={SORT_LABEL[s]} on={prefs.sort === s} onPress={() => { void setTvPref('sort', s); onChanged(); }} />)}
@@ -295,7 +300,13 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
       </View>
 
         <View style={styles.card}>
-          <T kind="title" weight="bold">Colores</T>
+          <T kind="title" weight="bold">Colores y letra</T>
+          <T kind="label" color={colors.textSecondary}>Tamaño de letra</T>
+          <View style={styles.rowWrap}>
+            <Opt label="Normal" on={prefs.fontSize === 'normal'} onPress={() => void setTvPref('fontSize', 'normal')} />
+            <Opt label="Grande" on={prefs.fontSize === 'large'} onPress={() => void setTvPref('fontSize', 'large')} />
+          </View>
+          <T kind="label" color={colors.textSecondary}>Color</T>
           <View style={styles.rowWrap}>
             {options('accent').map((a) => (
               <Pressable key={a} onPress={() => void setTvPref('accent', a)} style={({ focused }) => [styles.opt, { flexDirection: 'row', alignItems: 'center', gap: 8 }, focused && { backgroundColor: colors.hover, borderColor: ACCENT_HEX[a], borderWidth: 2 }]}>
@@ -304,7 +315,7 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
               </Pressable>
             ))}
           </View>
-          <T kind="caption" color={colors.textSecondary}>El color nuevo se ve completo la próxima vez que abras T-Max TV.</T>
+          <T kind="caption" color={colors.textSecondary}>El color y el tamaño de letra nuevos se ven completos la próxima vez que abras T-Max TV.</T>
           <View style={styles.rowWrap}>
             <Opt label="Cerrar la app ahora para aplicarlo" onPress={() => BackHandler.exitApp()} />
           </View>
