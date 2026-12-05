@@ -108,3 +108,17 @@ Ver ADR-0005. Antes de cada commit se revisa que no haya credenciales, dominios 
 - Al pausar, el grabador guarda el canal en un archivo de la carpeta de grabaciones y el reproductor lo lee desde
   `GET /ts` del servidor local. `/ts` **solo responde a la propia TV (127.0.0.1)** y pide el identificador de esa
   pausa. El archivo se borra al volver al vivo, al cambiar de canal o al salir; máximo 60 minutos.
+
+## T-Max TV: Top 10 y fondos de películas/series (TV 1.8)
+
+- El inicio de Películas/Series pide **solo la lista de lo popular de la semana** a la fuente elegida en
+  Ajustes → Películas y series, directo desde la TV (sin servidor de T-Max). No se manda qué ve la persona,
+  qué hay en su lista ni sus búsquedas; el cruce con el catálogo se hace en la TV.
+- Fuentes: Cinemeta (`v3-cinemeta.strem.io`, sin llave; las imágenes de fondo pueden venir de
+  `images.metahub.space`), TMDB (`api.themoviedb.org` + `image.tmdb.org`, con la llave de la persona) o un
+  servidor de metadatos propio con el mismo formato (dirección que escribe la persona).
+- La llave de TMDB y la dirección del servidor se guardan solo en la base de datos de la TV (tabla `settings`),
+  nunca en el repositorio. Igual que las contraseñas de las fuentes, viajan en el respaldo al celular.
+- El servicio elegido ve la IP de la casa, como cualquier sitio que se visita.
+- Atribución que pide TMDB, visible en Ajustes y bajo el Top 10: "This product uses the TMDB API but is not
+  endorsed or certified by TMDB."

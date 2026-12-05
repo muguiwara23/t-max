@@ -61,6 +61,9 @@ const MIGRATIONS: string[] = [
    ALTER TABLE user_channels ADD COLUMN manual_sort INTEGER;`,
   // v6: datos extra de un título (p. ej. Stalker: comando del portal y ficha), para reabrirlo desde "Continuar viendo".
   `ALTER TABLE vod_items ADD COLUMN extra TEXT;`,
+  // v7: id de TMDB (si el proveedor lo manda) y fecha en que se agregó, para el inicio de Películas/Series.
+  `ALTER TABLE vod_items ADD COLUMN tmdb TEXT;
+   ALTER TABLE vod_items ADD COLUMN added INTEGER;`,
 ];
 
 export function getDb(): Promise<SQLite.SQLiteDatabase> {
@@ -126,8 +129,8 @@ export async function replaceVodContent(sourceId: string, categories: VodCategor
     await insertMany(
       db,
       'vod_items',
-      ['key', 'source_id', 'kind', 'source_item_id', 'category_id', 'title', 'poster', 'rating', 'year', 'ext', 'sort', 'extra'],
-      items.map((x) => ({ ...x, extra: x.extra ?? null })),
+      ['key', 'source_id', 'kind', 'source_item_id', 'category_id', 'title', 'poster', 'rating', 'year', 'ext', 'sort', 'extra', 'tmdb', 'added'],
+      items.map((x) => ({ ...x, extra: x.extra ?? null, tmdb: x.tmdb ?? null, added: x.added ?? null })),
     );
   });
 }

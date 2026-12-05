@@ -8,8 +8,10 @@ import {
   parseAccount,
   parseCategories,
   parseLiveStreams,
+  parseSeries,
   parseSeriesInfo,
   parseVodInfo,
+  parseVodStreams,
   toNum,
   XtreamClient,
 } from '../src/xtream.ts';
@@ -116,4 +118,13 @@ test('toNum conserva los decimales de los números de canal', () => {
   assert.equal(toNum('12'), 12);
   assert.equal(toNum(''), null);
   assert.equal(toNum('abc'), null);
+});
+
+test('Xtream: fecha en que se agregó una película o serie', () => {
+  const m = parseVodStreams([{ stream_id: 1, name: 'Película (2024)', added: '1733400000', tmdb: '123' }]);
+  assert.equal(m[0]!.added, 1733400000);
+  assert.equal(m[0]!.tmdbId, '123');
+  const s = parseSeries([{ series_id: 2, name: 'Serie', last_modified: 1733300000 }]);
+  assert.equal(s[0]!.added, 1733300000);
+  assert.equal(parseVodStreams([{ stream_id: 3, name: 'Sin fecha' }])[0]!.added, null);
 });

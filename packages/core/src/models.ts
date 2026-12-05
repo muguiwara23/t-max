@@ -79,6 +79,8 @@ export interface VodMovie {
   year: number | null;
   containerExtension: string | null;
   tmdbId: string | null;
+  /** Cuándo la agregó el proveedor (segundos desde 1970), si lo dice. */
+  added?: number | null;
 }
 
 export interface VodMovieDetail extends VodMovie {
@@ -100,6 +102,8 @@ export interface SeriesSummary {
   rating: string | null;
   year: number | null;
   tmdbId: string | null;
+  /** Última vez que el proveedor la actualizó (segundos desde 1970), si lo dice. */
+  added?: number | null;
 }
 
 export interface Episode {

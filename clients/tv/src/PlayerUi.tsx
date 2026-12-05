@@ -32,13 +32,13 @@ export function CtlButton({ icon, glyph, label, onPress, first, active, big, onF
   big?: boolean;
   onFocus?: () => void;
 }) {
-  const size = big ? 64 : 52;
+  const size = big ? 50 : 40;
   return (
     <Pressable hasTVPreferredFocus={first} onPress={onPress} onFocus={onFocus} accessibilityLabel={label} style={styles.ctlWrap}>
       {({ focused }) => (
         <>
           <View style={[styles.ctl, { width: size, height: size, borderRadius: size / 2 }, active && styles.ctlActive, focused && styles.ctlFocus]}>
-            {icon ? <Icon name={icon} size={big ? 30 : 24} color={focused ? colors.onAccent : active ? colors.accent : colors.text} /> : null}
+            {icon ? <Icon name={icon} size={big ? 24 : 19} color={focused ? colors.onAccent : active ? colors.accent : colors.text} /> : null}
             {glyph ? <T kind="label" weight="bold" color={focused ? colors.onAccent : colors.text}>{glyph}</T> : null}
           </View>
           <T kind="caption" weight="semibold" lines={1} color={focused ? colors.text : 'transparent'} style={styles.ctlLabel}>{label}</T>
@@ -83,7 +83,7 @@ export function Scrubber({ pct, left, right, focusable, onFocus, onBlur, onPress
 }
 
 /** Panel a la derecha. La selección se queda adentro hasta cerrarlo con Atrás. */
-export function Sheet({ title, hint, children, width = 440, style }: {
+export function Sheet({ title, hint, children, width = 400, style }: {
   title: string;
   hint?: string;
   children: React.ReactNode;
@@ -133,18 +133,19 @@ export function SheetList({ title, children }: { title?: string; children: React
 
 const styles = StyleSheet.create({
   fade: { position: 'absolute', left: 0, right: 0 },
-  ctlWrap: { alignItems: 'center', width: 84 },
+  ctlWrap: { alignItems: 'center', width: 70 },
   ctl: { alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.12)' },
   ctlActive: { borderWidth: 2, borderColor: colors.accent },
   ctlFocus: { backgroundColor: colors.accent, transform: [{ scale: 1.08 }] },
-  ctlLabel: { marginTop: 6, width: 150, textAlign: 'center' },
+  ctlLabel: { marginTop: 5, width: 140, textAlign: 'center' },
   scrubWrap: { flexDirection: 'row', alignItems: 'center', gap: 14, borderRadius: radius.md, paddingHorizontal: 6 },
   time: { width: 76, fontVariant: ['tabular-nums'] },
   track: { height: 5, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.25)', overflow: 'hidden' },
   fill: { height: 5, backgroundColor: colors.accent },
   knob: { position: 'absolute', width: 20, height: 20, marginLeft: -10, borderRadius: 10, backgroundColor: colors.text, top: 7 },
   marker: { position: 'absolute', bottom: 30, marginLeft: -34, width: 68, alignItems: 'center', paddingVertical: 3, borderRadius: 6, backgroundColor: colors.accent },
-  sheet: { position: 'absolute', right: 0, top: 0, bottom: 0, padding: 28, paddingTop: 36, backgroundColor: 'rgba(16,18,22,0.96)' },
-  row: { height: 50, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, borderRadius: radius.md },
+  // Panel flotante: separado de las orillas y con esquinas redondeadas.
+  sheet: { position: 'absolute', right: 20, top: 20, bottom: 20, padding: 24, paddingTop: 26, borderRadius: radius.xl, backgroundColor: 'rgba(16,18,22,0.95)' },
+  row: { height: 44, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, borderRadius: radius.md },
   rowFocus: { backgroundColor: colors.accent },
 });

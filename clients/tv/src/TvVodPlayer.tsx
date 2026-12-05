@@ -90,6 +90,8 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
   // Cargar el elemento actual. Si el servidor responde con error (p. ej. 500 porque todavía tiene
   // abierta la conexión anterior), se pide un enlace nuevo y se reintenta hasta 2 veces, esperando un poco.
   const tries = useRef(0);
+  // Posición a la que se saltó para continuar (para saber si un error vino de ese salto).
+  const seekedAt = useRef<number | null>(null);
   const loadSeq = useRef(0);
   const load = (resumeAt: number | null) => {
     const seq = ++loadSeq.current;
@@ -120,13 +122,19 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
     const s1 = player.addListener('statusChange', ({ status, error }) => {
       if (status === 'readyToPlay') {
         setMsg(null);
-        if (startAt.current) {
-          player.currentTime = startAt.current;
-          startAt.current = null;
-        }
       } else if (status === 'loading') setMsg('Cargando…');
       else if (status === 'error') {
         const why = error?.message ?? 'error desconocido';
+        // Falló justo al saltar a donde se quedó: algunos servidores no dejan saltar. Se empieza desde el inicio.
+        if (seekedAt.current !== null && tries.current < 2) {
+          tries.current++;
+          const at = seekedAt.current;
+          seekedAt.current = null;
+          startAt.current = null;
+          setMsg(`No se pudo continuar en ${clock(at)} (el servidor no deja saltar). Empezando desde el inicio…`);
+          setTimeout(() => load(null), 1500);
+          return;
+        }
         if (tries.current < 2) {
           tries.current++;
           setMsg(`El servidor respondió con error (${why}). Reintentando (${tries.current} de 2)…`);
@@ -145,6 +153,15 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
       if (Date.now() - live.current.lastSave > 15000) void save();
     });
     const s3 = player.addListener('playingChange', ({ isPlaying }) => {
+      // Continuar donde se quedó: se salta cuando ya está reproduciendo (más seguro que antes de arrancar).
+      if (isPlaying && startAt.current) {
+        seekedAt.current = startAt.current;
+        player.currentTime = startAt.current;
+        startAt.current = null;
+        setTimeout(() => {
+          seekedAt.current = null;
+        }, 15000);
+      }
       setPlaying(isPlaying);
       if (!isPlaying) setBar(true);
       else showBar();

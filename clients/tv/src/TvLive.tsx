@@ -1384,8 +1384,8 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
       {/* ===== Pantalla completa: información del canal abajo y, con OK, los controles ===== */}
       {full && channel && (layer === 'info' || layer === 'details' || layer === 'menu') && (
         <>
-          <Fade edge="bottom" height={layer === 'menu' ? 290 : 200} />
-          <View style={[styles.banner, layer === 'menu' && { bottom: 140 }]} pointerEvents="none">
+          <Fade edge="bottom" height={layer === 'menu' ? 250 : 200} />
+          <View style={[styles.banner, layer === 'menu' && { bottom: 112 }]} pointerEvents="none">
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
             <T kind="body" weight="bold" style={{ flex: 1 }} lines={1}>{playing ? numOf(channel, playing.index) : ''}  {channel.name}{isFav(channel) ? '  ★' : ''}</T>
           </View>
@@ -1650,16 +1650,17 @@ const styles = StyleSheet.create({
   center: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
   msg: { maxWidth: 560, padding: 14, borderRadius: radius.lg, backgroundColor: colors.overlayPanel },
   banner: { position: 'absolute', left: 48, width: 560, bottom: 24, gap: 3 },
-  ctlRow: { position: 'absolute', left: 48, right: 48, bottom: 22, flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'center', gap: 4 },
+  ctlRow: { position: 'absolute', left: 48, right: 48, bottom: 18, flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'center', gap: 4 },
   welcome: { margin: 8, padding: 18, gap: 6, borderRadius: radius.lg, backgroundColor: colors.panel },
   wBtn: { height: 32, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: colors.raised, justifyContent: 'center' },
   chip: { height: 34, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: colors.raised, justifyContent: 'center' },
   leftPanel: { position: 'absolute', left: 18, top: 18, width: 300, borderRadius: radius.lg, backgroundColor: '#0D0F12F2', padding: 12, gap: 2 },
   // Menús de la guía: panel a la derecha, de arriba abajo, con lo de atrás oscurecido.
-  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: '#000000B3' },
-  sheet: { position: 'absolute', right: 0, top: 0, bottom: 0, width: 380, backgroundColor: '#14171C', paddingHorizontal: 16, paddingVertical: 14, gap: 2 },
+  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: '#00000066' },
+  // Paneles flotantes (como antes): separados de las orillas y redondeados.
+  sheet: { position: 'absolute', right: 16, top: 16, bottom: 16, width: 380, borderRadius: radius.xl, backgroundColor: '#14171CF2', paddingHorizontal: 16, paddingVertical: 14, gap: 2 },
   // Pantalla completa: una sola columna a la izquierda (grupos o canales, nunca las dos encimadas).
-  side: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 380, backgroundColor: '#0B0D10EE', paddingTop: 12, paddingHorizontal: 10 },
+  side: { position: 'absolute', left: 16, top: 16, bottom: 16, width: 380, borderRadius: radius.xl, backgroundColor: '#0B0D10F2', paddingTop: 12, paddingHorizontal: 10 },
   col: { flex: 1 },
   colHead: { marginLeft: 8, marginBottom: 4 },
   live: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 8, height: 20, borderRadius: radius.pill, backgroundColor: '#FF5A4E33' },

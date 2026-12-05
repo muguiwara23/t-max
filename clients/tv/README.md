@@ -7,6 +7,22 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (1.8.0)
+
+- **Inicio de Películas y Series** (`src/TvVodHome.tsx`, diseño "Películas — inicio" del lienzo): destacado con fondo
+  grande, sinopsis y Ver · Más info · Mi lista · Categorías; filas Continuar viendo, Top 10 de la semana,
+  Agregadas recientemente, Mejor calificadas y Mi lista. El destacado sigue a la selección. "Categorías" abre la vista
+  de antes; Atrás regresa al inicio. Ajustes → Películas y series → Inicio clásico lo apaga.
+- **Top 10 y fondos** (`@shared/data/meta.ts`): Cinemeta (sin llave, en inglés), TMDB (llave de la persona, en español)
+  o un servidor de metadatos propio con el mismo formato. Se cruza con el catálogo por id de TMDB o por título y año
+  (`meta-match.ts`, con pruebas). Se guarda 12 h. Solo se piden listas de tendencias (ver `docs/security-privacy.md`).
+- BD v7: `vod_items.tmdb` y `vod_items.added` (Xtream `added` / `last_modified`), para el cruce y "Agregadas recientemente".
+  Hace falta actualizar la lista una vez para llenarlos.
+- **¿Continuar o empezar desde el inicio?** al dar OK a una película o episodio ya empezado (también desde
+  Continuar viendo, que antes no arrancaba en algunos casos). Continuar salta a la posición cuando el video ya está
+  reproduciendo; si el servidor no deja saltar, empieza desde el inicio y lo avisa.
+- Botones de los reproductores más chicos; paneles (lista de canales, guía, opciones) flotantes y redondeados.
+
 ## Estado (1.7.1)
 
 - Correcciones de Arturo sobre el diseño (lienzo "T-Max TV — pantalla principal", fila "Rediseño 1.7"):

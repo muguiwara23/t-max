@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { BackHandler, Dimensions, FlatList, Image, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import type { Episode, SeriesDetail, VodMovieDetail } from '@tmax/core';
+import { getSetting } from '@shared/data/db';
 import { hhmm } from '@shared/data/mapping';
 import {
   VOD_ALL, VOD_FAV, continueWatching, forgetProgress, forgetSeriesProgress, getVodItem, listVodCategories, listVodItems, movieDetail, seriesDetail,
@@ -21,10 +22,13 @@ import {
   isStalkerCat, isStalkerItem, rememberStalkerItem, stalkerCategories, stalkerEpisodeStream, stalkerInfo, stalkerItems,
   stalkerMovieStream, stalkerSeriesDetail, stalkerVodSources,
 } from './stalkerVod';
+import TvVodHome from './TvVodHome';
 import TvVodPlayer from './TvVodPlayer';
-import { TrapV, TvRail, useFirstFocus, type Nav } from './ui';
+import { FocusTrap, TrapV, TvRail, useFirstFocus, type Nav } from './ui';
 
 const CONT = '__cont';
+/** El inicio (destacado + filas). Se puede apagar en Ajustes → Películas y series → Inicio clásico. */
+const HOME = '__home';
 const PAGE = 120;
 const CAT_W = 180;
 
@@ -38,6 +42,15 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
 
   const [cats, setCats] = useState<Entry[]>([]);
   const [cat, setCat] = useState<string>(CONT);
+  // Inicio nuevo (destacado y filas) o el clásico (categorías y cuadrícula).
+  const [home, setHome] = useState<boolean | null>(null);
+  useEffect(() => {
+    getSetting('vodHome').then((v) => {
+      const on = v !== 'classic';
+      setHome(on);
+      if (on) setCat(HOME);
+    }).catch(() => setHome(false));
+  }, [extVersion]);
   const [items, setItems] = useState<VodItem[]>([]);
   const [cont, setCont] = useState<UserVod[]>([]);
   const [more, setMore] = useState(true);
@@ -53,6 +66,25 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
     if (!open) posterFocus.arm();
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   const [play, setPlay] = useState<VodPlayRequest | null>(null);
+  // "¿Continuar o empezar desde el inicio?" (solo al dar OK a algo ya empezado).
+  const [ask, setAsk] = useState<ResumeAsk | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const flashNote = (m: string) => {
+    setNote(m);
+    setTimeout(() => setNote((x) => (x === m ? null : x)), 4000);
+  };
+  /** Película ya empezada: preguntar antes de abrir. */
+  const askMovie = (it: VodItem, position: number, duration: number) => {
+    const at = resumeFrom(position, duration);
+    if (at === null) return setOpen(it);
+    setAsk({
+      title: it.title,
+      at,
+      onResume: () => setPlay(movieRequest(it, null, at)),
+      onStart: () => setPlay(movieRequest(it, null, null)),
+      onDetail: () => setOpen(it),
+    });
+  };
   const [version, setVersion] = useState(0);
   // Control parental: al bloquear o escribir el PIN se recargan las categorías.
   const [lockV, setLockV] = useState(0);
@@ -74,6 +106,7 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
       const c = cAll.filter((u) => !off.has(u.key.split(':')[0]!));
       setCont(c);
       const out: Entry[] = [
+        ...(home ? [{ kind: 'cat' as const, id: HOME, name: 'Inicio', count: null }] : []),
         { kind: 'cat', id: CONT, name: 'Continuar viendo', count: c.length },
         { kind: 'cat', id: VOD_FAV, name: 'Favoritos', count: null },
         { kind: 'cat', id: VOD_ALL, name: 'Todas', count: null },
@@ -95,11 +128,11 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
       }
       if (c.length === 0) setCat((v) => (v === CONT ? VOD_ALL : v));
     })().catch(() => setCats([]));
-  }, [kind, extVersion, version, lockV]);
+  }, [kind, extVersion, version, lockV, home]);
 
   // Carteles de la categoría elegida (de 120 en 120).
   useEffect(() => {
-    if (cat === CONT) return;
+    if (cat === CONT || cat === HOME) return;
     let alive = true;
     setItems([]);
     setMore(true);
@@ -158,22 +191,33 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
 
   const openCont = async (u: UserVod) => {
     const it = await getVodItem(kind === 'movie' ? u.key : u.parent_key ?? u.key).catch(() => null);
-    if (it) setOpen(it);
+    if (!it) return flashNote('Ya no está en el catálogo de la lista. Actualiza la lista o búscala.');
+    if (kind === 'movie' && !u.completed && u.position >= 30) return askMovie(it, u.position, u.duration);
+    setOpen(it);
   };
 
   // Atrás: cierra la ficha; en la cuadrícula, regresa a TV en vivo.
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (play) return false; // lo maneja el reproductor
+      if (ask) {
+        setAsk(null);
+        return true;
+      }
       if (open) {
         setOpen(null);
+        return true;
+      }
+      // Desde las categorías, Atrás regresa al inicio (si está encendido).
+      if (home && cat !== HOME) {
+        setCat(HOME);
         return true;
       }
       nav.go('live');
       return true;
     });
     return () => sub.remove();
-  }, [open, play, nav]);
+  }, [open, play, ask, nav, home, cat]);
 
   const pickTimer = useMemo(() => ({ t: null as ReturnType<typeof setTimeout> | null }), []);
   const focusCat = (id: string) => {
@@ -199,6 +243,7 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
             if (isCont) return void openCont(item as UserVod);
             const it = item as VodItem;
             if (isStalkerItem(it)) void rememberStalkerItem(it);
+            if (it.kind === 'movie' && !it.completed && it.position >= 30) return askMovie(it, it.position, it.duration);
             setOpen(it);
           }}
           style={({ focused }) => [{ width: posterW, marginBottom: 12 }, focused && { transform: [{ scale: 1.06 }] }]}>
@@ -225,6 +270,20 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
       <View style={[StyleSheet.absoluteFill, { padding: TV.pad, flexDirection: 'row', gap: TV.gap }, (open || play) && { display: 'none' }]}>
         <TvRail active={kind === 'movie' ? 'movies' : 'series'} nav={nav} />
 
+        {cat === HOME ? (
+          <View style={{ flex: 1 }}>
+            <TvVodHome kind={kind} version={version + extVersion}
+              onOpen={(it) => { if (isStalkerItem(it)) void rememberStalkerItem(it); setOpen(it); }}
+              onPlay={(it) => {
+                if (it.kind !== 'movie') return setOpen(it);
+                if (!it.completed && it.position >= 30) return askMovie(it, it.position, it.duration);
+                setPlay(movieRequest(it, null, null));
+              }}
+              onCont={(u) => void openCont(u)}
+              onBrowse={() => setCat(cont.length ? CONT : VOD_ALL)} />
+          </View>
+        ) : (
+        <>
         <TrapV style={[styles.panel, { width: CAT_W }]}>
           <FlatList
             data={cats}
@@ -273,11 +332,15 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
           />
           </TrapV>
         </View>
+        </>
+        )}
       </View>
 
       {open && !play && (open.kind === 'movie'
         ? <MovieDetail item={open} onPlay={setPlay} onChanged={() => setVersion((v) => v + 1)} />
-        : <SeriesDetail item={open} onPlay={setPlay} onChanged={() => setVersion((v) => v + 1)} />)}
+        : <SeriesDetail item={open} onPlay={setPlay} onAsk={setAsk} onChanged={() => setVersion((v) => v + 1)} />)}
+      {ask && !play && <ResumeDialog ask={ask} onClose={() => setAsk(null)} />}
+      {note ? <View style={styles.note} pointerEvents="none"><T kind="label" weight="bold">{note}</T></View> : null}
 
       {play && <TvVodPlayer req={play} onClose={() => { setPlay(null); setVersion((v) => v + 1); }} />}
     </View>
@@ -312,16 +375,7 @@ export function MovieDetail({ item, onPlay, onChanged }: { item: VodItem; onPlay
     .filter(Boolean)
     .join('  ·  ');
 
-  const start = (from: number | null) =>
-    onPlay({
-      queue: [{
-        key: item.key, kind: 'movie', sourceId: item.source_id,
-        ...(stk ? stalkerMovieStream(item) : { streamId: item.source_item_id, ext: d?.containerExtension ?? item.ext }),
-        title, subtitle: [d?.year ?? item.year, humanDuration(durationSec)].filter(Boolean).join(' · ') || null, poster, durationSec,
-      }],
-      index: 0,
-      startAt: from,
-    });
+  const start = (from: number | null) => onPlay(movieRequest(item, d, from, durationSec));
 
   return (
     <View style={[StyleSheet.absoluteFill, styles.detail]}>
@@ -365,7 +419,7 @@ function cleanEpisodeTitle(raw: string, series: string, n: number): string {
 }
 
 // ---------- ficha de serie ----------
-export function SeriesDetail({ item, onPlay, onChanged }: { item: VodItem; onPlay: (r: VodPlayRequest) => void; onChanged: () => void }) {
+export function SeriesDetail({ item, onPlay, onAsk, onChanged }: { item: VodItem; onPlay: (r: VodPlayRequest) => void; onAsk?: (a: ResumeAsk) => void; onChanged: () => void }) {
   const [d, setD] = useState<SeriesDetail | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [fav, setFav] = useState(item.favorite);
@@ -409,7 +463,14 @@ export function SeriesDetail({ item, onPlay, onChanged }: { item: VodItem; onPla
   });
   const playEp = (e: Episode) => {
     const p = progress.get(keyOf(e));
-    onPlay({ queue: episodes.map(playItem), index: Math.max(0, episodes.indexOf(e)), startAt: p && !p.completed ? resumeFrom(p.position, p.duration) : null });
+    const go = (startAt: number | null) => onPlay({ queue: episodes.map(playItem), index: Math.max(0, episodes.indexOf(e)), startAt });
+    // Episodio ya empezado: preguntar si sigue donde se quedó o empieza desde el inicio.
+    const at = p && !p.completed && p.position >= 30 ? resumeFrom(p.position, p.duration) : null;
+    if (at !== null && onAsk) {
+      onAsk({ title: `${episodeLabel(e)} · ${cleanEpisodeTitle(e.title || '', title, e.episode)}`, at, onResume: () => go(at), onStart: () => go(null) });
+      return;
+    }
+    go(p && !p.completed ? resumeFrom(p.position, p.duration) : null);
   };
 
   return (
@@ -480,6 +541,50 @@ export function SeriesDetail({ item, onPlay, onChanged }: { item: VodItem; onPla
   );
 }
 
+export interface ResumeAsk {
+  title: string;
+  at: number;
+  onResume: () => void;
+  onStart: () => void;
+  onDetail?: () => void;
+}
+
+/** Petición de reproducción de una película (la ficha `d` es opcional: sin ella se usa lo del catálogo). */
+export function movieRequest(item: VodItem, d: VodMovieDetail | null, from: number | null, durationSec?: number | null): VodPlayRequest {
+  const stk = stalkerInfo(item);
+  const dur = durationSec ?? d?.durationSec ?? null;
+  return {
+    queue: [{
+      key: item.key, kind: 'movie', sourceId: item.source_id,
+      ...(stk ? stalkerMovieStream(item) : { streamId: item.source_item_id, ext: d?.containerExtension ?? item.ext }),
+      title: d?.title || item.title, subtitle: [d?.year ?? item.year, humanDuration(dur)].filter(Boolean).join(' · ') || null,
+      poster: d?.poster ?? item.poster, durationSec: dur,
+    }],
+    index: 0,
+    startAt: from,
+  };
+}
+
+function ResumeDialog({ ask, onClose }: { ask: ResumeAsk; onClose: () => void }) {
+  const run = (f: () => void) => () => {
+    onClose();
+    f();
+  };
+  return (
+    <View style={[StyleSheet.absoluteFill, styles.askBack]}>
+      <FocusTrap style={styles.ask}>
+        <T kind="caption" weight="bold" color={colors.textSecondary}>YA LO EMPEZASTE</T>
+        <T kind="title" weight="bold" lines={2}>{ask.title}</T>
+        <View style={{ gap: 8, marginTop: 10 }}>
+          <Btn first primary label={`Continuar desde ${clock(ask.at)}`} onPress={run(ask.onResume)} />
+          <Btn label="Empezar desde el inicio" onPress={run(ask.onStart)} />
+          {ask.onDetail ? <Btn label="Ver ficha" onPress={run(ask.onDetail)} /> : null}
+        </View>
+      </FocusTrap>
+    </View>
+  );
+}
+
 function Btn({ label, onPress, primary, first }: { label: string; onPress: () => void; primary?: boolean; first?: boolean }) {
   return (
     <Pressable hasTVPreferredFocus={first} onPress={onPress} style={({ focused }) => [styles.btn, primary && styles.on, focused && styles.focus]}>
@@ -497,6 +602,9 @@ const styles = StyleSheet.create({
   pbar: { position: 'absolute', left: 6, right: 6, bottom: 6, height: 4, borderRadius: 2, backgroundColor: '#00000088', overflow: 'hidden' },
   pfill: { height: 4, backgroundColor: colors.accent },
   detail: { padding: 32, flexDirection: 'row', gap: 24, backgroundColor: colors.bg },
+  askBack: { backgroundColor: '#000000A6', alignItems: 'center', justifyContent: 'center' },
+  ask: { width: 440, padding: 22, borderRadius: radius.xl, backgroundColor: colors.panel, gap: 4 },
+  note: { position: 'absolute', top: 20, alignSelf: 'center', paddingHorizontal: 16, paddingVertical: 10, borderRadius: radius.lg, backgroundColor: colors.overlayPanel },
   btn: { height: 36, paddingHorizontal: 16, borderRadius: radius.pill, backgroundColor: colors.panel, justifyContent: 'center' },
   chip: { height: 32, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: colors.panel, justifyContent: 'center' },
   epRow: { minHeight: 44, borderRadius: radius.sm, paddingHorizontal: 10, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 2 },

@@ -103,6 +103,24 @@ export async function getVodItem(key: string): Promise<VodItem | null> {
   return r ? fromItem(r) : null;
 }
 
+/** Varios títulos por su clave, en el mismo orden (los que ya no existan se omiten). */
+export async function getVodItems(keys: string[]): Promise<VodItem[]> {
+  if (keys.length === 0) return [];
+  const db = await getDb();
+  const rows = await db.getAllAsync<ItemDb>(`${ITEM_SELECT} WHERE v.key IN (${keys.map(() => '?').join(',')})`, keys);
+  const by = new Map(rows.map((r) => [r.key, fromItem(r)]));
+  return keys.map((k) => by.get(k)).filter((x): x is VodItem => !!x);
+}
+
+/** Filas del inicio: lo más reciente que agregó el proveedor o lo mejor calificado. */
+export async function vodRow(kind: VodKind, order: 'added' | 'rating', limit = 30): Promise<VodItem[]> {
+  const db = await getDb();
+  const where = order === 'added' ? 'v.added IS NOT NULL' : "v.rating IS NOT NULL AND CAST(v.rating AS REAL) > 0";
+  const by = order === 'added' ? 'v.added DESC' : 'CAST(v.rating AS REAL) DESC, v.year DESC';
+  const rows = await db.getAllAsync<ItemDb>(`${ITEM_SELECT} WHERE v.kind = ? AND ${where} ORDER BY ${by} LIMIT ?`, [kind, limit]);
+  return rows.map(fromItem);
+}
+
 /**
  * "Continuar viendo": películas a medias y, de cada serie, el último episodio tocado
  * (terminado o no; la ficha de la serie decide si ofrece ese o el siguiente).

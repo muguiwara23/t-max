@@ -29,6 +29,10 @@ export interface VodItemRow {
   sort: number;
   /** Listas M3U: los episodios de la serie (JSON `{ m3u: { episodes } }`). */
   extra?: string | null;
+  /** Id de TMDB si el proveedor lo manda (para cruzar con las tendencias). */
+  tmdb?: string | null;
+  /** Cuándo la agregó el proveedor (segundos desde 1970). */
+  added?: number | null;
 }
 
 export const movieKey = (sourceId: string, id: string) => `${sourceId}:m:${id}`;
@@ -58,6 +62,7 @@ export function mapVod(
       key, source_id: sourceId, kind: 'movie', source_item_id: m.sourceItemId,
       category_id: m.categoryId ? `${sourceId}:mc:${m.categoryId}` : null,
       title: m.title, poster: m.poster, rating: cleanRating(m.rating), year: m.year, ext: m.containerExtension, sort: i,
+      tmdb: m.tmdbId, added: m.added ?? null,
     });
   });
   series.forEach((s, i) => {
@@ -68,6 +73,7 @@ export function mapVod(
       key, source_id: sourceId, kind: 'series', source_item_id: s.sourceItemId,
       category_id: s.categoryId ? `${sourceId}:sc:${s.categoryId}` : null,
       title: s.title, poster: s.poster, rating: cleanRating(s.rating), year: s.year, ext: null, sort: i,
+      tmdb: s.tmdbId, added: s.added ?? null,
     });
   });
   return { categories, items };

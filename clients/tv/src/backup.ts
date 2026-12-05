@@ -19,7 +19,7 @@ const TABLES: Record<string, string> = {
     PRIMARY KEY (source_id, kind, cat_id));`,
 };
 /** Ajustes que no se respaldan (son de este aparato o de esta sesión). */
-const SKIP_SETTINGS = new Set(['tvRemoteTokens', 'tvRecPath']);
+const SKIP_SETTINGS = new Set(['tvRemoteTokens', 'tvRecPath', 'metaTrend:movie', 'metaTrend:series']);
 
 type Row = Record<string, string | number | null>;
 

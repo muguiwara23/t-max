@@ -125,6 +125,7 @@ export function parseVodStreams(json: unknown): VodMovie[] {
       year: yearOf(s.year ?? s.releasedate ?? s.name),
       containerExtension: toStr(s.container_extension),
       tmdbId: toStr(s.tmdb ?? s.tmdb_id),
+      added: toNum(s.added),
     });
   }
   return out;
@@ -169,6 +170,7 @@ export function parseSeries(json: unknown): SeriesSummary[] {
       rating: toStr(s.rating),
       year: yearOf(s.releaseDate ?? s.release_date),
       tmdbId: toStr(s.tmdb ?? s.tmdb_id),
+      added: toNum(s.last_modified),
     });
   }
   return out;
