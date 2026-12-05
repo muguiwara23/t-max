@@ -92,7 +92,9 @@ object TmaxKeys {
       Log.w("TmaxTv", "No se pudo avisar la tecla", e)
       return false
     }
-    return capture == 2 || (capture == 1 && name == "select") || name[0].isDigit()
+    // 3 = OK y ← → (recorrer la programación dentro de la guía); ↑ ↓ siguen siendo de Android.
+    return capture == 2 || ((capture == 1 || capture == 3) && name == "select") ||
+      (capture == 3 && (name == "left" || name == "right")) || name[0].isDigit()
   }
 }
 

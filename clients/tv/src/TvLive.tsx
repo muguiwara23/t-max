@@ -65,6 +65,8 @@ const GuideRow = memo(function GuideRow(p: {
   num: string;
   /** Solo la fila "de regreso": al volver a la guía desde los grupos, la selección cae aquí. */
   anchor?: (node: unknown) => void;
+  /** Recorriendo la programación (→): hora del programa elegido en esta fila. */
+  sel?: number | null;
 }) {
   const { item, ps, on, now, winStart, lineW } = p;
   return (
@@ -84,7 +86,7 @@ const GuideRow = memo(function GuideRow(p: {
           </View>
           <View style={{ width: lineW, overflow: 'hidden' }}>
             {!ps || ps.length === 0 ? (
-              <View style={[styles.cell, { left: 0, width: lineW - 4 }, f && styles.cellFocus]}>
+              <View style={[styles.cell, { left: 0, width: lineW - 4 }, f && p.sel == null && styles.cellFocus]}>
                 <T kind="caption" color={colors.textTertiary} lines={1}>Sin información</T>
               </View>
             ) : (
@@ -93,9 +95,10 @@ const GuideRow = memo(function GuideRow(p: {
                 const r = Math.min(lineW, ((x.end - winStart) / MIN) * TV.pxPerMin);
                 if (r - l < 6) return null;
                 const live = x.start <= now && x.end > now;
+                const picked = p.sel != null ? f && x.start <= p.sel && x.end > p.sel : f && live;
                 return (
-                  <View key={x.start} style={[styles.cell, { left: l, width: r - l - 3 }, live && styles.cellLive, f && live && styles.cellFocus]}>
-                    <T kind="caption" weight={live ? 'semibold' : 'medium'} lines={1} color={live ? colors.text : colors.textSecondary}>{x.title}</T>
+                  <View key={x.start} style={[styles.cell, { left: l, width: r - l - 3 }, live && styles.cellLive, picked && styles.cellFocus]}>
+                    <T kind="caption" weight={live || picked ? 'semibold' : 'medium'} lines={1} color={live || picked ? colors.text : colors.textSecondary}>{x.title}</T>
                   </View>
                 );
               })
@@ -226,14 +229,29 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   // ---------- qué teclas son solo de la app ----------
   //  pantalla completa sin listas ni menús: flechas y OK · guía con un canal seleccionado: solo OK
   //  (para distinguir OK de "mantener OK") · lo demás (íconos, grupos, listas, menús): las maneja Android.
+  // Recorrer la programación en la guía: → avanza de programa en la fila (toda la guía se desplaza en el
+  // tiempo; los nombres de canal se quedan fijos), ← regresa y, pasando el programa actual, vuelve al canal.
+  const [cursorT, setCursorT] = useState<number | null>(null);
+  const [winShift, setWinShift] = useState(0);
+  const cursorRef = useRef<number | null>(null);
   const st = useRef({ full, layer, guideMenu, groupMenu, progCh });
   st.current = { full, layer, guideMenu, groupMenu, progCh };
   const applyCapture = useCallback(() => {
     const s = st.current;
     if (s.full) setCapture(!s.progCh && (s.layer === 'none' || s.layer === 'info' || s.layer === 'details') ? 'all' : 'none');
-    else setCapture((onRow.current || onGroup.current) && !s.guideMenu && !s.groupMenu && !s.progCh ? 'select' : 'none');
+    else if ((onRow.current || onGroup.current) && !s.guideMenu && !s.groupMenu && !s.progCh) setCapture(onRow.current && cursorRef.current !== null ? 'selectH' : 'select');
+    else setCapture('none');
   }, []);
   useEffect(applyCapture, [full, layer, guideMenu, groupMenu, progCh, applyCapture]);
+  useEffect(() => {
+    cursorRef.current = cursorT;
+    applyCapture();
+  }, [cursorT, applyCapture]);
+  // Al ir a pantalla completa o cambiar de grupo, la guía vuelve a la hora actual.
+  useEffect(() => {
+    setCursorT(null);
+    setWinShift(0);
+  }, [full, group?.id]);
   useEffect(() => {
     sideFocus.arm();
     setSideAim(null);
@@ -257,6 +275,10 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   const leaveRows = useCallback(() => {
     onRow.current = false;
     onGroup.current = null;
+    // Al salir de la guía se deja de recorrer la programación.
+    cursorRef.current = null;
+    setCursorT(null);
+    setWinShift(0);
     applyCapture();
   }, [applyCapture]);
   const railFocus = (l: string) => {
@@ -315,7 +337,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     })().catch(() => setSources([]));
   }, [version]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const winStart = Math.floor(now / HALF) * HALF;
+  const winStart = Math.floor(now / HALF) * HALF + winShift;
   const winEnd = winStart + (lineW / TV.pxPerMin) * MIN;
 
   useEffect(() => {
@@ -785,6 +807,15 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
       return;
     }
     if (!focused) return;
+    // Recorriendo la programación: OK actúa sobre el programa elegido (ahora = ver; después = aviso/grabar).
+    if (cursorRef.current !== null) {
+      const t = cursorRef.current;
+      const p = (progs.get(focused.key) ?? extra.get(focused.key) ?? []).find((x) => x.start <= t && x.end > t);
+      if (p) {
+        void onProg(focused, p);
+        return;
+      }
+    }
     const i = channels.findIndex((c) => c.key === focused.key);
     if (i >= 0) onRowPress(focused, i);
   };
@@ -838,6 +869,35 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
         return;
       }
       if (!first) return;
+      // → / ← sobre un canal: recorrer su programación ahí mismo (sin abrir otro cuadro).
+      if ((e.key === 'right' || e.key === 'left') && onRow.current && focused) {
+        const ps = (progs.get(focused.key) ?? extra.get(focused.key) ?? []).slice().sort((a, b) => a.start - b.start);
+        const t = Date.now();
+        const span = winEnd - winStart;
+        const base = Math.floor(t / HALF) * HALF;
+        const moveTo = (T: number) => {
+          setCursorT(T);
+          cursorRef.current = T;
+          applyCapture();
+          if (T > winStart + span - 20 * MIN || T < winStart) setWinShift(Math.max(0, Math.floor((T - 30 * MIN) / HALF) * HALF - base));
+        };
+        if (e.key === 'right') {
+          if (ps.length === 0) return;
+          const from = cursorT ?? t;
+          const cur = ps.find((x) => x.start <= from && x.end > from);
+          moveTo((cur ? cur.end : from + 30 * MIN) + 1000);
+        } else if (cursorT !== null) {
+          const cur = ps.find((x) => x.start <= cursorT && x.end > cursorT);
+          if (!cur || cur.start <= t) {
+            // Ya estaba en lo que pasa ahora: se vuelve al canal (otra ← = grupos).
+            setCursorT(null);
+            cursorRef.current = null;
+            setWinShift(0);
+            applyCapture();
+          } else moveTo(Math.max(t, cur.start - 1000));
+        }
+        return;
+      }
       // Listas circulares: abajo en el último vuelve al primero, arriba en el primero va al último.
       if ((e.key === 'down' || e.key === 'up') && onRow.current && focused && channels.length > 1) {
         const i = channels.findIndex((c) => c.key === focused.key);
@@ -861,7 +921,6 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
           return;
         }
       }
-      // En la guía, → ya no abre la programación (movía la selección); está en el menú (mantener OK).
       if (e.key === 'menu' && onGroup.current) setGroupMenu(onGroup.current);
       else if (e.key === 'menu' && focused && onRow.current) setGuideMenu(focused);
       else if (e.key === 'chUp') zap(1);
@@ -980,9 +1039,10 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     ({ item, index }: { item: ChannelItem; index: number }) => (
       <GuideRow item={item} index={index} ps={progs.get(item.key) ?? extra.get(item.key)} on={item.key === playingKey} fav={favs[item.key] ?? item.favorite}
         preferred={armed && (focusKey ? item.key === focusKey : index === 0)} now={now} winStart={winStart} lineW={lineW}
+        sel={item.key === focused?.key ? cursorT : null}
         onFocusRow={onFocusRow} onPressRow={onPressRow} num={numOf(item, index)} anchor={item.key === homeKey ? setRowNode : undefined} />
     ),
-    [progs, extra, playingKey, favs, focusKey, armed, now, winStart, lineW, onFocusRow, onPressRow, homeKey, prefs?.numbering],
+    [progs, extra, playingKey, favs, focusKey, armed, now, winStart, lineW, onFocusRow, onPressRow, homeKey, prefs?.numbering, cursorT, focused?.key],
   );
 
   const groupEntries = useMemo<GroupEntry[]>(() => {
@@ -1048,7 +1108,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   const nowOf = (list: ProgrammeRow[]) => list.find((p) => p.start <= now && p.end > now);
   const shown = focused ?? channel;
   const shownProgs = shown && channel && shown.key === channel.key && curProgs.length ? curProgs : shown ? progs.get(shown.key) ?? extra.get(shown.key) ?? [] : [];
-  const shownCur = nowOf(shownProgs);
+  const shownCur = cursorT !== null && focused && shown?.key === focused.key ? (shownProgs.find((p) => p.start <= cursorT && p.end > cursorT) ?? null) : nowOf(shownProgs);
   const shownNext = shownProgs.filter((p) => p.start >= (shownCur?.end ?? now)).slice(0, 2);
   const cur = nowOf(curProgs);
   const next = curProgs.filter((p) => p.start >= (cur?.end ?? now)).slice(0, 3);
@@ -1178,7 +1238,11 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
                   )}
                   {shownNext[0] ? <T kind="caption" color={colors.textTertiary} lines={1}>Después · {hhmm(shownNext[0].start)}  {shownNext[0].title}</T> : null}
                   <T kind="caption" color={colors.textTertiary} lines={1} style={{ marginTop: 'auto' }}>
-                    {channel && shown.key === channel.key ? 'OK = pantalla completa · Mantener OK = menú (programación, favoritos…)' : 'OK = seleccionar canal · Mantener OK = menú (programación, favoritos…)'}
+                    {cursorT !== null
+                      ? 'OK = ver ahora / aviso / grabar · → ← recorrer · ← al principio = volver al canal'
+                      : channel && shown.key === channel.key
+                        ? 'OK = pantalla completa · → recorrer la programación · Mantener OK = menú'
+                        : 'OK = seleccionar canal · → recorrer la programación · Mantener OK = menú'}
                   </T>
                 </>
               ) : null}

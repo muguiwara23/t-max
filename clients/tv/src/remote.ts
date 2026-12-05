@@ -25,9 +25,10 @@ export let lastKey = '';
  * Qué teclas son solo de la app: 'none' · 'select' (solo OK; en la guía, para distinguir OK de
  * "mantener OK") · 'all' (flechas y OK; pantalla completa, para que no muevan la selección de Android).
  */
-export function setCapture(mode: 'none' | 'select' | 'all'): void {
+/** 'selectH' = OK y ← → (para recorrer la programación en la guía); ↑ ↓ las maneja Android. */
+export function setCapture(mode: 'none' | 'select' | 'selectH' | 'all'): void {
   try {
-    TmaxTv?.setCapture(mode === 'all' ? 2 : mode === 'select' ? 1 : 0);
+    TmaxTv?.setCapture(mode === 'all' ? 2 : mode === 'selectH' ? 3 : mode === 'select' ? 1 : 0);
   } catch {
     // sin módulo nativo: no hay nada que capturar
   }
