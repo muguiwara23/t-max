@@ -56,6 +56,14 @@ export async function loadCurrentProfile(): Promise<Profile> {
   return current;
 }
 
+/** Al abrir la app: preguntar "¿Quién está viendo?" o entrar directo con el último perfil. */
+export async function askOnStart(): Promise<boolean> {
+  return ((await getSetting('tvProfileStart')) ?? 'ask') !== 'last';
+}
+export async function setAskOnStart(ask: boolean): Promise<void> {
+  await setSetting('tvProfileStart', ask ? 'ask' : 'last');
+}
+
 export async function saveProfile(p: Profile): Promise<Profile[]> {
   const list = await listProfiles();
   const i = list.findIndex((x) => x.id === p.id);

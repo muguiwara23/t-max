@@ -6,7 +6,7 @@ import { colors, font, radius } from '@shared/theme';
 import { T } from '@shared/ui/kit';
 
 import { checkParentalPin, clearLocks, isUnlocked, lockCount, onLocks, parentalPin, setParentalPin, setUnlocked } from './parental';
-import { currentProfile, deleteProfile, listProfiles, newProfileId, onProfile, saveProfile, type Profile } from './profiles';
+import { askOnStart, currentProfile, deleteProfile, setAskOnStart, listProfiles, newProfileId, onProfile, saveProfile, type Profile } from './profiles';
 
 /** Pide un PIN (lo dibuja Ajustes encima de todo). `check` decide si sirve. */
 export type AskPin = (title: string, hint: string | undefined, check: (pin: string) => boolean | Promise<boolean>) => void;
@@ -24,11 +24,13 @@ export default function TvFamily({ askPin, onPickProfile }: { askPin: AskPin; on
   const [cur, setCur] = useState(currentProfile());
   const [hasPin, setHasPin] = useState(false);
   const [name, setName] = useState('');
+  const [ask, setAsk] = useState(true);
   const [, bump] = useState(0);
 
   const reload = () => {
     void listProfiles().then(setProfiles);
     void parentalPin().then((p) => setHasPin(!!p));
+    void askOnStart().then(setAsk);
     bump((x) => x + 1);
   };
   useEffect(() => {
@@ -145,6 +147,8 @@ export default function TvFamily({ askPin, onPickProfile }: { askPin: AskPin; on
         </T>
         <View style={styles.rowWrap}>
           <Btn label="Cambiar de perfil" onPress={onPickProfile} />
+          <Btn label="Al abrir: preguntar quién ve" on={ask} onPress={() => void setAskOnStart(true).then(() => setAsk(true))} />
+          <Btn label="Al abrir: entrar con el último perfil" on={!ask} onPress={() => void setAskOnStart(false).then(() => setAsk(false))} />
         </View>
         {profiles.map((p) => (
           <View key={p.id} style={styles.pRow}>
@@ -160,7 +164,7 @@ export default function TvFamily({ askPin, onPickProfile }: { askPin: AskPin; on
           <Btn label="Crear infantil" onPress={() => create(true)} />
         </View>
         <T kind="caption" color={colors.textSecondary}>
-          Con más de un perfil, T-Max pregunta "¿Quién está viendo?" al abrir. El perfil infantil no ve nada bloqueado y pide el PIN de control parental para entrar a Ajustes o salir de él.
+          "Entrar con el último perfil" se salta la pregunta al abrir (si ese perfil tiene PIN, igual lo pide). El perfil infantil no ve nada bloqueado y pide el PIN de control parental para entrar a Ajustes o salir de él.
         </T>
       </View>
 

@@ -7,6 +7,15 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (1.3.3)
+
+- **La selección ya no salta sola a la guía.** Las filas de la guía tenían `hasTVPreferredFocus` siempre activo: cada vez
+  que la lista se volvía a dibujar (cambio de grupo al pasar por él, guía que llega, desplazamiento) la fila "preferida"
+  se robaba el foco aunque estuvieras en los íconos o en los grupos, y OK abría el canal. Ahora el foco se "arma" solo
+  cuando se pide (al abrir, al salir de pantalla completa, OK en un grupo, número de canal, mover canal) y se desarma
+  en cuanto una fila lo recibe. Al cerrar un menú de la guía la selección vuelve al canal.
+- Perfiles: opción "Al abrir: entrar con el último perfil" (si ese perfil tiene PIN, igual lo pide).
+
 ## Estado (1.3.2)
 
 - Vista previa de la guía más grande (400×225 puntos).

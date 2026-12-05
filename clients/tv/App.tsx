@@ -40,7 +40,7 @@ import TvMulti from './src/TvMulti';
 import TvRecordings from './src/TvRecordings';
 import { recTick } from './src/tvRec';
 import ProfilePicker from './src/ProfilePicker';
-import { listProfiles, loadCurrentProfile, onProfile, switchProfile, type Profile } from './src/profiles';
+import { askOnStart, listProfiles, loadCurrentProfile, onProfile, switchProfile, type Profile } from './src/profiles';
 import { Pressable } from 'react-native';
 import { FocusTrap } from './src/ui';
 
@@ -113,7 +113,9 @@ export default function App() {
       await loadLocks().catch(() => {});
       const list = await listProfiles().catch(() => []);
       setProfiles(list);
-      if (list.length > 1) setPicking(true);
+      // Con varios perfiles se pregunta al abrir, salvo que se eligió "entrar con el último"
+      // (aun así se pregunta si ese perfil tiene PIN, para no saltarse el PIN).
+      if (list.length > 1 && ((await askOnStart().catch(() => true)) || !!p?.pin)) setPicking(true);
       setProfile(p ?? { id: 'main', name: 'Principal', kid: false, pin: '' });
     })();
     return onProfile(setProfile);
