@@ -7,6 +7,15 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (1.6.1)
+
+- Pantalla completa: ← abre la lista de canales/grupos **a la izquierda** (como antes) y → abre la **programación
+  (EPG) del canal a la derecha**, con lo mismo que en la guía (pasados, avisos, grabar); se esconde a los 8 s.
+- En la guía principal, → sobre un canal ya no abre la programación (causaba saltos de selección); está en el menú.
+- Grupos: el grupo se abre al pasar con → a los canales, sin importar el orden en que lleguen los eventos (se decide
+  cuando la selección entra a la guía).
+- Menú del canal: Grabar, Multivista y Reproductor externo regresan al menú principal.
+
 ## Estado (1.6.0)
 
 - **Menús compactos por páginas.** Canal: ⏯ (⏪ ⏩ En vivo con pausa) · Favorito · Audio · Subtítulos · Imagen › ·

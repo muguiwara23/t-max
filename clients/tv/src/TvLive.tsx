@@ -158,6 +158,8 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   const [rowNode, setRowNode] = useState<unknown>(null);
   const [groupNode, setGroupNode] = useState<unknown>(null);
   const groupFocus = useRef<GroupItem | null>(null);
+  const groupRef = useRef<GroupItem | null>(null);
+  groupRef.current = group;
   const progFocus = useFirstFocus();
   const aimRow = (key: string | null) => {
     setFocusKey(key);
@@ -228,7 +230,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   st.current = { full, layer, guideMenu, groupMenu, progCh };
   const applyCapture = useCallback(() => {
     const s = st.current;
-    if (s.full) setCapture(s.layer === 'none' || s.layer === 'info' || s.layer === 'details' ? 'all' : 'none');
+    if (s.full) setCapture(!s.progCh && (s.layer === 'none' || s.layer === 'info' || s.layer === 'details') ? 'all' : 'none');
     else setCapture((onRow.current || onGroup.current) && !s.guideMenu && !s.groupMenu && !s.progCh ? 'select' : 'none');
   }, []);
   useEffect(applyCapture, [full, layer, guideMenu, groupMenu, progCh, applyCapture]);
@@ -678,6 +680,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
       // Lo que pasa ahora: verlo.
       setProgCh(null);
       setCatchup(null);
+      if (full) return; // en pantalla completa ya se está viendo ese canal
       if (i >= 0) play(channels, i, group?.id ?? null);
       enterFull();
       return;
@@ -794,6 +797,14 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   // En pantalla completa, menús y listas se esconden solos tras 8 s sin tocar el control.
   const lastKeyAt = useRef(Date.now());
   useEffect(() => {
+    if (!full || !progCh) return;
+    lastKeyAt.current = Date.now();
+    const t = setInterval(() => {
+      if (Date.now() - lastKeyAt.current > 8000) setProgCh(null);
+    }, 1000);
+    return () => clearInterval(t);
+  }, [full, progCh]);
+  useEffect(() => {
     if (!full || layer === 'none' || layer === 'info') return;
     lastKeyAt.current = Date.now();
     const t = setInterval(() => {
@@ -850,17 +861,8 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
           return;
         }
       }
-      if (e.key === 'right' && groupFocus.current) {
-        // → en un grupo: se abre y la selección entra a sus canales (si es el mismo grupo, al canal donde estabas).
-        const g = groupFocus.current;
-        if (g.id !== group?.id) {
-          setGroup(g);
-          aimRow(null);
-        }
-        return;
-      }
-      if (e.key === 'right' && onRow.current && focused) void openProgs(focused);
-      else if (e.key === 'menu' && onGroup.current) setGroupMenu(onGroup.current);
+      // En la guía, → ya no abre la programación (movía la selección); está en el menú (mantener OK).
+      if (e.key === 'menu' && onGroup.current) setGroupMenu(onGroup.current);
       else if (e.key === 'menu' && focused && onRow.current) setGuideMenu(focused);
       else if (e.key === 'chUp') zap(1);
       else if (e.key === 'chDown') zap(-1);
@@ -868,6 +870,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
       return;
     }
 
+    if (progCh) return; // con la programación abierta, las flechas y OK son de Android
     const free = layer === 'none' || layer === 'info';
     if (free && e.key === 'select') {
       holdFull(e);
@@ -895,8 +898,12 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     if (free) {
       if (e.key === 'up') zap(-1);
       else if (e.key === 'down') zap(1);
-      // ← o → = la guía de canales, a la derecha (la información técnica está en Más).
-      else if (e.key === 'left' || e.key === 'right') openList();
+      // ← = lista de canales (izquierda) · → = programación del canal (EPG, a la derecha).
+      else if (e.key === 'left') openList();
+      else if (e.key === 'right' && channel) {
+        setLayer('none');
+        void openProgs(channel);
+      }
       else if (e.key === 'info') showInfo();
       else if (e.key === 'last' && prevIndex.current !== null && playing) {
         const p = prevIndex.current;
@@ -947,10 +954,17 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   // ---------- lista de la guía (callbacks estables para que mover la selección no redibuje todo) ----------
   const onFocusRow = useCallback(
     (c: ChannelItem) => {
+      // Si la selección llega desde un grupo (→), ese grupo se abre y la selección entra a su primer canal.
+      const g = groupFocus.current;
+      groupFocus.current = null;
+      const opening = !!g && g.id !== groupRef.current?.id;
+      if (opening) {
+        setGroup(g);
+        aimRow(null);
+      }
       setFocused(c);
       setHint(null);
-      setArmed(false);
-      groupFocus.current = null;
+      if (!opening) setArmed(false);
       if (!onRow.current) {
         onRow.current = true;
         onGroup.current = null;
@@ -1080,10 +1094,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
             ? [
                 { label: '‹ Volver', run: () => setMenuPage('main') },
                 { label: sleepLabel(), run: () => cycleSleep() },
-                { label: recLive.has(c.key) ? '⏺ Grabando · detener' : '⏺ Grabar', run: () => void recToggle(c, cur ?? null) },
-                { label: 'Multivista', run: () => openMulti(c) },
                 { label: 'Información técnica', run: () => setLayer('details') },
-                { label: 'Reproductor externo', run: () => void external(c) },
               ]
             : [
                 { label: pausedNow ? '▶ Play' : '⏸ Pausa', run: () => void pauseToggle(c) },
@@ -1097,6 +1108,9 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
                 { label: isFav(c) ? '★ Favorito' : '☆ Favorito', run: () => void toggleFav(c) },
                 { label: 'Audio', run: () => void openTracks('audio') },
                 { label: 'Subtítulos', run: () => void openTracks('subs') },
+                { label: recLive.has(c.key) ? '⏺ Grabando · detener' : '⏺ Grabar', run: () => void recToggle(c, cur ?? null) },
+                { label: 'Multivista', run: () => openMulti(c) },
+                { label: 'Reproductor externo', run: () => void external(c) },
                 { label: `Imagen: ${FIT_LABEL[fitFor(c.key)]} ›`, run: () => setMenuPage('image') },
                 { label: 'Ajustes del canal ›', run: () => setMenuPage('channel') },
                 { label: 'Más ›', run: () => setMenuPage('more') },
@@ -1164,7 +1178,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
                   )}
                   {shownNext[0] ? <T kind="caption" color={colors.textTertiary} lines={1}>Después · {hhmm(shownNext[0].start)}  {shownNext[0].title}</T> : null}
                   <T kind="caption" color={colors.textTertiary} lines={1} style={{ marginTop: 'auto' }}>
-                    {channel && shown.key === channel.key ? 'OK = pantalla completa · → programación · Mantener OK = menú' : 'OK = seleccionar canal · → programación · Mantener OK = menú'}
+                    {channel && shown.key === channel.key ? 'OK = pantalla completa · Mantener OK = menú (programación, favoritos…)' : 'OK = seleccionar canal · Mantener OK = menú (programación, favoritos…)'}
                   </T>
                 </>
               ) : null}
@@ -1302,7 +1316,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
               <View key={b} style={styles.badge}><T kind="caption" weight="bold">{b}</T></View>
             ))}
             <T kind="caption" color={colors.textTertiary} lines={1} style={{ flex: 1 }}>
-              {layer === 'menu' || layer === 'tracks' ? `Motor: ${ENGINE_SHORT[engineFor(channel.key, prefs?.engine ?? 'auto')]}` : 'OK = controles · ← → = canales · Atrás = guía'}
+              {layer === 'menu' || layer === 'tracks' ? `Motor: ${ENGINE_SHORT[engineFor(channel.key, prefs?.engine ?? 'auto')]}` : 'OK = controles · ← canales · → programación · Atrás = guía'}
             </T>
           </View>
         </View>
@@ -1415,8 +1429,8 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
       )}
 
       {/* ===== Menú del canal en la guía ===== */}
-      {!full && (progCh || groupMenu || guideMenu) ? <View style={styles.backdrop} pointerEvents="none" /> : null}
-      {!full && progCh && (
+      {(progCh || (!full && (groupMenu || guideMenu))) ? <View style={styles.backdrop} pointerEvents="none" /> : null}
+      {progCh && (
         <FocusTrap style={styles.sheet}>
           <T kind="body" weight="bold" lines={1}>{progCh.number ?? ''}  {progCh.name}</T>
           <T kind="caption" color={colors.textSecondary} style={{ marginBottom: 6 }}>
@@ -1535,8 +1549,8 @@ const styles = StyleSheet.create({
   // Menús de la guía: panel a la derecha, de arriba abajo, con lo de atrás oscurecido.
   backdrop: { ...StyleSheet.absoluteFill, backgroundColor: '#000000B3' },
   sheet: { position: 'absolute', right: 0, top: 0, bottom: 0, width: 380, backgroundColor: '#14171C', paddingHorizontal: 16, paddingVertical: 14, gap: 2 },
-  // Pantalla completa: una sola columna a la derecha (grupos o canales, nunca las dos encimadas).
-  side: { position: 'absolute', right: 0, top: 0, bottom: 0, width: 380, backgroundColor: '#0B0D10EE', paddingTop: 12, paddingHorizontal: 10 },
+  // Pantalla completa: una sola columna a la izquierda (grupos o canales, nunca las dos encimadas).
+  side: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 380, backgroundColor: '#0B0D10EE', paddingTop: 12, paddingHorizontal: 10 },
   col: { flex: 1 },
   colHead: { marginLeft: 8, marginBottom: 4 },
   live: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 8, height: 20, borderRadius: radius.pill, backgroundColor: '#FF5A4E33' },
