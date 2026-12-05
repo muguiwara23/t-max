@@ -133,11 +133,11 @@ export function SheetList({ title, children }: { title?: string; children: React
 
 const styles = StyleSheet.create({
   fade: { position: 'absolute', left: 0, right: 0 },
-  ctlWrap: { alignItems: 'center', width: 96 },
+  ctlWrap: { alignItems: 'center', width: 84 },
   ctl: { alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.12)' },
   ctlActive: { borderWidth: 2, borderColor: colors.accent },
   ctlFocus: { backgroundColor: colors.accent, transform: [{ scale: 1.08 }] },
-  ctlLabel: { marginTop: 6, maxWidth: 120, textAlign: 'center' },
+  ctlLabel: { marginTop: 6, width: 150, textAlign: 'center' },
   scrubWrap: { flexDirection: 'row', alignItems: 'center', gap: 14, borderRadius: radius.md, paddingHorizontal: 6 },
   time: { width: 76, fontVariant: ['tabular-nums'] },
   track: { height: 5, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.25)', overflow: 'hidden' },

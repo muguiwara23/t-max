@@ -147,7 +147,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   const [audioOnly, setAudioOnly] = useState(false);
   // Menú de pantalla completa por páginas: principal · Imagen · Ajustes del canal · Más.
   // Controles de pantalla completa: panel abierto a la derecha (Audio y subtítulos · Más).
-  const [sheet, setSheet] = useState<'av' | 'more' | null>(null);
+  const [sheet, setSheet] = useState<'image' | 'more' | null>(null);
   // Pausa en vivo: al pausar se graba lo que llega y se ve desde el archivo (servido por la propia TV).
   const [badges, setBadges] = useState<string[]>([]);
   const [ts, setTs] = useState<{ id: string; file: string; start: number; behind: number; pausedAt: number | null; from: number } | null>(null);
@@ -649,11 +649,19 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     flash(v ? `${c.name}: agregado a Favoritos` : `${c.name}: quitado de Favoritos`);
   };
 
-  /** Panel "Audio y subtítulos": las dos listas juntas. */
-  const openTracks = async () => {
+  /** Pistas de audio y subtítulos del canal (para "Idioma" y "Subtítulos" en Más). */
+  const loadTracks = async () => {
     const t = await video.current?.tracks().catch(() => null);
     setAvTracks({ audio: t?.audio ?? [], subs: t?.subs ?? [] });
-    setSheet('av');
+  };
+  /** OK en "Idioma"/"Subtítulos": pasa a la siguiente pista (los subtítulos incluyen "no"). */
+  const nextTrack = (kind: 'audio' | 'subs') => {
+    const list = kind === 'audio' ? avTracks?.audio ?? [] : avTracks?.subs ?? [];
+    if (list.length === 0) return;
+    const cur = list.findIndex((t) => t.selected);
+    if (kind === 'audio') video.current?.setAudio(list[(cur + 1) % list.length]!.id);
+    else video.current?.setSub(cur === list.length - 1 ? null : list[cur + 1]!.id);
+    setTimeout(() => void loadTracks(), 300);
   };
 
   const external = async (c: ChannelItem) => {
@@ -882,10 +890,10 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   useEffect(() => {
     if (!full || layer === 'none' || layer === 'info') return;
     lastKeyAt.current = Date.now();
-    // Con un panel abierto se espera un poco más.
-    const wait = sheet ? 15000 : 8000;
+    // Con un panel abierto no se esconde nada: se cierra con Atrás, de uno en uno.
+    if (sheet) return;
     const t = setInterval(() => {
-      if (Date.now() - lastKeyAt.current > wait) {
+      if (Date.now() - lastKeyAt.current > 8000) {
         setSheet(null);
         setLayer('none');
       }
@@ -1376,17 +1384,17 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
       {/* ===== Pantalla completa: información del canal abajo y, con OK, los controles ===== */}
       {full && channel && (layer === 'info' || layer === 'details' || layer === 'menu') && (
         <>
-          <Fade edge="bottom" height={layer === 'menu' ? 340 : 230} />
-          <View style={[styles.banner, layer === 'menu' && { bottom: 150 }]} pointerEvents="none">
+          <Fade edge="bottom" height={layer === 'menu' ? 290 : 200} />
+          <View style={[styles.banner, layer === 'menu' && { bottom: 140 }]} pointerEvents="none">
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-            <T kind="title" weight="bold" style={{ flex: 1 }} lines={1}>{playing ? numOf(channel, playing.index) : ''}  {channel.name}{isFav(channel) ? '  ★' : ''}</T>
+            <T kind="body" weight="bold" style={{ flex: 1 }} lines={1}>{playing ? numOf(channel, playing.index) : ''}  {channel.name}{isFav(channel) ? '  ★' : ''}</T>
           </View>
           {catchup ? (
             <T kind="label" weight="bold" color={colors.accent} lines={1}>PROGRAMA PASADO · {hhmm(catchup.p.start)} – {hhmm(catchup.p.end)}  {catchup.p.title}  ·  Atrás = volver al vivo</T>
           ) : null}
           {cur && !catchup ? (
             <>
-              <T kind="body" weight="bold" lines={1}>{cur.title}</T>
+              <T kind="label" weight="bold" lines={1}>{cur.title}</T>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <T kind="caption" color={colors.textSecondary}>{hhmm(cur.start)} – {hhmm(cur.end)}</T>
                 <View style={[styles.bar, { flex: 1 }]}><View style={[styles.barFill, { width: `${pct(cur)}%` }]} /></View>
@@ -1409,7 +1417,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
         </>
       )}
 
-      {/* Controles: pocos botones; lo demás en "Más" (panel a la derecha). */}
+      {/* Controles: pocos botones; lo demás en "Más" (panel a la derecha). El nombre sale al seleccionarlos. */}
       {full && channel && layer === 'menu' && (
         <FocusTrap style={styles.ctlRow}>
           {ts ? <CtlButton icon="replay" label="−10 s" onPress={() => tsSeek(-10)} /> : null}
@@ -1417,39 +1425,30 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
           {ts ? <CtlButton icon="forward" label="+10 s" onPress={() => tsSeek(10)} /> : null}
           {ts ? <CtlButton icon="live" label="Volver al vivo" onPress={() => { stopTs(); flash('En vivo'); }} /> : null}
           <View style={{ width: 28 }} />
-          <CtlButton icon="subtitles" label="Audio y subtítulos" active={sheet === 'av'} onPress={() => void openTracks()} />
           <CtlButton icon={isFav(channel) ? 'starFilled' : 'star'} label={isFav(channel) ? 'Quitar de favoritos' : 'Favorito'} active={isFav(channel)} onPress={() => void toggleFav(channel)} />
           <CtlButton icon="dvr" label={recLive.has(channel.key) ? 'Detener grabación' : 'Grabar'} active={recLive.has(channel.key)} onPress={() => void recToggle(channel, cur ?? null)} />
-          <CtlButton icon="settings" label="Más" active={sheet === 'more'} onPress={() => setSheet('more')} />
+          <CtlButton icon="multi" label="Multivista" onPress={() => openMulti(channel)} />
+          <CtlButton icon="aspect" label={`Imagen: ${FIT_LABEL[fitFor(channel.key)]}`} active={sheet === 'image'} onPress={() => setSheet('image')} />
+          <CtlButton icon="settings" label="Más" active={sheet === 'more'} onPress={() => { void loadTracks(); setSheet('more'); }} />
         </FocusTrap>
       )}
 
-      {full && channel && layer === 'menu' && sheet === 'av' && avTracks && (
-        <Sheet title="Audio y subtítulos" width={620}>
-          <View style={{ flex: 1, flexDirection: 'row', gap: 18 }}>
-            <SheetList title="Audio">
-              {avTracks.audio.length === 0 ? <T kind="caption" color={colors.textSecondary}>Este canal no tiene otras pistas.</T> : null}
-              {avTracks.audio.map((t, i) => (
-                <SheetRow key={t.id} first={t.selected || (i === 0 && !avTracks.audio.some((x) => x.selected))} label={t.label} on={t.selected}
-                  onPress={() => { video.current?.setAudio(t.id); setTimeout(() => void openTracks(), 300); }} />
-              ))}
-            </SheetList>
-            <SheetList title="Subtítulos">
-              <SheetRow first={avTracks.audio.length === 0} label="Sin subtítulos" on={!avTracks.subs.some((x) => x.selected)} onPress={() => { video.current?.setSub(null); setTimeout(() => void openTracks(), 300); }} />
-              {avTracks.subs.map((t) => (
-                <SheetRow key={t.id} label={t.label} on={t.selected} onPress={() => { video.current?.setSub(t.id); setTimeout(() => void openTracks(), 300); }} />
-              ))}
-            </SheetList>
-          </View>
+      {full && channel && layer === 'menu' && sheet === 'image' && (
+        <Sheet title="Imagen" hint="Se recuerda para este canal · Atrás = cerrar">
+          <SheetList>
+            {FITS.map((f) => (
+              <SheetRow key={f} first={fitFor(channel.key) === f} label={FIT_LABEL[f]} on={fitFor(channel.key) === f} onPress={() => void setFit(channel.key, f).then(() => setNow(Date.now()))} />
+            ))}
+          </SheetList>
         </Sheet>
       )}
 
       {full && channel && layer === 'menu' && sheet === 'more' && prefs && (
-        <Sheet title="Más opciones" hint="OK cambia la opción">
+        <Sheet title="Más opciones" hint="OK cambia la opción · Atrás = cerrar">
           <SheetList>
-            <SheetRow first label="Imagen" value={FIT_LABEL[fitFor(channel.key)]} onPress={() => void setFit(channel.key, FITS[(FITS.indexOf(fitFor(channel.key)) + 1) % FITS.length]!).then(() => setNow(Date.now()))} />
+            <SheetRow first label="Idioma" value={avTracks?.audio.find((t) => t.selected)?.label ?? (avTracks?.audio.length ? '—' : 'solo uno')} onPress={() => nextTrack('audio')} />
+            <SheetRow label="Subtítulos" value={avTracks?.subs.find((t) => t.selected)?.label ?? (avTracks?.subs.length ? 'no' : 'no hay')} onPress={() => nextTrack('subs')} />
             <SheetRow label="Solo audio" value={audioOnly ? 'sí' : 'no'} onPress={() => { setAudioOnly(!audioOnly); setNow(Date.now()); }} />
-            <SheetRow label="Multivista" onPress={() => openMulti(channel)} />
             <SheetRow label="Abrir en reproductor externo" onPress={() => void external(channel)} />
             <T kind="caption" weight="bold" color={colors.textSecondary} style={{ marginTop: 12, marginBottom: 4 }}>ESTE CANAL</T>
             <SheetRow label="Motor" value={motorLabel(channel)} onPress={() => void setChanPref(channel.key, { engine: cycleOpt(['auto', 'exo', 'mpv'] as const, chanPref(channel.key).engine), learned: undefined }).then(() => setNow(Date.now()))} />
@@ -1650,7 +1649,7 @@ const styles = StyleSheet.create({
   nowLine: { position: 'absolute', bottom: 0, width: 2, backgroundColor: colors.accent, opacity: 0.8 },
   center: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
   msg: { maxWidth: 560, padding: 14, borderRadius: radius.lg, backgroundColor: colors.overlayPanel },
-  banner: { position: 'absolute', left: 48, right: 48, bottom: 24, gap: 4 },
+  banner: { position: 'absolute', left: 48, width: 560, bottom: 24, gap: 3 },
   ctlRow: { position: 'absolute', left: 48, right: 48, bottom: 22, flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'center', gap: 4 },
   welcome: { margin: 8, padding: 18, gap: 6, borderRadius: radius.lg, backgroundColor: colors.panel },
   wBtn: { height: 32, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: colors.raised, justifyContent: 'center' },

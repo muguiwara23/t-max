@@ -3,7 +3,8 @@ import Svg, { Circle, Path, Rect } from 'react-native-svg';
 export type IconName =
   | 'live' | 'movies' | 'series' | 'bell' | 'dvr' | 'settings' | 'search' | 'guide' | 'star' | 'starFilled'
   | 'play' | 'pause' | 'prev' | 'next' | 'back' | 'chevron' | 'chevronDown' | 'subtitles' | 'audio' | 'list'
-  | 'expand' | 'close' | 'plus' | 'refresh' | 'trash' | 'edit' | 'replay' | 'forward' | 'check' | 'restart' | 'skipNext';
+  | 'expand' | 'close' | 'plus' | 'refresh' | 'trash' | 'edit' | 'replay' | 'forward' | 'check' | 'restart' | 'skipNext'
+  | 'speed' | 'multi' | 'aspect';
 
 interface Props {
   name: IconName;
@@ -47,6 +48,9 @@ export default function Icon({ name, size = 22, color = '#F4F5F7' }: Props) {
     case 'check': body = <Path d="m5 12 5 5 9-10" {...s} />; break;
     case 'restart': body = <><Path d="M5 5v14" {...s} /><Path d="M19 6 10 12l9 6z" {...f} /></>; break;
     case 'skipNext': body = <><Path d="M5 6l9 6-9 6z" {...f} /><Path d="M18 5v14" {...s} /></>; break;
+    case 'speed': body = <><Path d="M4.5 17a8.5 8.5 0 1 1 15 0" {...s} /><Path d="m12 13 4-4" {...s} /><Circle cx={12} cy={13} r={1.3} {...f} /></>; break;
+    case 'multi': body = <><Rect x={3} y={5} width={8} height={6} rx={1} {...s} /><Rect x={13} y={5} width={8} height={6} rx={1} {...s} /><Rect x={3} y={13} width={8} height={6} rx={1} {...s} /><Rect x={13} y={13} width={8} height={6} rx={1} {...s} /></>; break;
+    case 'aspect': body = <><Rect x={3} y={5} width={18} height={14} rx={2} {...s} /><Path d="M7 9h3M7 9v3M17 15h-3M17 15v-3" {...s} /></>; break;
   }
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24">

@@ -1,7 +1,8 @@
 // Reproductor de películas y episodios en T-Max TV (ExoPlayer). Guarda el avance para "Continuar viendo".
 // Sin controles: ← → = retroceder/adelantar (más rápido si se mantiene) · OK o ↓ = controles · Atrás = salir.
-// Controles: arriba el título; abajo la barra de tiempo (↑ para recorrerla con ← →) y pocos botones:
-// ⏪ ⏯ ⏩ · Audio y subtítulos · Siguiente episodio · Más (panel a la derecha). Atrás cierra por capas.
+// Controles: arriba el título; abajo la barra de tiempo (↑ para recorrerla con ← →) y los botones:
+// Audio · Subtítulos | −10 s · ⏯ · +10 s | Velocidad … Más · Siguiente episodio. Cada uno abre un panel a la
+// derecha; elegir algo NO cierra nada: Atrás cierra de uno en uno (panel → controles → reproductor).
 import * as IntentLauncher from 'expo-intent-launcher';
 import { useKeepAwake } from 'expo-keep-awake';
 import { useVideoPlayer, VideoView } from 'expo-video';
@@ -35,7 +36,7 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
   const [bar, setBar] = useState(true);
   // Controles a la vista y panel abierto a la derecha (Audio y subtítulos · Más).
   const [ctl, setCtl] = useState(false);
-  const [sheet, setSheet] = useState<'av' | 'more' | null>(null);
+  const [sheet, setSheet] = useState<'audio' | 'subs' | 'speed' | 'more' | null>(null);
   // La barra de tiempo tiene la selección: ← → recorren el video.
   const [scrub, setScrub] = useState(false);
   // Siguiente episodio: cuenta atrás al terminar uno (null = no hay cuenta).
@@ -261,14 +262,16 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
     [], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
-  // Los controles se esconden solos tras 8 s sin tocar nada (con un panel abierto, tras 15 s).
+  // Los controles se esconden solos tras 8 s sin tocar nada. Con un panel abierto o en pausa
+  // no se esconden: se cierran con Atrás.
   const idle = useRef<ReturnType<typeof setTimeout> | null>(null);
   const kick = () => {
     if (idle.current) clearTimeout(idle.current);
+    if (sheet) return;
     idle.current = setTimeout(() => {
-      if (live.current.paused) return; // en pausa se quedan a la vista
+      if (live.current.paused) return;
       hideControls();
-    }, sheet ? 15000 : 8000);
+    }, 8000);
   };
   live.current.paused = !playing;
   useEffect(() => {
@@ -378,38 +381,52 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
             <Scrubber focusable pct={pct} left={clock(pos)} right={dur > 0 ? `-${clock(dur - pos)}` : ''}
               marker={clock(pos)} onFocus={() => setScrub(true)} onBlur={() => setScrub(false)} onPress={togglePlay} />
             <View style={styles.buttons}>
-              <CtlButton icon="replay" label="−10 s" onPress={() => { player.seekBy(-10); setTick((t) => t + 1); }} />
-              <CtlButton big first icon={playing ? 'pause' : 'play'} label={playing ? 'Pausa' : 'Reproducir'} onPress={togglePlay} />
-              <CtlButton icon="forward" label="+10 s" onPress={() => { player.seekBy(10); setTick((t) => t + 1); }} />
-              <View style={{ width: 28 }} />
-              <CtlButton icon="subtitles" label="Audio y subtítulos" active={sheet === 'av'} onPress={() => setSheet('av')} />
-              {hasNext ? <CtlButton icon="skipNext" label="Siguiente episodio" onPress={() => go(index + 1)} /> : null}
-              <CtlButton icon="settings" label="Más" active={sheet === 'more'} onPress={() => setSheet('more')} />
+              {/* Audio y subtítulos pegados a los controles de reproducción; ⏯ siempre al centro. */}
+              <View style={styles.side}>
+                <CtlButton icon="audio" label="Audio" active={sheet === 'audio'} onPress={() => setSheet('audio')} />
+                <CtlButton icon="subtitles" label="Subtítulos" active={sheet === 'subs'} onPress={() => setSheet('subs')} />
+              </View>
+              <View style={styles.mid}>
+                <CtlButton icon="replay" label="−10 s" onPress={() => { player.seekBy(-10); setTick((t) => t + 1); }} />
+                <CtlButton big first icon={playing ? 'pause' : 'play'} label={playing ? 'Pausa' : 'Reproducir'} onPress={togglePlay} />
+                <CtlButton icon="forward" label="+10 s" onPress={() => { player.seekBy(10); setTick((t) => t + 1); }} />
+              </View>
+              <View style={[styles.side, { justifyContent: 'flex-start' }]}>
+                <CtlButton icon="speed" label={`Velocidad ${String(player.playbackRate).replace('.', ',')}×`} active={sheet === 'speed'} onPress={() => setSheet('speed')} />
+                <View style={{ flex: 1 }} />
+                <CtlButton icon="settings" label="Más" active={sheet === 'more'} onPress={() => setSheet('more')} />
+                {hasNext ? <CtlButton icon="skipNext" label="Siguiente episodio" onPress={() => go(index + 1)} /> : null}
+              </View>
             </View>
             <T kind="caption" color={colors.textTertiary} style={{ textAlign: 'center' }}>↑ barra de tiempo (← → para recorrer) · Atrás = ocultar</T>
           </FocusTrap>
         </>
       )}
 
-      {ctl && sheet === 'av' && (
-        <Sheet title="Audio y subtítulos" width={620}>
-          <View style={{ flex: 1, flexDirection: 'row', gap: 18 }}>
-            <SheetList title="Audio">
-              {trackList('audio').length === 0 ? <T kind="caption" color={colors.textSecondary}>No hay otras pistas.</T> : null}
-              {trackList('audio').map((t, i) => <SheetRow key={t.id} first={t.on || (i === 0 && !trackList('audio').some((x) => x.on))} label={t.label} on={t.on} onPress={t.pick} />)}
-            </SheetList>
-            <SheetList title="Subtítulos">
-              {trackList('subs').map((t, i) => <SheetRow key={t.id} first={trackList('audio').length === 0 && i === 0} label={t.label} on={t.on} onPress={t.pick} />)}
-            </SheetList>
-          </View>
+      {ctl && (sheet === 'audio' || sheet === 'subs') && (
+        <Sheet title={sheet === 'audio' ? 'Audio' : 'Subtítulos'} hint="Atrás = cerrar">
+          <SheetList>
+            {trackList(sheet).length === 0 ? <T kind="caption" color={colors.textSecondary}>No hay otras pistas.</T> : null}
+            {trackList(sheet).map((t, i, all) => <SheetRow key={t.id} first={t.on || (i === 0 && !all.some((x) => x.on))} label={t.label} on={t.on} onPress={t.pick} />)}
+          </SheetList>
+        </Sheet>
+      )}
+
+      {ctl && sheet === 'speed' && (
+        <Sheet title="Velocidad" hint="Atrás = cerrar">
+          <SheetList>
+            {SPEEDS.map((v) => (
+              <SheetRow key={v} first={player.playbackRate === v} label={`${String(v).replace('.', ',')}×${v === 1 ? '  (normal)' : ''}`} on={player.playbackRate === v}
+                onPress={() => { player.playbackRate = v; setTick((t) => t + 1); }} />
+            ))}
+          </SheetList>
         </Sheet>
       )}
 
       {ctl && sheet === 'more' && (
-        <Sheet title="Más opciones" hint="OK cambia la opción">
+        <Sheet title="Más opciones" hint="OK cambia la opción · Atrás = cerrar">
           <SheetList>
             <SheetRow first label="Imagen" value={FIT_LABEL[fit]} onPress={() => void setFit('vod', cycle(FITS, fit)).then(() => setTick((t) => t + 1))} />
-            <SheetRow label="Velocidad" value={`${String(player.playbackRate).replace('.', ',')}×`} onPress={() => { player.playbackRate = cycle(SPEEDS, player.playbackRate); setTick((t) => t + 1); }} />
             <SheetRow label="Dormir" value={sleepLabel().replace(/^Dormir:?\s*/i, '')} onPress={() => { cycleSleep(); setTick((t) => t + 1); }} />
             {index > 0 ? <SheetRow label="Episodio anterior" onPress={() => go(index - 1)} /> : null}
             <SheetRow label="Abrir en reproductor externo" onPress={() => void external()} />
@@ -442,7 +459,9 @@ const styles = StyleSheet.create({
   slim: { position: 'absolute', left: 48, right: 48, bottom: 28, gap: 4 },
   top: { position: 'absolute', left: 48, right: 48, top: 36, gap: 2 },
   bottom: { position: 'absolute', left: 48, right: 48, bottom: 22, gap: 10 },
-  buttons: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'center', gap: 4 },
+  buttons: { flexDirection: 'row', alignItems: 'flex-start' },
+  side: { flex: 1, flexDirection: 'row', justifyContent: 'flex-end', gap: 2 },
+  mid: { flexDirection: 'row', gap: 4, marginHorizontal: 12 },
   next: { position: 'absolute', right: 24, bottom: 24, width: 360, padding: 14, gap: 2, borderRadius: radius.lg, backgroundColor: colors.overlayPanel },
   badge: { paddingHorizontal: 7, paddingVertical: 1, borderRadius: 5, borderWidth: 1, borderColor: colors.textTertiary },
   chip: { height: 34, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: colors.raised, justifyContent: 'center' },
