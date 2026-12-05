@@ -1,4 +1,5 @@
 // Piezas de interfaz de T-Max TV.
+import { useCallback, useState } from 'react';
 import { Pressable, StyleSheet, TVFocusGuideView, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { colors, radius } from '@shared/theme';
@@ -49,7 +50,7 @@ export function TvRail({ active, nav, onFocusItem }: { active: Section; nav: Nav
     else if (id !== active) nav.go(id);
   };
   return (
-    <View style={{ width: TV.railW, alignItems: 'center', gap: 6 }}>
+    <TrapV remember={false} style={{ width: TV.railW, alignItems: 'center', gap: 6 }}>
       <T kind="body" weight="bold" color={colors.accent} style={{ marginBottom: 4 }}>T</T>
       {ITEMS.map((it) => {
         const on = it.id === active;
@@ -60,7 +61,7 @@ export function TvRail({ active, nav, onFocusItem }: { active: Section; nav: Nav
           </Pressable>
         );
       })}
-    </View>
+    </TrapV>
   );
 }
 
@@ -81,4 +82,28 @@ export function FocusTrap({ style, children }: { style?: StyleProp<ViewStyle>; c
       {children}
     </TVFocusGuideView>
   );
+}
+
+/**
+ * Columna con tope arriba y abajo: al llegar al final de una lista (grupos, canales, categorías,
+ * pósters) la selección se queda ahí en lugar de brincar a otra parte de la pantalla. Izquierda y
+ * derecha sí salen. Al volver a entrar, regresa al último elemento que tuvo la selección.
+ */
+export function TrapV({ style, children, remember = true }: { style?: StyleProp<ViewStyle>; children: React.ReactNode; remember?: boolean }) {
+  return (
+    <TVFocusGuideView autoFocus={remember} trapFocusUp trapFocusDown style={style}>
+      {children}
+    </TVFocusGuideView>
+  );
+}
+
+/**
+ * Foco inicial de una lista, de un solo uso: se pide al abrir y se desarma en cuanto algo de la lista
+ * recibe la selección. Así, si la lista se vuelve a dibujar, no se roba la selección de donde estés.
+ */
+export function useFirstFocus(): { armed: boolean; disarm: () => void; arm: () => void } {
+  const [armed, setArmed] = useState(true);
+  const disarm = useCallback(() => setArmed((a) => (a ? false : a)), []);
+  const arm = useCallback(() => setArmed(true), []);
+  return { armed, disarm, arm };
 }

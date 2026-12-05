@@ -32,7 +32,7 @@ import { canCatchup, catchupTarget } from './catchup';
 import { cachedStalkerEpg, stalkerArchive, stalkerEpg } from './stalkerEpg';
 import { lastKey, makeHold, setCapture, useRemote, type RemoteEvent } from './remote';
 import { TV } from './tvTheme';
-import { FocusTrap, TvRail, type Nav } from './ui';
+import { FocusTrap, TrapV, TvRail, useFirstFocus, type Nav } from './ui';
 import TvVideo, { type Track, type TvVideoHandle, type TvVideoStatus } from './TvVideo';
 import { isLocked, onLocks, parentalPin, setLocked, visibleChannels, visibleGroups } from './parental';
 import { cancelRecAt, listRecs, onRecs, recKeys, recordNow, recordingNow, recSupported, scheduleRec, stopRec } from './tvRec';
@@ -132,6 +132,9 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   const [armed, setArmed] = useState(true);
   // Solo audio: la imagen se tapa (pantalla negra) y sigue el sonido.
   const [audioOnly, setAudioOnly] = useState(false);
+  // Foco inicial de un solo uso en las listas de pantalla completa y en Programación (ver useFirstFocus).
+  const sideFocus = useFirstFocus();
+  const progFocus = useFirstFocus();
   const aimRow = (key: string | null) => {
     setFocusKey(key);
     setArmed(true);
@@ -203,6 +206,8 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     else setCapture((onRow.current || onGroup.current) && !s.guideMenu && !s.groupMenu && !s.progCh ? 'select' : 'none');
   }, []);
   useEffect(applyCapture, [full, layer, guideMenu, groupMenu, progCh, applyCapture]);
+  useEffect(() => sideFocus.arm(), [layer]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => progFocus.arm(), [progCh?.key, progList]); // eslint-disable-line react-hooks/exhaustive-deps
   // Al cerrar un menú de la guía, la selección vuelve al canal (si no, Android la deja en cualquier lado,
   // por ejemplo en los íconos, y OK haría algo que no se ve).
   const menuOpen = !!(guideMenu || groupMenu || progCh);
@@ -907,13 +912,13 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
         <TvRail active="live" nav={nav} onFocusItem={railFocus} />
 
         {/* Listas y grupos: cada fuente por separado */}
-        <View style={[styles.panel, { width: TV.groupsW }]}>
+        <TrapV style={[styles.panel, { width: TV.groupsW }]}>
           <FlatList
             data={groupEntries}
             keyExtractor={(e) => (e.kind === 'source' ? `s:${e.id}` : e.g.id)}
             renderItem={renderGroup}
           />
-        </View>
+        </TrapV>
 
         <View style={{ width: rightW }}>
           <View style={[styles.header, { height: TV.headerH }]}>
@@ -961,6 +966,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
                 <T key={t} kind="caption" color={colors.textSecondary} style={{ position: 'absolute', left: TV.chanW + ((t - winStart) / MIN) * TV.pxPerMin + 4 }}>{hhmm(t)}</T>
               ))}
             </View>
+            <TrapV style={{ flex: 1 }}>
             <FlatList
               ref={grid}
               data={channels}
@@ -994,6 +1000,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
                 </View>
               ) : EMPTY}
             />
+            </TrapV>
             {nowX > TV.chanW && <View pointerEvents="none" style={[styles.nowLine, { left: nowX, top: TV.timeH - 4 }]} />}
           </View>
         </View>
@@ -1107,7 +1114,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
                 data={allGroups}
                 keyExtractor={(g) => g.id}
                 renderItem={({ item, index: i }) => (
-                  <Pressable hasTVPreferredFocus={listGroupId ? item.id === listGroupId : i === 0} onPress={() => void pickListGroup(item)}
+                  <Pressable hasTVPreferredFocus={sideFocus.armed && (listGroupId ? item.id === listGroupId : i === 0)} onFocus={sideFocus.disarm} onPress={() => void pickListGroup(item)}
                     style={({ focused: f }) => [styles.gRow, f && styles.focus]}>
                     {({ focused: f }) => (
                       <>
@@ -1139,7 +1146,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
                 const p = nowOf(listProgs.get(item.key) ?? extra.get(item.key) ?? []);
                 const on = item.key === channel?.key;
                 return (
-                  <Pressable focusable={layer === 'list'} hasTVPreferredFocus={layer === 'list' && (listIdx >= 0 ? i === listIdx : i === 0)}
+                  <Pressable focusable={layer === 'list'} hasTVPreferredFocus={sideFocus.armed && layer === 'list' && (listIdx >= 0 ? i === listIdx : i === 0)} onFocus={sideFocus.disarm}
                     onPress={() => { play(listChannels, i, listGroupId); showInfo(); }}
                     style={({ focused: f }) => [styles.lRow, f && styles.focus]}>
                     {({ focused: f }) => (
@@ -1185,7 +1192,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
                 const firstLive = progList.findIndex((x) => x.end > now);
                 const day = new Date(p.start).toLocaleDateString('es-MX', { weekday: 'short', day: 'numeric' });
                 return (
-                  <Pressable hasTVPreferredFocus={i === firstLive} onPress={() => void onProg(progCh, p)} style={({ focused: f }) => [styles.pRow, f && styles.focus]}>
+                  <Pressable hasTVPreferredFocus={progFocus.armed && i === firstLive} onFocus={progFocus.disarm} onPress={() => void onProg(progCh, p)} style={({ focused: f }) => [styles.pRow, f && styles.focus]}>
                     {({ focused: f }) => (
                       <>
                         <View style={{ width: 62 }}>

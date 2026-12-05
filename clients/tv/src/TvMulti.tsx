@@ -11,7 +11,7 @@ import { T } from '@shared/ui/kit';
 import { visibleChannels, visibleGroups } from './parental';
 import { setCapture } from './remote';
 import TvVideo, { type TvVideoStatus } from './TvVideo';
-import { FocusTrap } from './ui';
+import { FocusTrap, useFirstFocus } from './ui';
 
 type Layout = 2 | 4;
 
@@ -33,6 +33,8 @@ export default function TvMulti({ initial, onExit, onFull }: { initial: ChannelI
   const [picker, setPicker] = useState<{ slot: number; group: GroupItem | null } | null>(null);
   const [groups, setGroups] = useState<GroupItem[]>([]);
   const [chs, setChs] = useState<ChannelItem[]>([]);
+  const pickFocus = useFirstFocus();
+  useEffect(() => pickFocus.arm(), [picker?.slot, picker?.group?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     setCapture('none');
@@ -111,7 +113,7 @@ export default function TvMulti({ initial, onExit, onFull }: { initial: ChannelI
               data={chs}
               keyExtractor={(c) => c.key}
               renderItem={({ item: c, index }) => (
-                <Pressable hasTVPreferredFocus={index === 0} onPress={() => pick(c)} style={({ focused }) => [styles.pRow, focused && styles.focus]}>
+                <Pressable hasTVPreferredFocus={pickFocus.armed && index === 0} onFocus={pickFocus.disarm} onPress={() => pick(c)} style={({ focused }) => [styles.pRow, focused && styles.focus]}>
                   {({ focused }) => <T kind="label" weight="semibold" lines={1} color={focused ? colors.onAccent : colors.text}>{c.number ? `${c.number}  ` : ''}{c.name}</T>}
                 </Pressable>
               )}
@@ -123,7 +125,7 @@ export default function TvMulti({ initial, onExit, onFull }: { initial: ChannelI
               data={groups}
               keyExtractor={(g) => g.id}
               renderItem={({ item: g, index }) => (
-                <Pressable hasTVPreferredFocus={index === 0} onPress={() => setPicker({ slot: picker.slot, group: g })} style={({ focused }) => [styles.pRow, focused && styles.focus]}>
+                <Pressable hasTVPreferredFocus={pickFocus.armed && index === 0} onFocus={pickFocus.disarm} onPress={() => setPicker({ slot: picker.slot, group: g })} style={({ focused }) => [styles.pRow, focused && styles.focus]}>
                   {({ focused }) => <T kind="label" weight="semibold" lines={1} color={focused ? colors.onAccent : colors.text}>{g.name}</T>}
                 </Pressable>
               )}

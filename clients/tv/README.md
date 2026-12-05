@@ -7,6 +7,17 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (1.4.1)
+
+- **Ajustes por secciones** que se abren con OK (una a la vez; Atrás la cierra): Perfiles y control parental ·
+  Reproducción, idioma y AFR · Listas y app (al abrir, fuentes, orden y actualización, guía, ocultos, almacenamiento,
+  celular, colores). Acerca de queda suelto abajo.
+- **Topes arriba/abajo** (`TrapV`): rail, grupos, guía, categorías y pósters. Al llegar al final de una lista la
+  selección se queda ahí (antes brincaba a los grupos y cambiaba de grupo solo).
+- **Foco de un solo uso** (`useFirstFocus`) en las listas de pantalla completa, Programación, categorías, pósters,
+  multivista y ocultos: una lista que se vuelve a dibujar ya no se roba la selección. Al volver de una ficha, la
+  selección regresa al póster que se abrió.
+
 ## Estado (1.4.0)
 
 - **Buscar en la guía** (`src/guideSearch.ts`): Buscar también muestra en qué canal y a qué hora pasa un programa

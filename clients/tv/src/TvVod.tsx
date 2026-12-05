@@ -22,7 +22,7 @@ import {
   stalkerMovieStream, stalkerSeriesDetail, stalkerVodSources,
 } from './stalkerVod';
 import TvVodPlayer from './TvVodPlayer';
-import { TvRail, type Nav } from './ui';
+import { TrapV, TvRail, useFirstFocus, type Nav } from './ui';
 
 const CONT = '__cont';
 const PAGE = 120;
@@ -45,6 +45,13 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
   const [loading, setLoading] = useState(false);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [open, setOpen] = useState<VodItem | null>(null);
+  // Foco de un solo uso: la categoría actual al entrar, y el póster que se abrió al volver de su ficha.
+  const catFocus = useFirstFocus();
+  const posterFocus = useFirstFocus();
+  const [lastKey, setLastKey] = useState<string | null>(null);
+  useEffect(() => {
+    if (!open) posterFocus.arm();
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   const [play, setPlay] = useState<VodPlayRequest | null>(null);
   const [version, setVersion] = useState(0);
   // Control parental: al bloquear o escribir el PIN se recargan las categorías.
@@ -185,7 +192,10 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
       const sub = isCont ? (item as UserVod).subtitle : null;
       return (
         <Pressable
+          hasTVPreferredFocus={posterFocus.armed && !!lastKey && item.key === lastKey}
+          onFocus={posterFocus.disarm}
           onPress={() => {
+            setLastKey(item.key);
             if (isCont) return void openCont(item as UserVod);
             const it = item as VodItem;
             if (isStalkerItem(it)) void rememberStalkerItem(it);
@@ -207,7 +217,7 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
         </Pressable>
       );
     },
-    [posterW, kind], // eslint-disable-line react-hooks/exhaustive-deps
+    [posterW, kind, posterFocus.armed, lastKey], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   return (
@@ -215,7 +225,7 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
       <View style={[StyleSheet.absoluteFill, { padding: TV.pad, flexDirection: 'row', gap: TV.gap }, (open || play) && { display: 'none' }]}>
         <TvRail active={kind === 'movie' ? 'movies' : 'series'} nav={nav} />
 
-        <View style={[styles.panel, { width: CAT_W }]}>
+        <TrapV style={[styles.panel, { width: CAT_W }]}>
           <FlatList
             data={cats}
             keyExtractor={(e, i) => (e.kind === 'cat' ? e.id : `h${i}`)}
@@ -223,7 +233,7 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
               e.kind === 'header' ? (
                 <T kind="caption" weight="bold" color={colors.textTertiary} lines={1} style={{ marginTop: 10, marginBottom: 2, marginLeft: 10 }}>{e.name.toUpperCase()}</T>
               ) : (
-                <Pressable hasTVPreferredFocus={e.id === cat} onFocus={() => focusCat(e.id)} onPress={() => setCat(e.id)}
+                <Pressable hasTVPreferredFocus={catFocus.armed && e.id === cat} onFocus={() => { catFocus.disarm(); focusCat(e.id); }} onPress={() => setCat(e.id)}
                   style={({ focused }) => [styles.cRow, focused && styles.focus, !focused && cat === e.id && styles.on]}>
                   {({ focused }) => (
                     <>
@@ -235,13 +245,14 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
               )
             }
           />
-        </View>
+        </TrapV>
 
         <View style={{ width: areaW }}>
           <View style={[styles.header, { height: TV.headerH }]}>
             <T kind="label" weight="semibold" color={colors.accent} lines={1} style={{ flex: 1 }}>{label}{catName ? ` · ${catName}` : ''}</T>
             <T kind="title" weight="semibold">{hhmm(now)}</T>
           </View>
+          <TrapV>
           <FlatList
             key={`${cols}`}
             style={{ height: H - TV.pad * 2 - TV.headerH - TV.gap, marginTop: TV.gap }} // altura fija (con flex no se dibujaba)
@@ -260,6 +271,7 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
               </T>
             }
           />
+          </TrapV>
         </View>
       </View>
 

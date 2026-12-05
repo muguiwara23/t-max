@@ -15,10 +15,10 @@ import { displayModes } from './afr';
 import PinPad from './PinPad';
 import TvFamily from './TvFamily';
 import TvListOptions from './TvListOptions';
-import { FocusTrap } from './ui';
+import { FocusTrap, useFirstFocus } from './ui';
 import { afterRefresh } from './listPrefs';
 import { clearCache, compactData, storageInfo, type StorageInfo } from './storage';
-import { ACCENT_HEX, ACCENT_LABEL, AHEAD_LABEL, AUDIO_LABEL, AUTO_LABEL, BACK_LABEL, BUFFER_LABEL, ENGINE_LABEL, REMIND_LABEL, SORT_LABEL, SUB_LABEL, loadTvPrefs, onTvPrefs, options, setTvPref, type TvPrefs } from './tvPrefs';
+import { ACCENT_HEX, ACCENT_LABEL, AHEAD_LABEL, AUDIO_LABEL, AUTO_LABEL, BACK_LABEL, BUFFER_LABEL, ENGINE_LABEL, ENGINE_SHORT, REMIND_LABEL, SORT_LABEL, SUB_LABEL, loadTvPrefs, onTvPrefs, options, setTvPref, type TvPrefs } from './tvPrefs';
 
 function ago(ms: number | null): string {
   if (!ms) return 'nunca';
@@ -48,6 +48,11 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
   onChanged: () => void;
 }) {
   const [prefs, setPrefs] = useState<TvPrefs | null>(null);
+  const hiddenFocus = useFirstFocus();
+  // Ajustes por secciones: solo una abierta a la vez; se abren con OK.
+  const [sec, setSec] = useState<'family' | 'play' | 'lists' | null>(null);
+  const [headAim, setHeadAim] = useState<string | null>(null);
+  const toggle = (x: 'family' | 'play' | 'lists') => setSec((c) => (c === x ? null : x));
   const [pad, setPad] = useState<{ title: string; hint?: string; check: (pin: string) => boolean | Promise<boolean> } | null>(null);
   const [sources, setSources] = useState<Source[]>([]);
   const [busy, setBusy] = useState<Record<string, string>>({});
@@ -80,11 +85,15 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (showHiddenC) setShowHiddenC(false);
-      else onBack();
+      else if (sec) {
+        // Atrás con una sección abierta: se cierra y la selección vuelve a su encabezado.
+        setHeadAim(sec);
+        setSec(null);
+      } else onBack();
       return true;
     });
     return () => sub.remove();
-  }, [onBack, showHiddenC]);
+  }, [onBack, showHiddenC, sec]);
 
   const refresh = async (s: Source) => {
     setBusy((b) => ({ ...b, [s.id]: 'Actualizando…' }));
@@ -114,15 +123,17 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
         <Opt label="← Volver" onPress={onBack} />
       </View>
 
-      <TvFamily askPin={(title, hint, check) => setPad({ title, hint, check })} onPickProfile={onPickProfile} />
+      <Section first title="Perfiles y control parental" summary="Quién está viendo, PIN y bloqueos" open={sec === 'family'} onToggle={() => toggle('family')} aim={headAim === 'family'} onAimed={() => setHeadAim(null)}>
+        <TvFamily askPin={(title, hint, check) => setPad({ title, hint, check })} onPickProfile={onPickProfile} />
+      </Section>
 
       {prefs && (
-        <>
+        <Section title="Reproducción, idioma y AFR" summary={`${ENGINE_SHORT[prefs.engine]} · buffer ${BUFFER_LABEL[prefs.buffer].toLowerCase()} · audio ${AUDIO_LABEL[prefs.audioLang].toLowerCase()} · AFR ${prefs.afr === 'on' ? 'encendido' : 'apagado'}`} open={sec === 'play'} onToggle={() => toggle('play')} aim={headAim === 'play'} onAimed={() => setHeadAim(null)}>
         <View style={styles.card}>
           <T kind="title" weight="bold">Reproducción</T>
           <T kind="label" color={colors.textSecondary}>Motor de video</T>
           <View style={styles.rowWrap}>
-            {(['auto', 'exo', 'mpv'] as const).map((e, i) => <Opt key={e} first={i === 0} label={ENGINE_LABEL[e]} on={prefs.engine === e} onPress={() => void setTvPref('engine', e)} />)}
+            {(['auto', 'exo', 'mpv'] as const).map((e) => <Opt key={e} label={ENGINE_LABEL[e]} on={prefs.engine === e} onPress={() => void setTvPref('engine', e)} />)}
           </View>
           <T kind="caption" color={colors.textSecondary}>ExoPlayer usa el chip de video de la TV (más fluido y con menos memoria). mpv abre más formatos raros. En Automático se intenta ExoPlayer y, si un canal no abre, mpv.</T>
           <T kind="label" color={colors.textSecondary} style={{ marginTop: 8 }}>Buffer</T>
@@ -130,16 +141,6 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
             {(['none', 'low', 'mid', 'high'] as const).map((b) => <Opt key={b} label={BUFFER_LABEL[b]} on={prefs.buffer === b} onPress={() => void setTvPref('buffer', b)} />)}
           </View>
           <T kind="caption" color={colors.textSecondary}>Más buffer = menos cortes cuando la conexión es inestable, pero tarda más en arrancar y usa más memoria. "Sin buffer" arranca más rápido.</T>
-          <T kind="label" color={colors.textSecondary} style={{ marginTop: 8 }}>Orden de canales</T>
-          <View style={styles.rowWrap}>
-            {(['list', 'name', 'number', 'manual'] as const).map((s) => <Opt key={s} label={SORT_LABEL[s]} on={prefs.sort === s} onPress={() => { void setTvPref('sort', s); onChanged(); }} />)}
-          </View>
-          <T kind="caption" color={colors.textSecondary}>Manual: en la guía mantén OK sobre un canal y usa "Mover arriba / abajo".</T>
-          <T kind="label" color={colors.textSecondary} style={{ marginTop: 8 }}>Actualizar listas y guía automáticamente</T>
-          <View style={styles.rowWrap}>
-            {(['manual', '6', '8', '12', '24'] as const).map((a) => <Opt key={a} label={AUTO_LABEL[a]} on={prefs.auto === a} onPress={() => void setTvPref('auto', a)} />)}
-          </View>
-          <T kind="caption" color={colors.textSecondary}>Se revisa al abrir la app y mientras está abierta; solo se actualizan las listas que ya pasaron ese tiempo.</T>
         </View>
 
         <View style={styles.card}>
@@ -156,14 +157,6 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
         </View>
 
         <View style={styles.card}>
-          <T kind="title" weight="bold">Al abrir la app</T>
-          <View style={styles.rowWrap}>
-            <Opt label="Mostrar la guía" on={prefs.startFull === 'off'} onPress={() => void setTvPref('startFull', 'off')} />
-            <Opt label="Último canal en pantalla completa" on={prefs.startFull === 'on'} onPress={() => void setTvPref('startFull', 'on')} />
-          </View>
-        </View>
-
-        <View style={styles.card}>
           <T kind="title" weight="bold">Cuadros automáticos (AFR)</T>
           <View style={styles.rowWrap}>
             <Opt label="Apagado" on={prefs.afr === 'off'} onPress={() => void setTvPref('afr', 'off')} />
@@ -174,83 +167,18 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
           </T>
           <T kind="caption" color={colors.textSecondary}>Frecuencias de esta pantalla: {displayModes().join(' · ') || 'no se pudieron leer'}</T>
         </View>
-
-        <View style={styles.card}>
-          <T kind="title" weight="bold">Guía</T>
-          <T kind="label" color={colors.textSecondary}>Guardar programas pasados</T>
-          <View style={styles.rowWrap}>
-            {options('guideBack').map((k) => <Opt key={k} label={BACK_LABEL[k]} on={prefs.guideBack === k} onPress={() => { void setTvPref('guideBack', k).then(() => compactData()).then(reloadStore).catch(() => {}); }} />)}
-          </View>
-          <T kind="label" color={colors.textSecondary} style={{ marginTop: 8 }}>Guardar programación hacia adelante</T>
-          <View style={styles.rowWrap}>
-            {options('guideAhead').map((k) => <Opt key={k} label={AHEAD_LABEL[k]} on={prefs.guideAhead === k} onPress={() => void setTvPref('guideAhead', k)} />)}
-          </View>
-          <T kind="caption" color={colors.textSecondary}>Más días = más espacio en la TV y la guía tarda más en actualizarse. Para ver programas pasados (Xtream) elige los días que guarda tu proveedor. Se aplica en la próxima actualización de las listas.</T>
-          <T kind="label" color={colors.textSecondary} style={{ marginTop: 8 }}>Aviso de recordatorios</T>
-          <View style={styles.rowWrap}>
-            {options('remindBefore').map((r) => <Opt key={r} label={REMIND_LABEL[r]} on={prefs.remindBefore === r} onPress={() => void setTvPref('remindBefore', r)} />)}
-          </View>
-          <T kind="caption" color={colors.textSecondary}>Para poner un recordatorio: en la guía mantén OK sobre un canal → Programación → elige un programa que no ha empezado.</T>
-        </View>
-
-        <View style={styles.card}>
-          <T kind="title" weight="bold">Colores</T>
-          <View style={styles.rowWrap}>
-            {options('accent').map((a) => (
-              <Pressable key={a} onPress={() => void setTvPref('accent', a)} style={({ focused }) => [styles.opt, { flexDirection: 'row', alignItems: 'center', gap: 8 }, focused && { backgroundColor: colors.hover, borderColor: ACCENT_HEX[a], borderWidth: 2 }]}>
-                <View style={{ width: 16, height: 16, borderRadius: 8, backgroundColor: ACCENT_HEX[a] }} />
-                <T weight="bold" color={prefs.accent === a ? ACCENT_HEX[a] : colors.text}>{ACCENT_LABEL[a]}{prefs.accent === a ? '  ✓' : ''}</T>
-              </Pressable>
-            ))}
-          </View>
-          <T kind="caption" color={colors.textSecondary}>El color nuevo se ve completo la próxima vez que abras T-Max TV.</T>
-          <View style={styles.rowWrap}>
-            <Opt label="Cerrar la app ahora para aplicarlo" onPress={() => BackHandler.exitApp()} />
-          </View>
-        </View>
-
-        <View style={styles.card}>
-          <T kind="title" weight="bold">Ocultos</T>
-          <T color={colors.textSecondary}>
-            {hiddenG.length} {hiddenG.length === 1 ? 'grupo oculto' : 'grupos ocultos'} · {hiddenC.length} {hiddenC.length === 1 ? 'canal oculto' : 'canales ocultos'}
-          </T>
-          <T kind="caption" color={colors.textSecondary}>Los grupos se muestran u ocultan en Fuentes → Opciones → Manejar grupos. Para ocultar un canal, mantén OK sobre él en la guía.</T>
-          {hiddenC.length > 0 ? (
-            <View style={styles.rowWrap}><Opt label={`Ver canales ocultos (${hiddenC.length})`} onPress={() => setShowHiddenC(true)} /></View>
-          ) : null}
-        </View>
-
-        <View style={styles.card}>
-          <T kind="title" weight="bold">Almacenamiento</T>
-          <T color={colors.textSecondary}>
-            {store ? `Caché (carteles, logotipos): ${store.cacheMB} MB · Listas y guía: ${store.dataMB} MB` : 'Calculando…'}
-          </T>
-          <T kind="caption" color={colors.textSecondary}>La app borra sola los instaladores de actualizaciones y la guía de hace más de 7 días.</T>
-          <View style={styles.rowWrap}>
-            <Opt label="Vaciar caché" onPress={() => void clearCache().then(reloadStore)} />
-            <Opt label="Compactar listas y guía" onPress={() => { setStore(null); void compactData().then(reloadStore); }} />
-          </View>
-        </View>
-        </>
+        </Section>
       )}
 
-      <View style={styles.card}>
-        <T kind="title" weight="bold">Configurar desde el celular</T>
-        {phone.ok && phone.ip ? (
-          <>
-            <T color={colors.textSecondary}>Con el celular en el mismo Wi-Fi que la TV, abre esta dirección en el navegador:</T>
-            <T kind="display" weight="bold" color={colors.accent}>http://{phone.ip}:{PHONE_PORT}</T>
-            <T kind="title" weight="bold">PIN  {phone.pin}</T>
-            <T color={colors.textSecondary}>Control remoto en el celular: <T weight="bold" color={colors.accent}>http://{phone.ip}:{PHONE_PORT}/control</T></T>
-            <View style={styles.rowWrap}>
-              <Opt label="Olvidar celulares vinculados" onPress={() => void forgetRemotes()} />
-            </View>
-            <T kind="caption" color={colors.textSecondary}>Solo funciona en tu red local y mientras T-Max TV está abierta. El PIN cambia cada vez que abres la app.</T>
-          </>
-        ) : (
-          <T color={colors.textSecondary}>No se pudo abrir la página para el celular en esta TV. Agrega fuentes con el control.</T>
-        )}
-      </View>
+      {prefs && (
+        <Section title="Listas y app" summary={`${sources.length} ${sources.length === 1 ? 'lista' : 'listas'} · al abrir: ${prefs.startFull === 'on' ? 'último canal' : 'guía'} · guía, almacenamiento, celular, colores`} open={sec === 'lists'} onToggle={() => toggle('lists')} aim={headAim === 'lists'} onAimed={() => setHeadAim(null)}>
+        <View style={styles.card}>
+          <T kind="title" weight="bold">Al abrir la app</T>
+          <View style={styles.rowWrap}>
+            <Opt label="Mostrar la guía" on={prefs.startFull === 'off'} onPress={() => void setTvPref('startFull', 'off')} />
+            <Opt label="Último canal en pantalla completa" on={prefs.startFull === 'on'} onPress={() => void setTvPref('startFull', 'on')} />
+          </View>
+        </View>
 
       <View style={styles.card}>
         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
@@ -280,6 +208,97 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
         ))}
       </View>
 
+        <View style={styles.card}>
+          <T kind="title" weight="bold">Canales y actualización</T>
+          <T kind="label" color={colors.textSecondary} style={{ marginTop: 8 }}>Orden de canales</T>
+          <View style={styles.rowWrap}>
+            {(['list', 'name', 'number', 'manual'] as const).map((s) => <Opt key={s} label={SORT_LABEL[s]} on={prefs.sort === s} onPress={() => { void setTvPref('sort', s); onChanged(); }} />)}
+          </View>
+          <T kind="caption" color={colors.textSecondary}>Manual: en la guía mantén OK sobre un canal y usa "Mover arriba / abajo".</T>
+          <T kind="label" color={colors.textSecondary} style={{ marginTop: 8 }}>Actualizar listas y guía automáticamente</T>
+          <View style={styles.rowWrap}>
+            {(['manual', '6', '8', '12', '24'] as const).map((a) => <Opt key={a} label={AUTO_LABEL[a]} on={prefs.auto === a} onPress={() => void setTvPref('auto', a)} />)}
+          </View>
+          <T kind="caption" color={colors.textSecondary}>Se revisa al abrir la app y mientras está abierta; solo se actualizan las listas que ya pasaron ese tiempo.</T>
+        </View>
+
+        <View style={styles.card}>
+          <T kind="title" weight="bold">Guía</T>
+          <T kind="label" color={colors.textSecondary}>Guardar programas pasados</T>
+          <View style={styles.rowWrap}>
+            {options('guideBack').map((k) => <Opt key={k} label={BACK_LABEL[k]} on={prefs.guideBack === k} onPress={() => { void setTvPref('guideBack', k).then(() => compactData()).then(reloadStore).catch(() => {}); }} />)}
+          </View>
+          <T kind="label" color={colors.textSecondary} style={{ marginTop: 8 }}>Guardar programación hacia adelante</T>
+          <View style={styles.rowWrap}>
+            {options('guideAhead').map((k) => <Opt key={k} label={AHEAD_LABEL[k]} on={prefs.guideAhead === k} onPress={() => void setTvPref('guideAhead', k)} />)}
+          </View>
+          <T kind="caption" color={colors.textSecondary}>Más días = más espacio en la TV y la guía tarda más en actualizarse. Para ver programas pasados (Xtream) elige los días que guarda tu proveedor. Se aplica en la próxima actualización de las listas.</T>
+          <T kind="label" color={colors.textSecondary} style={{ marginTop: 8 }}>Aviso de recordatorios</T>
+          <View style={styles.rowWrap}>
+            {options('remindBefore').map((r) => <Opt key={r} label={REMIND_LABEL[r]} on={prefs.remindBefore === r} onPress={() => void setTvPref('remindBefore', r)} />)}
+          </View>
+          <T kind="caption" color={colors.textSecondary}>Para poner un recordatorio: en la guía mantén OK sobre un canal → Programación → elige un programa que no ha empezado.</T>
+        </View>
+
+        <View style={styles.card}>
+          <T kind="title" weight="bold">Ocultos</T>
+          <T color={colors.textSecondary}>
+            {hiddenG.length} {hiddenG.length === 1 ? 'grupo oculto' : 'grupos ocultos'} · {hiddenC.length} {hiddenC.length === 1 ? 'canal oculto' : 'canales ocultos'}
+          </T>
+          <T kind="caption" color={colors.textSecondary}>Los grupos se muestran u ocultan en Fuentes → Opciones → Manejar grupos. Para ocultar un canal, mantén OK sobre él en la guía.</T>
+          {hiddenC.length > 0 ? (
+            <View style={styles.rowWrap}><Opt label={`Ver canales ocultos (${hiddenC.length})`} onPress={() => setShowHiddenC(true)} /></View>
+          ) : null}
+        </View>
+
+        <View style={styles.card}>
+          <T kind="title" weight="bold">Almacenamiento</T>
+          <T color={colors.textSecondary}>
+            {store ? `Caché (carteles, logotipos): ${store.cacheMB} MB · Listas y guía: ${store.dataMB} MB` : 'Calculando…'}
+          </T>
+          <T kind="caption" color={colors.textSecondary}>La app borra sola los instaladores de actualizaciones y la guía de hace más de 7 días.</T>
+          <View style={styles.rowWrap}>
+            <Opt label="Vaciar caché" onPress={() => void clearCache().then(reloadStore)} />
+            <Opt label="Compactar listas y guía" onPress={() => { setStore(null); void compactData().then(reloadStore); }} />
+          </View>
+        </View>
+
+      <View style={styles.card}>
+        <T kind="title" weight="bold">Configurar desde el celular</T>
+        {phone.ok && phone.ip ? (
+          <>
+            <T color={colors.textSecondary}>Con el celular en el mismo Wi-Fi que la TV, abre esta dirección en el navegador:</T>
+            <T kind="display" weight="bold" color={colors.accent}>http://{phone.ip}:{PHONE_PORT}</T>
+            <T kind="title" weight="bold">PIN  {phone.pin}</T>
+            <T color={colors.textSecondary}>Control remoto en el celular: <T weight="bold" color={colors.accent}>http://{phone.ip}:{PHONE_PORT}/control</T></T>
+            <View style={styles.rowWrap}>
+              <Opt label="Olvidar celulares vinculados" onPress={() => void forgetRemotes()} />
+            </View>
+            <T kind="caption" color={colors.textSecondary}>Solo funciona en tu red local y mientras T-Max TV está abierta. El PIN cambia cada vez que abres la app.</T>
+          </>
+        ) : (
+          <T color={colors.textSecondary}>No se pudo abrir la página para el celular en esta TV. Agrega fuentes con el control.</T>
+        )}
+      </View>
+
+        <View style={styles.card}>
+          <T kind="title" weight="bold">Colores</T>
+          <View style={styles.rowWrap}>
+            {options('accent').map((a) => (
+              <Pressable key={a} onPress={() => void setTvPref('accent', a)} style={({ focused }) => [styles.opt, { flexDirection: 'row', alignItems: 'center', gap: 8 }, focused && { backgroundColor: colors.hover, borderColor: ACCENT_HEX[a], borderWidth: 2 }]}>
+                <View style={{ width: 16, height: 16, borderRadius: 8, backgroundColor: ACCENT_HEX[a] }} />
+                <T weight="bold" color={prefs.accent === a ? ACCENT_HEX[a] : colors.text}>{ACCENT_LABEL[a]}{prefs.accent === a ? '  ✓' : ''}</T>
+              </Pressable>
+            ))}
+          </View>
+          <T kind="caption" color={colors.textSecondary}>El color nuevo se ve completo la próxima vez que abras T-Max TV.</T>
+          <View style={styles.rowWrap}>
+            <Opt label="Cerrar la app ahora para aplicarlo" onPress={() => BackHandler.exitApp()} />
+          </View>
+        </View>
+        </Section>
+      )}
+
       <View style={styles.card}>
         <T kind="title" weight="bold">Acerca de</T>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
@@ -298,7 +317,7 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
           data={hiddenC}
           keyExtractor={(c) => c.key}
           renderItem={({ item: c, index }) => (
-            <Pressable hasTVPreferredFocus={index === 0} onPress={() => { void setChannelHidden(c.key, false).then(() => { reloadHidden(); onChanged(); }); }}
+            <Pressable hasTVPreferredFocus={hiddenFocus.armed && index === 0} onFocus={hiddenFocus.disarm} onPress={() => { void setChannelHidden(c.key, false).then(() => { reloadHidden(); onChanged(); }); }}
               style={({ focused }) => [styles.hRow, focused && { backgroundColor: colors.accent }]}>
               {({ focused }) => <T kind="label" weight="semibold" lines={1} color={focused ? colors.onAccent : colors.text}>{c.number ?? ''}  {c.name}</T>}
             </Pressable>
@@ -334,7 +353,30 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
   );
 }
 
+/** Encabezado de sección que se abre y cierra con OK (lo de adentro no estorba mientras está cerrado). */
+function Section({ title, summary, open, onToggle, first, aim, onAimed, children }: { title: string; summary: string; open: boolean; onToggle: () => void; first?: boolean; aim?: boolean; onAimed?: () => void; children: React.ReactNode }) {
+  return (
+    <View style={styles.sect}>
+      <Pressable hasTVPreferredFocus={first || aim} onFocus={onAimed} onPress={onToggle} style={({ focused }) => [styles.sHead, open && styles.sHeadOpen, focused && styles.optFocus]}>
+        {({ focused }) => (
+          <>
+            <View style={{ flex: 1, gap: 2 }}>
+              <T kind="title" weight="bold" color={focused ? colors.onAccent : colors.text}>{title}</T>
+              <T kind="caption" lines={1} color={focused ? colors.onAccent : colors.textSecondary}>{summary}</T>
+            </View>
+            <T kind="title" weight="bold" color={focused ? colors.onAccent : colors.textSecondary}>{open ? '▴' : '▾'}</T>
+          </>
+        )}
+      </Pressable>
+      {open ? <View style={{ gap: 12 }}>{children}</View> : null}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  sect: { gap: 10 },
+  sHead: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingHorizontal: 18, borderRadius: radius.lg, backgroundColor: colors.panel },
+  sHeadOpen: { borderWidth: 1, borderColor: colors.accent },
   wrap: { padding: 32, gap: 16, maxWidth: 1100, width: '100%', alignSelf: 'center' },
   card: { backgroundColor: colors.panel, borderRadius: radius.xl, padding: 20, gap: 8 },
   rowWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
