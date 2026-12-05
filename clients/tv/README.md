@@ -7,6 +7,15 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (1.6.4)
+
+- **Números de canal con decimales:** el núcleo redondeaba `num` de Xtream (y `tvg-chno` de M3U, y el número de
+  Stalker) a entero, así 2000.1 quedaba como 2000 y se perdía el orden. Ahora se guardan tal cual (`toNum`) y el orden
+  "Por número" / "De la lista" coincide con el del servidor. Hace falta actualizar la lista una vez.
+- **OK en un grupo:** la selección se mandaba al primer canal *antes* de que llegaran los canales del grupo nuevo;
+  caía en la lista vieja, que luego desaparecía, y la selección se perdía. Ahora se espera a que lleguen
+  (`pendingEnter`) y entonces se entra al primer canal. `aimRow` siempre vuelve a pedir el foco.
+
 ## Estado (1.6.3)
 
 - Grupos: al pasar por un grupo se abre su lista (tras un momento); → u OK entra a los canales y la selección cae

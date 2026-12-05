@@ -82,7 +82,8 @@ export function mapM3u(sourceId: string, entries: M3uEntry[]): { groups: GroupRo
     let scid = stableHash(e.url);
     while (seen.has(scid)) scid += '_';
     seen.add(scid);
-    const num = e.attributes['tvg-chno'] ? parseInt(e.attributes['tvg-chno'], 10) : NaN;
+    // Con decimales: listas como Dispatcharr usan 2000.1, 2000.2 para variantes del mismo canal.
+    const num = e.attributes['tvg-chno'] ? Number(e.attributes['tvg-chno'].trim()) : NaN;
     channels.push({
       id: channelKey(sourceId, scid),
       key: channelKey(sourceId, scid),

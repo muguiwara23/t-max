@@ -162,11 +162,18 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   const [groupNode, setGroupNode] = useState<unknown>(null);
   const groupFocus = useRef<GroupItem | null>(null);
   const groupRef = useRef<GroupItem | null>(null);
+  // Grupo al que se pidió entrar (OK o →): la selección se mueve al primer canal cuando sus canales ya están.
+  const pendingEnter = useRef<string | null>(null);
   groupRef.current = group;
+  const channelsRef = useRef<ChannelItem[]>([]);
+  channelsRef.current = channels;
   const progFocus = useFirstFocus();
   const aimRow = (key: string | null) => {
     setFocusKey(key);
-    setArmed(true);
+    // Se desarma y se vuelve a armar en el siguiente cuadro: así la fila recibe el "pedido de foco" aunque
+    // ya estuviera marcada como la preferida.
+    setArmed(false);
+    requestAnimationFrame(() => setArmed(true));
   };
   const [now, setNow] = useState(Date.now());
   const [prefs, setPrefs] = useState<TvPrefs | null>(null);
@@ -350,6 +357,14 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
         const sorted = ordered(group.id, chs);
         setChannels(sorted);
         setProgs(new Map());
+        // Se pidió entrar a este grupo (OK o →) antes de que llegaran sus canales: ahora sí, al primero.
+        if (pendingEnter.current === group.id) {
+          pendingEnter.current = null;
+          if (sorted[0]) {
+            aimRow(sorted[0].key);
+            setTimeout(() => grid.current?.scrollToOffset({ offset: 0, animated: false }), 0);
+          }
+        }
         // Al abrir la app: el último canal visto vuelve a la vista previa.
         if (!restored.current && last.current) {
           restored.current = true;
@@ -599,6 +614,19 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     setLayer('list');
   };
 
+  /** Entrar a un grupo: si ya está abierto, al primer canal ya; si no, se abre y se entra al llegar sus canales. */
+  const enterGroup = (g: GroupItem) => {
+    if (groupTimer.current) clearTimeout(groupTimer.current);
+    const list = channelsRef.current;
+    if (groupRef.current?.id === g.id && list.length > 0) {
+      aimRow(list[0]!.key);
+      grid.current?.scrollToOffset({ offset: 0, animated: false });
+      return;
+    }
+    pendingEnter.current = g.id;
+    setGroup(g);
+  };
+
   const pickGuideGroup = (g: GroupItem) => {
     if (groupTimer.current) clearTimeout(groupTimer.current);
     groupTimer.current = setTimeout(() => setGroup(g), 400);
@@ -802,8 +830,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   };
   act.current.guideOk = () => {
     if (onGroup.current) {
-      setGroup(onGroup.current);
-      aimRow(null);
+      enterGroup(onGroup.current);
       return;
     }
     if (!focused) return;
@@ -1019,8 +1046,8 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
       const opening = !!g && g.id !== groupRef.current?.id;
       if (groupTimer.current) clearTimeout(groupTimer.current);
       if (opening) {
+        pendingEnter.current = g.id;
         setGroup(g);
-        aimRow(null);
       }
       setFocused(c);
       setHint(null);
@@ -1089,10 +1116,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
                       setHint('→ u OK = entrar a los canales · Mantener OK = ocultar o mover');
                     } else setHint('→ u OK = entrar a los canales');
                   }}
-                  onPress={() => {
-                    setGroup(e.g);
-                    aimRow(null);
-                  }}
+                  onPress={() => enterGroup(e.g)}
                   style={({ focused: f }) => [styles.gRow, e.indent && { paddingLeft: 14 }, f && styles.focus, !f && curGroupId === e.g.id && styles.on]}>
                   {({ focused: f }) => (
                     <>

@@ -25,6 +25,16 @@ export interface XtreamCredentials {
 type Json = Record<string, unknown>;
 const obj = (v: unknown): Json => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Json) : {});
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+/** Número con decimales (p. ej. canal "2000.1"); null si no es un número. */
+export function toNum(v: unknown): number | null {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+  if (typeof v === 'string' && v.trim() !== '') {
+    const n = Number(v.trim());
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
 export function toInt(v: unknown): number | null {
   if (v === null || v === undefined || v === '') return null;
   const n = typeof v === 'number' ? v : parseInt(String(v), 10);
@@ -89,7 +99,8 @@ export function parseLiveStreams(json: unknown): LiveChannel[] {
     out.push({
       sourceChannelId: id,
       name: toStr(s.name) ?? `Canal ${id}`,
-      number: toInt(s.num),
+      // Con decimales: Dispatcharr numera variantes como 2000.1, 2000.2 (antes se redondeaban a 2000).
+      number: toNum(s.num),
       logo: toStr(s.stream_icon),
       categoryId: toStr(s.category_id),
       epgChannelId: toStr(s.epg_channel_id),

@@ -10,6 +10,7 @@ import {
   parseLiveStreams,
   parseSeriesInfo,
   parseVodInfo,
+  toNum,
   XtreamClient,
 } from '../src/xtream.ts';
 import { fakeHttp, fixtureJson, query } from './helpers.ts';
@@ -107,4 +108,12 @@ test('Xtream: errores sin filtrar la contraseña', async () => {
   });
   const bad = new XtreamClient(fakeHttp(() => ({ body: '<html>' })), creds);
   await assert.rejects(bad.login(), (e: unknown) => e instanceof AppError && e.code === 'PROVIDER_UNEXPECTED' && !e.message.includes('demo_pass'));
+});
+
+test('toNum conserva los decimales de los números de canal', () => {
+  assert.equal(toNum('2000.1'), 2000.1);
+  assert.equal(toNum(2011.1), 2011.1);
+  assert.equal(toNum('12'), 12);
+  assert.equal(toNum(''), null);
+  assert.equal(toNum('abc'), null);
 });

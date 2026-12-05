@@ -9,7 +9,7 @@ import { httpError } from './errors.ts';
 import { redact } from './redact.ts';
 import type { HttpClient } from './http.ts';
 import type { Category, LiveChannel } from './models.ts';
-import { toInt, toStr } from './xtream.ts';
+import { toInt, toNum, toStr } from './xtream.ts';
 
 export interface StalkerConfig {
   portalUrl: string;
@@ -135,7 +135,7 @@ export function parseStalkerChannels(json: unknown): LiveChannel[] {
     out.push({
       sourceChannelId: id,
       name: toStr(c.name) ?? `Canal ${id}`,
-      number: toInt(c.number),
+      number: toNum(c.number),
       logo: toStr(c.logo),
       categoryId: toStr(c.tv_genre_id),
       epgChannelId: toStr(c.xmltv_id),
