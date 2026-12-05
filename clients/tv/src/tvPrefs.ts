@@ -20,6 +20,10 @@ export type RemindBefore = '0' | '1' | '5' | '10';
 export type Afr = 'off' | 'on';
 /** Al abrir la app: entrar directo en pantalla completa al último canal. */
 export type StartFull = 'off' | 'on';
+/** Pausa en vivo: al pausar un canal se guarda lo que llega y se sigue desde ahí. */
+export type Timeshift = 'off' | 'on';
+/** Audio: lo decodifica la TV (y si no puede, la app) o siempre la app (software). */
+export type DecodeAudio = 'tv' | 'sw';
 export type Accent = 'lima' | 'azul' | 'naranja' | 'rosa' | 'morado' | 'turquesa';
 
 export interface TvPrefs {
@@ -35,6 +39,8 @@ export interface TvPrefs {
   accent: Accent;
   afr: Afr;
   startFull: StartFull;
+  timeshift: Timeshift;
+  decode: DecodeAudio;
 }
 
 export const ENGINE_LABEL: Record<Engine, string> = { auto: 'Automático (ExoPlayer, si falla mpv)', exo: 'ExoPlayer', mpv: 'mpv' };
@@ -65,16 +71,18 @@ const ALLOWED: { [K in keyof TvPrefs]: readonly TvPrefs[K][] } = {
   accent: ['lima', 'azul', 'naranja', 'rosa', 'morado', 'turquesa'],
   afr: ['off', 'on'],
   startFull: ['off', 'on'],
+  timeshift: ['on', 'off'],
+  decode: ['tv', 'sw'],
 };
 export function options<K extends keyof TvPrefs>(key: K): readonly TvPrefs[K][] {
   return ALLOWED[key];
 }
 const KEYS: Record<keyof TvPrefs, string> = {
   engine: 'tvEngine', buffer: 'tvBuffer', sort: 'tvSort', auto: 'tvAutoRefresh',
-  audioLang: 'tvAudioLang', subLang: 'tvSubLang', guideBack: 'tvGuideBack', guideAhead: 'tvGuideAhead', remindBefore: 'tvRemindBefore', accent: 'tvAccent', afr: 'tvAfr', startFull: 'tvStartFull',
+  audioLang: 'tvAudioLang', subLang: 'tvSubLang', guideBack: 'tvGuideBack', guideAhead: 'tvGuideAhead', remindBefore: 'tvRemindBefore', accent: 'tvAccent', afr: 'tvAfr', startFull: 'tvStartFull', timeshift: 'tvTimeshift', decode: 'tvDecode',
 };
 
-const DEFAULTS: TvPrefs = { engine: 'auto', buffer: 'mid', sort: 'list', auto: '24', audioLang: 'auto', subLang: 'off', guideBack: '6', guideAhead: '36', remindBefore: '1', accent: 'lima', afr: 'off', startFull: 'off' };
+const DEFAULTS: TvPrefs = { engine: 'auto', buffer: 'mid', sort: 'list', auto: '24', audioLang: 'auto', subLang: 'off', guideBack: '6', guideAhead: '36', remindBefore: '1', accent: 'lima', afr: 'off', startFull: 'off', timeshift: 'on', decode: 'tv' };
 let cache: TvPrefs | null = null;
 const listeners = new Set<(p: TvPrefs) => void>();
 
@@ -155,4 +163,9 @@ export async function reloadTvPrefs(): Promise<TvPrefs> {
   const p = await loadTvPrefs();
   listeners.forEach((l) => l(p));
   return p;
+}
+
+/** Lo último cargado (sin esperar); null si todavía no se lee. */
+export function peekTvPrefs(): TvPrefs | null {
+  return cache;
 }

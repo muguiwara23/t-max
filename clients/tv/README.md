@@ -7,6 +7,22 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (1.5.0)
+
+- **Cortes al reproducir:** después de un corte, ExoPlayer seguía con solo 1 s de colchón (el parche de expo-video
+  ahora pide al menos 5 s o lo que permita el buffer en `bufferForPlaybackAfterRebuffer`), así no se vuelve a trabar
+  a los pocos segundos.
+- **Controles visibles:** en películas y series, OK muestra ⏪ 10 s · ⏯ · ⏩ 10 s con la barra de avance (se esconden
+  solos a los 8 s); en canales, ⏸/▶ al inicio del menú.
+- **Ajustes por canal** (`src/channelPrefs.ts`): motor, buffer y audio por canal desde el menú de pantalla completa.
+  En Automático la app **aprende**: si un canal solo abrió con mpv, la próxima vez abre directo con mpv.
+- **Audio por software** (general o por canal): propiedad `tmax.audio.sw` que lee el parche de expo-video al crear el
+  reproductor (`EXTENSION_RENDERER_MODE_PREFER`); el video sigue por hardware.
+- **Pausa en vivo** (`/ts` del servidor local, `TmaxRecorder.stream`): al pausar se graba lo que llega y se ve desde el
+  archivo como si fuera en vivo, con ⏪ ⏩ (posición estimada por bytes) y "Volver al vivo". Máx. 60 min.
+- **Diagnóstico** (Ajustes): estado de cada lista, prueba de respuesta del servidor (solo el origen, sin credenciales),
+  últimos avisos, espacio y pantalla. El servidor web atiende cada conexión en su propio hilo.
+
 ## Estado (1.4.2)
 
 - **Navegación por niveles en la guía:** íconos → (→) grupos → (→) canales. Pasar por un grupo ya no lo abre: se abre

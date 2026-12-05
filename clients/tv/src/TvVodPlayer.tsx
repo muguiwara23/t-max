@@ -14,15 +14,16 @@ import { T } from '@shared/ui/kit';
 
 import { makeHold, setCapture, useRemote } from './remote';
 import { resolveVod } from './stalkerVod';
+import { TmaxTv } from '../modules/tmax-tv';
 import { exoFps, setFrameRate } from './afr';
 import { FIT_LABEL, cycleFit, fitFor, loadFits } from './fit';
 import { applyExoLangs } from './lang';
 import { cycleSleep, sleepLabel } from './sleep';
-import { exoBuffer, loadTvPrefs } from './tvPrefs';
+import { exoBuffer, loadTvPrefs, peekTvPrefs } from './tvPrefs';
 import { FocusTrap } from './ui';
 
 /** label puede ser una función para que el botón muestre el valor nuevo sin cerrar las opciones. */
-type Opt = { label: string | (() => string); run: () => void; on?: boolean };
+type Opt = { label: string | (() => string); run: () => void; on?: boolean; focus?: boolean };
 const afrOwner = {};
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 const optLabel = (o: Opt) => (typeof o.label === 'function' ? o.label() : o.label);
@@ -47,6 +48,15 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
   live.current.item = item;
   const barTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // Audio por software (Ajustes → Reproducción): se fija antes de crear el reproductor.
+  useState(() => {
+    try {
+      TmaxTv?.setAudioSoftware?.(peekTvPrefs()?.decode === 'sw');
+    } catch {
+      // versión nativa anterior
+    }
+    return 0;
+  });
   const player = useVideoPlayer(null, (p) => {
     p.loop = false;
     p.timeUpdateEventInterval = 1;
@@ -170,6 +180,10 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
 
   const openOptions = () => {
     const items: Opt[] = [
+      // Controles visibles: la selección empieza en Pausa/Play.
+      { label: '⏪ 10 s', run: () => { player.seekBy(-10); setTick((t) => t + 1); } },
+      { label: () => (player.playing ? '⏸ Pausa' : '▶ Play'), focus: true, run: () => { if (player.playing) player.pause(); else player.play(); setTimeout(() => setTick((t) => t + 1), 150); } },
+      { label: '⏩ 10 s', run: () => { player.seekBy(10); setTick((t) => t + 1); } },
       { label: 'Audio', run: () => tracks('audio') },
       { label: 'Subtítulos', run: () => tracks('subs') },
       {
@@ -187,7 +201,7 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
     if (index > 0) items.push({ label: 'Episodio anterior', run: () => { void save(); setOpts(null); setIndex(index - 1); } });
     items.push({ label: 'Reproductor externo', run: () => void external() });
     items.push({ label: 'Salir', run: () => void close() });
-    setOpts({ title: 'Opciones', items });
+    setOpts({ title: 'Controles', items });
   };
 
   const tracks = (kind: 'audio' | 'subs') => {
@@ -226,17 +240,30 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
   act.current.openOptions = openOptions;
   const hold = useMemo(
     () => makeHold(
-      () => {
-        if (player.playing) player.pause();
-        else player.play();
-      },
+      () => act.current.openOptions(), // OK = mostrar los controles
       () => act.current.openOptions(),
     ),
     [], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
+  // Los controles se esconden solos tras 8 s sin tocar nada.
+  const idle = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const kick = () => {
+    if (idle.current) clearTimeout(idle.current);
+    idle.current = setTimeout(() => setOpts((o) => (o && o.title === 'Controles' ? null : o)), 8000);
+  };
+  useEffect(() => {
+    if (opts) kick();
+    return () => {
+      if (idle.current) clearTimeout(idle.current);
+    };
+  }, [opts]); // eslint-disable-line react-hooks/exhaustive-deps
+
   useRemote((e) => {
-    if (opts) return; // con las opciones abiertas, Android mueve la selección
+    if (opts) {
+      kick();
+      return; // con los controles abiertos, Android mueve la selección
+    }
     if (e.key === 'select') {
       showBar();
       hold(e); // OK = pausa/sigue; mantener OK = opciones (al soltar)
@@ -286,7 +313,7 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
             <View style={styles.track}><View style={[styles.fill, { width: `${pct}%` }]} /></View>
             <T kind="caption" color={colors.textSecondary}>{dur > 0 ? `-${clock(dur - pos)}` : ''}</T>
           </View>
-          {!opts ? <T kind="caption" color={colors.textTertiary} lines={1}>{playing ? 'OK = pausa' : 'OK = seguir'} · ← → = retroceder / adelantar · ↓ = opciones · Atrás = salir</T> : null}
+          {!opts ? <T kind="caption" color={colors.textTertiary} lines={1}>OK = controles (pausa, ⏪ ⏩, audio…) · ← → = retroceder / adelantar · Atrás = salir</T> : null}
         </View>
       )}
       {opts && (
@@ -294,7 +321,7 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.optRow}>
             <T kind="caption" weight="bold" color={colors.textSecondary} style={{ marginRight: 4 }}>{opts.title.toUpperCase()}</T>
             {opts.items.map((o, i) => (
-              <Pressable key={i} hasTVPreferredFocus={i === 0} onPress={o.run} style={({ focused }) => [styles.chip, o.on && styles.on, focused && styles.focus]}>
+              <Pressable key={i} hasTVPreferredFocus={opts.items.some((x) => x.focus) ? !!o.focus : i === 0} onPress={o.run} style={({ focused }) => [styles.chip, o.on && styles.on, focused && styles.focus]}>
                 {({ focused }) => <T kind="label" weight="semibold" lines={1} color={focused ? colors.onAccent : o.on ? colors.accent : colors.text}>{optLabel(o)}{o.on ? '  ✓' : ''}</T>}
               </Pressable>
             ))}

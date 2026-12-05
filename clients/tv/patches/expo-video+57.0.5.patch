@@ -13,10 +13,10 @@ index 317a8be..8d1aaa1 100644
    def fragment_version = "1.8.9"
    implementation "androidx.fragment:fragment:$fragment_version"
 diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt
-index 8bae522..cedf335 100644
+index 8bae522..9233c4e 100644
 --- a/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt
 +++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt
-@@ -60,9 +60,12 @@ import kotlin.time.DurationUnit
+@@ -60,9 +60,16 @@ import kotlin.time.DurationUnit
  @UnstableApi
  class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSource?, playerBuilderOptions: expo.modules.video.records.PlayerBuilderOptions? = null) : AutoCloseable, SharedObject(appContext), IntervalUpdateEmitter {
    // This improves the performance of playing DRM-protected content
@@ -25,11 +25,15 @@ index 8bae522..cedf335 100644
    private var renderersFactory = DefaultRenderersFactory(context)
      .forceEnableMediaCodecAsynchronousQueueing()
      .setEnableDecoderFallback(true)
-+    .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
++    // T-Max: "Audio por software" (Ajustes o por canal) = primero el de la app (PREFER).
++    .setExtensionRendererMode(
++      if (System.getProperty("tmax.audio.sw") == "1") DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
++      else DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
++    )
    private val listeners: MutableList<WeakReference<VideoPlayerListener>> = mutableListOf()
    private val currentVideoViewRef = MutableWeakReference<VideoView?>(null) { new, old ->
      sendEvent(PlayerEvent.TargetViewChanged(new, old))
-@@ -78,6 +81,10 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
+@@ -78,6 +85,10 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
      .apply {
        setLooper(context.mainLooper)
        setLoadControl(loadControl)
@@ -40,6 +44,22 @@ index 8bae522..cedf335 100644
        playerBuilderOptions?.seekBackwardIncrement?.let {
          setSeekBackIncrementMs((it).toLong(DurationUnit.MILLISECONDS).coerceIn(1, 999_000))
        }
+diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayerLoadControl.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayerLoadControl.kt
+index 4ffe72b..2db8a05 100644
+--- a/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayerLoadControl.kt
++++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayerLoadControl.kt
+@@ -50,7 +50,10 @@ class VideoPlayerLoadControl : DefaultLoadControl() {
+       (bufferOptions.minBufferForPlayback * 1000).toLong()
+     }
+     bufferForPlaybackMs = safeBufferForPlayback
+-    bufferForPlaybackAfterRebufferMs = safeBufferForPlayback
++    // T-Max (IPTV): después de un corte, esperar a tener al menos 5 s (o lo que permita el buffer) antes de
++    // seguir. Con el mismo valor del arranque (1 s) el video seguía con muy poco colchón y se volvía a
++    // congelar a los pocos segundos ("se traba por momentos").
++    bufferForPlaybackAfterRebufferMs = maxOf(safeBufferForPlayback, minOf(5_000L, targetBufferMs))
+ 
+     updateAllocator()
+   }
 diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/utils/DataSourceUtils.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/utils/DataSourceUtils.kt
 index 460fb7b..d403113 100644
 --- a/node_modules/expo-video/android/src/main/java/expo/modules/video/utils/DataSourceUtils.kt

@@ -211,6 +211,9 @@ class TmaxTvModule : Module() {
       }
     }
 
+    /** Audio por software: se aplica a los reproductores que se creen después (ver parche de expo-video). */
+    Function("setAudioSoftware") { on: Boolean -> System.setProperty("tmax.audio.sw", if (on) "1" else "0") }
+
     Function("recStart") { id: String, url: String, headers: Map<String, String>, path: String -> TmaxRecorder.start(id, url, headers, path) }
 
     Function("recStop") { id: String -> TmaxRecorder.stop(id) }
@@ -310,7 +313,15 @@ class TmaxTvModule : Module() {
       thread(name = "tmax-web", isDaemon = true) {
         while (!s.isClosed) {
           try {
-            s.accept().use { handle(it) }
+            // Cada conexión en su propio hilo: la pausa en vivo (/ts) mantiene abierta la suya mucho rato.
+            val c = s.accept()
+            thread(name = "tmax-web-c", isDaemon = true) {
+              try {
+                c.use { handle(it) }
+              } catch (e: Exception) {
+                Log.w("TmaxTv", "web: ${e.message}")
+              }
+            }
           } catch (e: Exception) {
             if (!s.isClosed) Log.w("TmaxTv", "web: ${e.message}")
           }
@@ -353,7 +364,20 @@ class TmaxTvModule : Module() {
       if (h.isEmpty()) break
       if (h.lowercase().startsWith("content-length:")) length = h.substringAfter(":").trim().toIntOrNull() ?: 0
     }
-    if (method == "POST" && path == "/backup") {
+    if (method == "GET" && path == "/ts") {
+      // Pausa en vivo: lo que se va grabando se entrega al reproductor como un canal en vivo, desde `from`.
+      // Solo para la propia TV (127.0.0.1).
+      if (!sock.inetAddress.isLoopbackAddress) {
+        respond(sock, 404, "No encontrado")
+      } else {
+        val id = query["id"] ?: ""
+        val from = query["from"]?.toLongOrNull() ?: 0L
+        val out = sock.getOutputStream()
+        out.write("HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n".toByteArray())
+        sock.soTimeout = 0
+        TmaxRecorder.stream(id, from, out)
+      }
+    } else if (method == "POST" && path == "/backup") {
       // Respaldo (solo celulares vinculados): la app lo arma y el celular lo recoge en /backup.json.
       val form = parseForm(readBody(input, length))
       if ((form["t"] ?: "") !in remoteTokens) {

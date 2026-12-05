@@ -57,6 +57,32 @@ object TmaxRecorder {
     jobs[id]?.let { if (it.state != "recording") jobs.remove(id) }
   }
 
+  /**
+   * Entrega el archivo que se está grabando desde el byte `from` (alineado a paquetes TS de 188 bytes) y
+   * sigue esperando lo nuevo mientras la grabación siga. Lo usa la pausa en vivo.
+   */
+  fun stream(id: String, from: Long, out: java.io.OutputStream) {
+    val j = jobs[id] ?: return
+    java.io.RandomAccessFile(j.file, "r").use { raf ->
+      val start = (from - from % 188).coerceIn(0, raf.length())
+      raf.seek(start)
+      val buf = ByteArray(64 * 1024)
+      var idle = 0
+      while (true) {
+        val n = raf.read(buf)
+        if (n > 0) {
+          out.write(buf, 0, n)
+          idle = 0
+          continue
+        }
+        out.flush()
+        if (j.state != "recording") return
+        Thread.sleep(200)
+        if (++idle > 150) return // 30 s sin datos nuevos
+      }
+    }
+  }
+
   private fun open(url: String, headers: Map<String, String>): HttpURLConnection {
     var current = url
     for (hop in 0 until 6) {

@@ -11,6 +11,7 @@ import { resolvePlayback, swapStreamExt, type PlaybackTarget } from '@shared/dat
 import type { ChannelItem } from '@shared/data/queries';
 import Video, { type VideoHandle } from '@shared/ui/Video';
 
+import { TmaxTv } from '../modules/tmax-tv';
 import { exoFps, setFrameRate } from './afr';
 import { mpvFitProps, type Fit } from './fit';
 import { applyExoLangs, mpvLangProps } from './lang';
@@ -54,6 +55,13 @@ interface Props {
   afr?: boolean;
   /** Formato de imagen (Ajustar / Llenar / Estirar). */
   fit?: Fit;
+  /** Pausado desde fuera (pausa en vivo): al cargar se queda en pausa. */
+  paused?: boolean;
+  /**
+   * Audio por software. Se decide al crear el reproductor: si cambia, el padre debe volver a montar
+   * este componente (key distinta).
+   */
+  audioSw?: boolean;
 }
 
 /** ¿Este canal tiene otro formato que probar (.ts ↔ .m3u8)? */
@@ -84,7 +92,7 @@ function exoInfo(p: VideoPlayer, format: string): string {
   return parts.join(' · ');
 }
 
-const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, engine: chosen, buffer, style, onStatus, override, audioLang = 'auto', subLang = 'off', muted = false, afr = false, fit = 'contain' }, ref) {
+const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, engine: chosen, buffer, style, onStatus, override, audioLang = 'auto', subLang = 'off', muted = false, afr = false, fit = 'contain', paused = false, audioSw = false }, ref) {
   const engine: Engine = override ? 'exo' : chosen;
   // Motor activo para ESTE canal (en automático puede pasar de exo a mpv).
   const [active, setActive] = useState<'exo' | 'mpv'>(engine === 'mpv' ? 'mpv' : 'exo');
@@ -101,6 +109,17 @@ const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, eng
   const statusRef = useRef(onStatus);
   statusRef.current = onStatus;
 
+  // El modo de audio se fija antes de crear el reproductor (lo lee el parche de expo-video).
+  useState(() => {
+    try {
+      TmaxTv?.setAudioSoftware?.(audioSw);
+    } catch {
+      // versión nativa anterior
+    }
+    return 0;
+  });
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
   const player = useVideoPlayer(null, (p) => {
     p.loop = false;
     p.bufferOptions = exoBuffer(buffer);
@@ -113,6 +132,15 @@ const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, eng
   useEffect(() => {
     player.muted = muted;
   }, [muted, player]);
+
+  // Pausa controlada desde fuera (pausa en vivo).
+  useEffect(() => {
+    if (active === 'exo') {
+      if (paused) player.pause();
+      else if (!player.playing) player.play();
+    } else if (paused) mpv.current?.pause();
+    else mpv.current?.play();
+  }, [paused]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (active !== 'mpv') return;
@@ -160,7 +188,8 @@ const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, eng
         contentType: t.format === 'm3u8' ? 'hls' : 'progressive',
       });
       if (my !== seq.current) return;
-      player.play();
+      if (pausedRef.current) player.pause();
+      else player.play();
     } catch (e) {
       fail(e instanceof Error ? e.message : String(e));
     }

@@ -35,8 +35,10 @@ import { TV } from './tvTheme';
 import { FocusTrap, TrapV, TvRail, useFirstFocus, type Nav } from './ui';
 import TvVideo, { type Track, type TvVideoHandle, type TvVideoStatus } from './TvVideo';
 import { isLocked, onLocks, parentalPin, setLocked, visibleChannels, visibleGroups } from './parental';
-import { cancelRecAt, listRecs, onRecs, recKeys, recordNow, recordingNow, recSupported, scheduleRec, stopRec } from './tvRec';
+import { cancelRecAt, recDir, listRecs, onRecs, recKeys, recordNow, recordingNow, recSupported, scheduleRec, stopRec } from './tvRec';
 import { FIT_LABEL, cycleFit, fitFor, loadFits } from './fit';
+import { DECODE_LABEL, chanPref, cycleOpt, engineFor, learnEngine, loadChannelPrefs, onChannelPrefs, setChanPref } from './channelPrefs';
+import { PHONE_PORT } from './phone';
 import { saveFavoriteOrder } from './favorites';
 import { cycleSleep, onSleep, sleepLabel } from './sleep';
 import { BUFFER_LABEL, ENGINE_LABEL, ENGINE_SHORT, cycle, loadTvPrefs, onTvPrefs, setTvPref, sortChannels, type TvPrefs } from './tvPrefs';
@@ -135,6 +137,9 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   const [armed, setArmed] = useState(true);
   // Solo audio: la imagen se tapa (pantalla negra) y sigue el sonido.
   const [audioOnly, setAudioOnly] = useState(false);
+  // Pausa en vivo: al pausar se graba lo que llega y se ve desde el archivo (servido por la propia TV).
+  const [ts, setTs] = useState<{ id: string; file: string; start: number; behind: number; pausedAt: number | null; from: number } | null>(null);
+  const [livePaused, setLivePaused] = useState(false);
   // Foco inicial de un solo uso en las listas de pantalla completa y en Programación (ver useFirstFocus).
   const sideFocus = useFirstFocus();
   // Navegación por niveles: íconos → (→) grupos → (→) canales; ← regresa al nivel anterior y la selección
@@ -246,12 +251,15 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     loadTvPrefs().then(setPrefs).catch(() => {});
     const off = onTvPrefs(setPrefs);
     void loadFits();
+    void loadChannelPrefs().then(() => setNow(Date.now()));
+    const offCp = onChannelPrefs(() => setNow(Date.now()));
     const offSleep = onSleep(() => setNow(Date.now())); // para que el botón "Dormir" muestre lo nuevo
     const t = setInterval(() => setNow(Date.now()), 30000);
     getSetting('tvLast')
       .then((v) => (last.current = v ? (JSON.parse(v) as { groupId: string | null; key: string }) : null))
       .catch(() => {});
     return () => {
+      offCp();
       offSleep();
       off();
       clearInterval(t);
@@ -394,6 +402,83 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     setLayer('none');
     nav.multi(c);
   };
+
+  /** Audio por software para este canal (o el general de Ajustes). */
+  const audioSwFor = (c: ChannelItem) => (chanPref(c.key).decode ?? prefs?.decode ?? 'tv') === 'sw';
+
+  // ---------- pausa en vivo ----------
+  const tsRef = useRef(ts);
+  tsRef.current = ts;
+  const stopTs = () => {
+    const t = tsRef.current;
+    if (!t) return;
+    try {
+      TmaxTv?.recStop?.(t.id);
+      setTimeout(() => {
+        TmaxTv?.recForget?.(t.id);
+        TmaxTv?.deleteFile?.(t.file);
+      }, 3000);
+    } catch {
+      // versión nativa anterior
+    }
+    setTs(null);
+  };
+  /** Pausa / Play. En vivo con ExoPlayer, la primera pausa empieza a guardar lo que llega. */
+  const pauseToggle = async (c: ChannelItem) => {
+    if (catchup) return video.current?.togglePause();
+    const t = tsRef.current;
+    if (t) {
+      const now = Date.now();
+      setTs(t.pausedAt ? { ...t, behind: t.behind + (now - t.pausedAt), pausedAt: null } : { ...t, pausedAt: now });
+      return;
+    }
+    if (livePaused) return setLivePaused(false);
+    const canTs = prefs?.timeshift === 'on' && recSupported() && phone.ok && engineFor(c.key, prefs?.engine ?? 'auto') !== 'mpv';
+    if (!canTs) return setLivePaused(true);
+    try {
+      const dir = await recDir();
+      if (!dir) throw new Error('sin espacio');
+      const id = `pausa-${Date.now().toString(36)}`;
+      const file = `${dir.path}/${id}.ts`;
+      const target = await resolvePlayback(c, { forceNewToken: true });
+      TmaxTv!.recStart!(id, target.url, target.headers ?? {}, file);
+      const now = Date.now();
+      setTs({ id, file, start: now, behind: 0, pausedAt: now, from: 0 });
+      flash('En pausa · se guarda lo que llega (máx. 60 min)');
+    } catch {
+      setLivePaused(true);
+    }
+  };
+  /** ⏪ / ⏩ dentro de lo guardado (se calcula la posición en el archivo por el ritmo de bytes). */
+  const tsSeek = (sec: number) => {
+    const t = tsRef.current;
+    if (!t) return;
+    const now = Date.now();
+    const behindNow = t.behind + (t.pausedAt ? now - t.pausedAt : 0);
+    const elapsed = now - t.start;
+    const want = Math.min(elapsed - 1000, Math.max(0, behindNow - sec * 1000));
+    if (want < 3000) {
+      stopTs();
+      flash('En vivo');
+      return;
+    }
+    const bytes = TmaxTv?.recInfo?.(t.id)?.bytes ?? 0;
+    const rate = elapsed > 0 ? bytes / elapsed : 0;
+    const from = Math.max(0, Math.floor((elapsed - want) * rate));
+    setTs({ ...t, behind: want, pausedAt: null, from });
+  };
+  // Se deja de guardar al cambiar de canal, al volver a la guía o a los 60 minutos.
+  useEffect(() => {
+    stopTs();
+    setLivePaused(false);
+  }, [channel?.key, full]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => stopTs(), []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!ts) return;
+    const left = ts.start + 60 * 60000 - Date.now();
+    const timer = setTimeout(() => TmaxTv?.recStop?.(ts.id), Math.max(0, left));
+    return () => clearTimeout(timer);
+  }, [ts?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Grabar lo que pasa ahora en el canal (hasta que acabe el programa) o detener la grabación. */
   const recToggle = async (c: ChannelItem, p: ProgrammeRow | null) => {
@@ -737,7 +822,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     if (!first) return;
     if (e.key === 'chUp') return zap(1);
     if (e.key === 'chDown') return zap(-1);
-    if (e.key === 'playPause' || e.key === 'play' || e.key === 'pause') return video.current?.togglePause();
+    if (e.key === 'playPause' || e.key === 'play' || e.key === 'pause') return void (channel && pauseToggle(channel));
     if (e.key === 'guide') return exitFull();
     if (e.key === 'menu' && layer !== 'menu' && layer !== 'tracks') return act.current.fullOk();
 
@@ -899,13 +984,31 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     height: TV.previewH,
   };
 
+  const pausedNow = !!ts?.pausedAt || livePaused;
+  const motorLabel = (c: ChannelItem) => {
+    const p = chanPref(c.key);
+    if (p.engine) return ENGINE_SHORT[p.engine];
+    if (prefs?.engine === 'auto' && p.learned === 'mpv') return 'Auto (aprendió mpv)';
+    return 'como Ajustes';
+  };
+
   const menuItems = (c: ChannelItem, inFull: boolean): { label: string; run: () => void }[] =>
     inFull && prefs
       ? [
+          { label: pausedNow ? '▶ Play' : '⏸ Pausa', run: () => void pauseToggle(c) },
+          ...(ts
+            ? [
+                { label: '⏪ 10 s', run: () => tsSeek(-10) },
+                { label: '⏩ 10 s', run: () => tsSeek(10) },
+                { label: '⏭ Volver al vivo', run: () => { stopTs(); flash('En vivo'); } },
+              ]
+            : []),
           { label: isFav(c) ? '★ Quitar de Favoritos' : '☆ Favorito', run: () => void toggleFav(c).then(() => setLayer('none')) },
           { label: 'Audio', run: () => void openTracks('audio') },
           { label: 'Subtítulos', run: () => void openTracks('subs') },
-          { label: `Motor: ${ENGINE_SHORT[prefs.engine]}`, run: () => void setTvPref('engine', cycle(['auto', 'exo', 'mpv'] as const, prefs.engine)) },
+          { label: `Motor (canal): ${motorLabel(c)}`, run: () => void setChanPref(c.key, { engine: cycleOpt(['auto', 'exo', 'mpv'] as const, chanPref(c.key).engine), learned: undefined }) },
+          { label: `Buffer (canal): ${chanPref(c.key).buffer ? BUFFER_LABEL[chanPref(c.key).buffer!] : 'como Ajustes'}`, run: () => void setChanPref(c.key, { buffer: cycleOpt(['none', 'low', 'mid', 'high'] as const, chanPref(c.key).buffer) }) },
+          { label: `Audio por (canal): ${chanPref(c.key).decode ? DECODE_LABEL[chanPref(c.key).decode!] : 'como Ajustes'}`, run: () => void setChanPref(c.key, { decode: cycleOpt(['tv', 'sw'] as const, chanPref(c.key).decode) }) },
           { label: sleepLabel(), run: () => cycleSleep() },
           { label: recLive.has(c.key) ? '⏺ Grabando · detener' : '⏺ Grabar', run: () => void recToggle(c, cur ?? null) },
           { label: 'Multivista', run: () => openMulti(c) },
@@ -1031,8 +1134,21 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
       {/* ===== Video: el mismo en la vista previa y en pantalla completa ===== */}
       {channel && prefs && (
         <View style={full ? StyleSheet.absoluteFill : [styles.previewVideo, previewRect]} pointerEvents="none">
-          <TvVideo ref={video} channel={channel} engine={prefs.engine} buffer={prefs.buffer} audioLang={prefs.audioLang} subLang={prefs.subLang} afr={prefs.afr === 'on' && full} fit={fitFor(channel.key)} style={StyleSheet.absoluteFill} override={catchup?.target ?? null}
-            onStatus={(s) => { setStatus(s); if (s.exoError) setExoErr(s.exoError); }} />
+          <TvVideo ref={video} key={audioSwFor(channel) ? 'sw' : 'hw'} audioSw={audioSwFor(channel)} channel={channel}
+            engine={engineFor(channel.key, prefs.engine)} buffer={chanPref(channel.key).buffer ?? prefs.buffer}
+            audioLang={prefs.audioLang} subLang={prefs.subLang} afr={prefs.afr === 'on' && full} fit={fitFor(channel.key)}
+            paused={!!ts?.pausedAt || livePaused} style={StyleSheet.absoluteFill}
+            override={ts ? { url: `http://127.0.0.1:${PHONE_PORT}/ts?id=${ts.id}&from=${ts.from}`, format: 'ts' } : (catchup?.target ?? null)}
+            onStatus={(s) => {
+              setStatus(s);
+              if (s.exoError) setExoErr(s.exoError);
+              // Automático: si este canal solo abrió con mpv, se recuerda para abrirlo directo la próxima vez.
+              if (s.engine === 'mpv' && s.state === 'playing' && prefs.engine === 'auto' && !chanPref(channel.key).engine) void learnEngine(channel.key, 'mpv');
+              if (ts && s.state === 'error') {
+                stopTs();
+                flash('La pausa en vivo se perdió; de vuelta al vivo');
+              }
+            }} />
           {status && (status.state === 'loading' || status.state === 'error') && (
             <View style={styles.center}>
               <View style={[styles.msg, !full && { padding: 8, maxWidth: TV.previewW - 16 }]}>
@@ -1043,6 +1159,15 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
           )}
         </View>
       )}
+      {full && (ts || livePaused) ? (
+        <View style={styles.tsBadge} pointerEvents="none">
+          <T kind="label" weight="bold">
+            {pausedNow ? '⏸ En pausa' : '▶ Atrasado'}
+            {ts ? ` · ${Math.max(0, Math.round((ts.behind + (ts.pausedAt ? Date.now() - ts.pausedAt : 0)) / 60000))} min` : ''}
+          </T>
+          <T kind="caption" color={colors.textSecondary}>{ts ? 'OK = controles (⏪ ⏩ · Volver al vivo)' : 'OK = controles'}</T>
+        </View>
+      ) : null}
       {full && audioOnly && channel ? (
         <View style={[StyleSheet.absoluteFill, { backgroundColor: '#000', alignItems: 'center', justifyContent: 'center', gap: 6 }]} pointerEvents="none">
           <T kind="title" weight="bold">🔊 Solo audio · {channel.name}</T>
@@ -1318,5 +1443,6 @@ const styles = StyleSheet.create({
   bar: { height: 4, borderRadius: 2, backgroundColor: colors.hover, overflow: 'hidden' },
   barFill: { height: 4, backgroundColor: colors.accent },
   num: { position: 'absolute', top: 20, right: 28, paddingHorizontal: 18, paddingVertical: 6, borderRadius: radius.md, backgroundColor: colors.overlayPanel },
+  tsBadge: { position: 'absolute', top: 20, left: 24, paddingHorizontal: 14, paddingVertical: 8, borderRadius: radius.md, backgroundColor: colors.overlayPanel },
   toast: { position: 'absolute', top: 20, alignSelf: 'center', maxWidth: 600, paddingHorizontal: 16, paddingVertical: 8, borderRadius: radius.pill, backgroundColor: colors.overlayPanel },
 });

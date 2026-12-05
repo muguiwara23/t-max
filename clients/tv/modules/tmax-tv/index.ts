@@ -23,6 +23,8 @@ interface TmaxTvNative {
   deleteFile?(path: string): boolean;
   /** 1.4.0 o más nuevo: respaldo para el celular. */
   setBackup?(json: string): void;
+  /** 1.5.0 o más nuevo: audio por software en los reproductores nuevos. */
+  setAudioSoftware?(on: boolean): void;
   stopServer(): void;
   setCapture(mode: number): void;
   epgDownload(url: string, headers: Record<string, string>, timeoutMs: number): Promise<string>;

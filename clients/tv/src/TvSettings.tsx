@@ -13,6 +13,7 @@ import { T } from '@shared/ui/kit';
 import { PHONE_PORT, forgetRemotes } from './phone';
 import { displayModes } from './afr';
 import PinPad from './PinPad';
+import TvDiag from './TvDiag';
 import TvFamily from './TvFamily';
 import TvListOptions from './TvListOptions';
 import { FocusTrap, useFirstFocus } from './ui';
@@ -50,9 +51,9 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
   const [prefs, setPrefs] = useState<TvPrefs | null>(null);
   const hiddenFocus = useFirstFocus();
   // Ajustes por secciones: solo una abierta a la vez; se abren con OK.
-  const [sec, setSec] = useState<'family' | 'play' | 'lists' | null>(null);
+  const [sec, setSec] = useState<'family' | 'play' | 'lists' | 'diag' | null>(null);
   const [headAim, setHeadAim] = useState<string | null>(null);
-  const toggle = (x: 'family' | 'play' | 'lists') => setSec((c) => (c === x ? null : x));
+  const toggle = (x: 'family' | 'play' | 'lists' | 'diag') => setSec((c) => (c === x ? null : x));
   const [pad, setPad] = useState<{ title: string; hint?: string; check: (pin: string) => boolean | Promise<boolean> } | null>(null);
   const [sources, setSources] = useState<Source[]>([]);
   const [busy, setBusy] = useState<Record<string, string>>({});
@@ -141,6 +142,18 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
             {(['none', 'low', 'mid', 'high'] as const).map((b) => <Opt key={b} label={BUFFER_LABEL[b]} on={prefs.buffer === b} onPress={() => void setTvPref('buffer', b)} />)}
           </View>
           <T kind="caption" color={colors.textSecondary}>Más buffer = menos cortes cuando la conexión es inestable, pero tarda más en arrancar y usa más memoria. "Sin buffer" arranca más rápido.</T>
+          <T kind="label" color={colors.textSecondary} style={{ marginTop: 8 }}>Audio</T>
+          <View style={styles.rowWrap}>
+            <Opt label="Lo decodifica la TV" on={prefs.decode === 'tv'} onPress={() => void setTvPref('decode', 'tv')} />
+            <Opt label="Siempre por software" on={prefs.decode === 'sw'} onPress={() => void setTvPref('decode', 'sw')} />
+          </View>
+          <T kind="caption" color={colors.textSecondary}>Si un canal no suena o el audio se corta (AC3, E-AC3, DTS), prueba "por software". El video siempre lo hace el chip de la TV. También se puede elegir por canal en su menú.</T>
+          <T kind="label" color={colors.textSecondary} style={{ marginTop: 8 }}>Pausa en vivo</T>
+          <View style={styles.rowWrap}>
+            <Opt label="Encendida" on={prefs.timeshift === 'on'} onPress={() => void setTvPref('timeshift', 'on')} />
+            <Opt label="Apagada" on={prefs.timeshift === 'off'} onPress={() => void setTvPref('timeshift', 'off')} />
+          </View>
+          <T kind="caption" color={colors.textSecondary}>Al pausar un canal se guarda lo que llega (USB o memoria de la TV, máx. 60 min) y al dar Play sigue donde ibas, con ⏪ ⏩ y "Volver al vivo". Se borra al cambiar de canal. Solo con ExoPlayer.</T>
         </View>
 
         <View style={styles.card}>
@@ -298,6 +311,10 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
         </View>
         </Section>
       )}
+
+      <Section title="Diagnóstico" summary="Estado de las listas, si responde el servidor y últimos errores" open={sec === 'diag'} onToggle={() => toggle('diag')} aim={headAim === 'diag'} onAimed={() => setHeadAim(null)}>
+        <TvDiag />
+      </Section>
 
       <View style={styles.card}>
         <T kind="title" weight="bold">Acerca de</T>

@@ -99,3 +99,9 @@ Ver ADR-0005. Antes de cada commit se revisa que no haya credenciales, dominios 
   recoge una sola vez en `GET /backup.json`; `POST /restore` recibe el archivo (hasta 20 MB) y la app lo aplica.
 - **El archivo incluye las contraseñas de las listas en texto claro** (para poder restaurarlas). La página lo avisa;
   hay que guardarlo en un lugar privado. No pasa por ningún servidor: va directo TV ↔ celular en la red local.
+
+## T-Max TV: pausa en vivo (TV 1.5)
+
+- Al pausar, el grabador guarda el canal en un archivo de la carpeta de grabaciones y el reproductor lo lee desde
+  `GET /ts` del servidor local. `/ts` **solo responde a la propia TV (127.0.0.1)** y pide el identificador de esa
+  pausa. El archivo se borra al volver al vivo, al cambiar de canal o al salir; máximo 60 minutos.
