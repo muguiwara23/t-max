@@ -8,6 +8,7 @@ import { PHOTOS_EXTS, overlaps, recordingFileName, type RecStatus } from './dvr-
 import type { ProgrammeRow } from './mapping';
 import type { ChannelItem } from './queries';
 import { cancelNotify, notifyAt, notifyNow } from '../platform/notify';
+import { DEVICE, permissionPath } from '../platform/device';
 
 export interface Recording {
   id: string;
@@ -182,7 +183,7 @@ export async function finalizeRecording(id: string, opts: { reason?: string } = 
   }
   try {
     const perm = await MediaLibrary.requestPermissionsAsync(true);
-    if (!perm.granted) throw new Error('Sin permiso para guardar en Fotos. Actívalo en Ajustes del iPad → T-Max → Fotos.');
+    if (!perm.granted) throw new Error(`Sin permiso para guardar en Fotos. Actívalo en ${permissionPath('Fotos')}.`);
     await MediaLibrary.saveToLibraryAsync(r.file!);
     try {
       new File(r.file!).delete();
@@ -201,10 +202,10 @@ export async function finalizeRecording(id: string, opts: { reason?: string } = 
 /** Reintentar el paso a Fotos de una grabación que quedó en la app. */
 export async function retrySaveToPhotos(id: string): Promise<string | null> {
   const r = await getRecording(id);
-  if (!r?.file) return 'La grabación ya no tiene archivo en el iPad.';
+  if (!r?.file) return `La grabación ya no tiene archivo en el ${DEVICE}.`;
   try {
     const perm = await MediaLibrary.requestPermissionsAsync(true);
-    if (!perm.granted) return 'Sin permiso para guardar en Fotos. Actívalo en Ajustes del iPad → T-Max → Fotos.';
+    if (!perm.granted) return `Sin permiso para guardar en Fotos. Actívalo en ${permissionPath('Fotos')}.`;
     await MediaLibrary.saveToLibraryAsync(r.file);
     try {
       new File(r.file).delete();

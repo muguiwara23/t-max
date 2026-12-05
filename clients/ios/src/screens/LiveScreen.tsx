@@ -45,6 +45,7 @@ import { canEditLocks } from '../ui/family';
 import { useIsCompact, useIsPhone } from '../ui/layout';
 import GroupsList from './GroupsList';
 import GuideView from './GuideView';
+import { DEVICE, permissionPath } from '../platform/device';
 
 interface Props {
   dataVersion: number;
@@ -128,14 +129,14 @@ export default function LiveScreen({ dataVersion, previewEnabled, onFullscreen, 
     else {
       const r = await addReminder(c, p);
       if (!r.notified && p.start > Date.now())
-        Alert.alert('Guardado en Mis programas', 'No se pudo programar el aviso: permite las notificaciones de T-Max en Ajustes del iPad.');
+        Alert.alert('Guardado en Mis programas', `No se pudo programar el aviso: permite las notificaciones en ${permissionPath('Notificaciones')}.`);
     }
     setLocalVersion((v) => v + 1);
   };
   const recordProgramme = async (c: ChannelItem, p: ProgrammeRow) => {
     const r = await scheduleRecording(c, p);
     if (!r.ok) Alert.alert('No se programó', r.reason ?? '');
-    else Alert.alert('Grabación programada', `${p.title}\n\nDeja T-Max abierto a esa hora: iOS no permite grabar con la app cerrada. Si a esa hora estás viendo ese canal, se graba ahí mismo; si tu proveedor permite 1 sola conexión, no veas otro canal de esa fuente. Al terminar se guarda en Fotos.`);
+    else Alert.alert('Grabación programada', `${p.title}\n\nDeja T-Max abierto a esa hora: el sistema no permite grabar con la app cerrada. Si a esa hora estás viendo ese canal, se graba ahí mismo; si tu proveedor permite 1 sola conexión, no veas otro canal de esa fuente. Al terminar se guarda en Fotos.`);
     setLocalVersion((v) => v + 1);
   };
   const programmeActions = (c: ChannelItem, p: ProgrammeRow) => {
@@ -375,7 +376,7 @@ export default function LiveScreen({ dataVersion, previewEnabled, onFullscreen, 
         <View style={[styles.panel, styles.center]}>
           <T kind="title" weight="bold">Agrega tu primera fuente</T>
           <T color={colors.textSecondary} style={{ marginTop: 6, marginBottom: 16, textAlign: 'center' }}>
-            Xtream, lista M3U o portal Stalker. Todo se guarda solo en este iPad.
+            Xtream, lista M3U o portal Stalker. Todo se guarda solo en este {DEVICE}.
           </T>
           <Button variant="primary" icon="plus" label="Ir a Ajustes → Fuentes" onPress={onOpenSettings} />
         </View>

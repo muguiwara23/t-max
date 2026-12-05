@@ -34,6 +34,7 @@ import { useIsCompact, useIsPhone } from '../ui/layout';
 import { cachedUpdate, checkForUpdate, getRokuTarget, hasAppUpdate, installAndroidUpdate, pushToRoku } from '../data/updates';
 import type { UpdateInfo } from '../data/update-model';
 import { APP_VERSION } from '../version';
+import { DEVICE, SECURE_STORE } from '../platform/device';
 
 
 
@@ -153,7 +154,7 @@ export default function SettingsScreen({ onDataChanged, startWithAdd, onPickProf
       if (!b) return;
       Alert.alert(
         'Importar respaldo',
-        `${b.app} · ${new Date(b.exportedAt).toLocaleString('es-MX')}\n${b.sources.length} fuentes.\n\nSe reemplazará todo lo de este iPad (las grabaciones ya hechas se conservan). Luego se actualizan las fuentes.`,
+        `${b.app} · ${new Date(b.exportedAt).toLocaleString('es-MX')}\n${b.sources.length} fuentes.\n\nSe reemplazará todo lo de este ${DEVICE} (las grabaciones ya hechas se conservan). Luego se actualizan las fuentes.`,
         [
           { text: 'Cancelar', style: 'cancel' },
           {
@@ -203,7 +204,7 @@ export default function SettingsScreen({ onDataChanged, startWithAdd, onPickProf
   };
 
   const remove = (s: Source) =>
-    Alert.alert('Borrar fuente', `Se borrará "${s.name}" con sus canales, guía y favoritos de este iPad.`, [
+    Alert.alert('Borrar fuente', `Se borrará "${s.name}" con sus canales, guía y favoritos de este ${DEVICE}.`, [
       { text: 'Cancelar', style: 'cancel' },
       {
         text: 'Borrar',
@@ -272,7 +273,7 @@ export default function SettingsScreen({ onDataChanged, startWithAdd, onPickProf
                 </View>
               ))}
               <T kind="caption" color={colors.textSecondary}>
-                Las contraseñas y MAC se guardan cifradas en el Keychain de este iPad. T-Max no tiene servidores ni cuentas: el iPad habla directo con tus fuentes.
+                Las contraseñas y MAC se guardan cifradas en {SECURE_STORE} de este {DEVICE}. T-Max no tiene servidores ni cuentas: el {DEVICE} habla directo con tus fuentes.
               </T>
             </>
           )}
@@ -347,7 +348,7 @@ export default function SettingsScreen({ onDataChanged, startWithAdd, onPickProf
             <>
               <T kind="title" weight="bold">Respaldo</T>
               <T color={colors.textSecondary}>
-                Guarda en un archivo todo lo que configuraste: fuentes, ajustes de cada fuente, grupos ocultos y su orden, favoritos, avance de películas y series, Mis programas, grabaciones programadas y estilo de subtítulos. Sirve para pasarlo a otro iPad o como copia de seguridad.
+                Guarda en un archivo todo lo que configuraste: fuentes, ajustes de cada fuente, grupos ocultos y su orden, favoritos, avance de películas y series, Mis programas, grabaciones programadas y estilo de subtítulos. Sirve para pasarlo a otro equipo (iPhone, iPad o Android) o como copia de seguridad.
               </T>
               <View style={[styles.card, { borderColor: colors.warning, borderWidth: 1 }]}>
                 <T kind="label" color={colors.warning} style={{ flex: 1 }}>
@@ -366,7 +367,7 @@ export default function SettingsScreen({ onDataChanged, startWithAdd, onPickProf
             <>
               <T kind="title" weight="bold">Diagnóstico</T>
               <T kind="label" color={colors.textSecondary}>
-                Lo que pasó al reproducir: arranques, cortes, reconexiones y sesiones de Stalker. Se guarda solo en este iPad, sin contraseñas ni MAC. Si algo falla "cada tanto", comparte este registro.
+                Lo que pasó al reproducir: arranques, cortes, reconexiones y sesiones de Stalker. Se guarda solo en este {DEVICE}, sin contraseñas ni MAC. Si algo falla "cada tanto", comparte este registro.
               </T>
               <T kind="caption" color={colors.textTertiary}>
                 {Platform.OS === 'ios' ? `${(Platform.constants as { interfaceIdiom?: string }).interfaceIdiom === 'pad' ? 'iPad' : 'iPhone'} · iOS ${Platform.Version}` : Platform.OS} · T-Max {APP_VERSION}
@@ -442,11 +443,11 @@ export default function SettingsScreen({ onDataChanged, startWithAdd, onPickProf
               <T weight="bold">T-Max {APP_VERSION}</T>
               <T kind="label" color={colors.textSecondary}>Software libre · GPL-3.0 · github.com/muguiwara23/t-max</T>
               <T kind="label" color={colors.textSecondary}>
-                Todo corre en este iPad: sin cuentas, sin servidores de T-Max y sin telemetría. Reproducción con libmpv (MPVKit).
+                Todo corre en este {DEVICE}: sin cuentas, sin servidores de T-Max y sin telemetría. Reproducción con libmpv (MPVKit).
               </T>
               <T kind="label" color={colors.textSecondary}>T-Max es solo un reproductor: no incluye canales ni contenido. Usa únicamente fuentes que tengas derecho a ver.</T>
               <Button variant="danger" icon="trash" label="Borrar todos los datos y credenciales" style={{ alignSelf: 'flex-start' }}
-                onPress={() => Alert.alert('Borrar todo', 'Se borrarán fuentes, contraseñas, favoritos y guía de este iPad.', [
+                onPress={() => Alert.alert('Borrar todo', `Se borrarán fuentes, contraseñas, favoritos y guía de este ${DEVICE}.`, [
                   { text: 'Cancelar', style: 'cancel' },
                   { text: 'Borrar todo', style: 'destructive', onPress: async () => { await wipeEverything(); invalidatePlaybackCache(); await reload(); onDataChanged(); } },
                 ])} />

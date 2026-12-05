@@ -25,6 +25,7 @@ import { colors, radius } from '../theme';
 import Icon from '../ui/Icon';
 import { Chip, T } from '../ui/kit';
 import Video, { type VideoHandle } from '../ui/Video';
+import { permissionPath } from '../platform/device';
 
 interface Props {
   list: ChannelItem[];
@@ -276,7 +277,7 @@ export default function PlayerScreen({ list, startIndex, onClose, autoRecord, on
         text: 'Recordarme',
         onPress: async () => {
           const r = await addReminder(channel, next);
-          Alert.alert('Guardado en Mis programas', r.notified ? 'Te aviso un minuto antes.' : 'No se pudo programar el aviso: permite las notificaciones de T-Max en Ajustes del iPad.');
+          Alert.alert('Guardado en Mis programas', r.notified ? 'Te aviso un minuto antes.' : `No se pudo programar el aviso: permite las notificaciones en ${permissionPath('Notificaciones')}.`);
         },
       },
       {

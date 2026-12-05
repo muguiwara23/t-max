@@ -11,6 +11,7 @@ import { ensureNotifyPermission } from '../platform/notify';
 import { colors, radius } from '../theme';
 import Icon from '../ui/Icon';
 import { Button, T } from '../ui/kit';
+import { DEVICE, permissionPath } from '../platform/device';
 
 const DAY = 86400000;
 
@@ -64,7 +65,7 @@ export default function MyProgramsScreen({ dataVersion, onWatch }: { dataVersion
       </View>
       {!notifOk && (
         <View style={[styles.panel, { padding: 14 }]}>
-          <T color={colors.warning}>Las notificaciones de T-Max están apagadas: los programas se guardan, pero el iPad no te avisará. Actívalas en Ajustes del iPad → T-Max → Notificaciones.</T>
+          <T color={colors.warning}>Las notificaciones de T-Max están apagadas: los programas se guardan, pero el {DEVICE} no te avisará. Actívalas en {permissionPath('Notificaciones')}.</T>
         </View>
       )}
       <View style={[styles.panel, { flex: 1, padding: 10 }]}>

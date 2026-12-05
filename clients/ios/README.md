@@ -4,6 +4,12 @@ App React Native (Expo SDK 57) con reproducción por **libmpv** (`expo-mpv` / MP
 
 **Todo corre en el dispositivo:** fuentes, canales y guía en SQLite local; contraseñas y MAC en el Keychain. El iPad habla directo con las fuentes del usuario. No hay cuentas, servidores de T-Max ni telemetría.
 
+## v1.0.1 (Etapa 5B: Android celular y tableta)
+
+- Los textos ya no dicen «iPad» en todos lados: dicen iPhone, iPad o «equipo» (Android) según donde corra, y los permisos apuntan al lugar correcto de Ajustes en cada sistema.
+- Revisado para Android: menús con 3 opciones como máximo (límite de Android), botón Atrás, multivista en tabletas.
+- Pendiente de probar en un Android real.
+
 ## v1.0 (Etapa 5A, parte 3: reproductor)
 
 - **Idioma preferido** de audio y subtítulos (Ajustes → Reproductor y subtítulos; es de cada perfil). mpv elige la pista al abrir cada video; en el reproductor se puede cambiar.

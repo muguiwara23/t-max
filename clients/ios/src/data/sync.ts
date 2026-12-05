@@ -19,6 +19,7 @@ import { mapM3u, mapProgrammes, mapProviderLive, resolveEpgIds, type ChannelRow 
 import { getSecrets, recordRefresh, sourceSettings, type Source } from './sources';
 import { mapM3uVod, mapVod } from './vod-mapping';
 import { stalkerFor } from './stalker-session';
+import { DEVICE } from '../platform/device';
 
 export type Progress = (msg: string) => void;
 
@@ -206,7 +207,7 @@ export async function refreshSource(source: Source, progress: Progress = () => {
       }
     }
 
-    progress('Guardando en el iPad…');
+    progress(`Guardando en el ${DEVICE}…`);
     await replaceSourceContent(source.id, groups, channels, programmes);
     await recordRefresh(source.id, {
       result,
