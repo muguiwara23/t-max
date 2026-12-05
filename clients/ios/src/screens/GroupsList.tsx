@@ -15,7 +15,10 @@ import {
   type SourceFilter,
   type SourceSection,
 } from '../data/queries';
+import { isLocked, setLocked, visibleGroups } from '../data/parental';
+import { currentProfile } from '../data/profiles';
 import { colors, radius } from '../theme';
+import { canEditLocks } from '../ui/family';
 import Icon from '../ui/Icon';
 import { Button, Chip, Switch, T } from '../ui/kit';
 
@@ -40,7 +43,16 @@ export default function GroupsList({ filter, dataVersion, onOpen, onChanged }: P
   const [editing, setEditing] = useState(false);
   const [data, setData] = useState<{ pinned: GroupItem[]; all: GroupItem; sections: SourceSection[] } | null>(null);
 
-  const load = () => listGroups(filter, { includeHidden: editing }).then(setData).catch(() => {});
+  // Lo bloqueado con PIN no se ve (ni al editar) hasta escribir el PIN.
+  const load = () =>
+    listGroups(filter, { includeHidden: editing })
+      .then((d) => setData({ ...d, sections: d.sections.map((x) => ({ ...x, groups: visibleGroups(x.groups) })) }))
+      .catch(() => {});
+  const toggleLock = async (g: GroupItem) => {
+    if (!(await canEditLocks())) return;
+    await setLocked('group', g.id, !isLocked('group', g.id));
+    await load();
+  };
   useEffect(() => {
     load();
   }, [filter, dataVersion, editing]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -94,6 +106,12 @@ export default function GroupsList({ filter, dataVersion, onOpen, onChanged }: P
                 <T weight="semibold" lines={1} color={item.hidden ? colors.textTertiary : colors.text}>{item.name}</T>
                 <T kind="caption" color={colors.textTertiary}>{item.count} canales{item.hidden ? ' · oculto' : ''}</T>
               </View>
+              {!currentProfile().kid && (
+                <Pressable accessibilityLabel={isLocked('group', item.id) ? 'Desbloquear' : 'Bloquear con PIN'} onPress={() => void toggleLock(item)}
+                  style={[styles.arrow, isLocked('group', item.id) && { backgroundColor: colors.accentSoft }]}>
+                  <T>{isLocked('group', item.id) ? '🔒' : '🔓'}</T>
+                </Pressable>
+              )}
               {section.mode === 'manual' && (
                 <>
                   <Pressable accessibilityLabel="Subir" disabled={index === 0} style={[styles.arrow, index === 0 && { opacity: 0.3 }]}
@@ -126,7 +144,7 @@ export default function GroupsList({ filter, dataVersion, onOpen, onChanged }: P
     <View style={{ flex: 1 }}>
       <View style={styles.head}>
         <T kind="title" weight="bold" style={{ flex: 1 }}>Grupos</T>
-        {filter ? (
+        {currentProfile().kid ? null : filter ? (
           <Button compact icon="edit" label="Editar" onPress={() => setEditing(true)} />
         ) : data.sections.length > 1 ? (
           <T kind="caption" color={colors.textTertiary}>Elige una fuente para editar</T>

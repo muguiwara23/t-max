@@ -6,6 +6,8 @@ import { Alert, FlatList, ScrollView, StyleSheet, TextInput, View } from 'react-
 import Pressable from '../ui/Press';
 
 import { getSetting, setSetting } from '../data/db';
+import { isLocked, locksActive, setLocked, visibleVod } from '../data/parental';
+import { currentProfile } from '../data/profiles';
 import { hhmm } from '../data/mapping';
 import type { Source } from '../data/sources';
 import {
@@ -31,6 +33,7 @@ import Icon from '../ui/Icon';
 import Poster, { TONES } from '../ui/Poster';
 import { useIsCompact, useIsPhone } from '../ui/layout';
 import { useBack } from '../ui/back';
+import { canEditLocks } from '../ui/family';
 import { Button, Chip, T } from '../ui/kit';
 import MovieDetailView from './MovieDetailView';
 import SeriesDetailView from './SeriesDetailView';
@@ -247,7 +250,14 @@ export default function VodScreen({ kind, dataVersion, progressVersion, onPlay, 
   const phone = width > 0 && width < 600;
   const cols = width > 0 ? Math.max(phone ? 2 : 3, Math.floor((width + GAP) / ((phone ? TARGET_W_PHONE : TARGET_W) + GAP))) : 0;
   const cardW = cols > 0 ? (width - (cols - 1) * GAP) / cols : 0;
-  const grid = results ?? items;
+  const grid = visibleVod(results ?? items);
+  const shownCats = locksActive() ? cats.filter((c) => !isLocked('vodcat', c.id)) : cats;
+  const realCat = cat !== VOD_ALL && cat !== VOD_FAV;
+  const toggleCatLock = async () => {
+    if (!(await canEditLocks())) return;
+    await setLocked('vodcat', cat, !isLocked('vodcat', cat));
+    setLocalVersion((v) => v + 1);
+  };
   const multi = (sources?.length ?? 0) > 1;
 
   if (sources && sources.length === 0) {
@@ -282,9 +292,12 @@ export default function VodScreen({ kind, dataVersion, progressVersion, onPlay, 
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }}>
           {!isStk && <Chip label="Todas" active={cat === VOD_ALL} onPress={() => setCat(VOD_ALL)} />}
           <Chip label="Favoritos" active={cat === VOD_FAV} onPress={() => setCat(VOD_FAV)} />
-          {cats.map((c) => (
-            <Chip key={c.id} label={c.count ? `${c.name}  ${c.count}` : c.name} active={cat === c.id} onPress={() => setCat(c.id)} />
+          {shownCats.map((c) => (
+            <Chip key={c.id} label={`${isLocked('vodcat', c.id) ? '🔒 ' : ''}${c.count ? `${c.name}  ${c.count}` : c.name}`} active={cat === c.id} onPress={() => setCat(c.id)} />
           ))}
+          {realCat && !currentProfile().kid && (
+            <Chip label={isLocked('vodcat', cat) ? 'Desbloquear categoría' : '🔓 Bloquear categoría'} onPress={() => void toggleCatLock()} />
+          )}
         </ScrollView>
       )}
       {results && (

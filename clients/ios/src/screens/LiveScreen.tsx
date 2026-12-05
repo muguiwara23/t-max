@@ -28,6 +28,8 @@ import {
   type GroupItem,
   type SourceFilter,
 } from '../data/queries';
+import { isLocked, setLocked, visibleChannels } from '../data/parental';
+import { currentProfile } from '../data/profiles';
 import { listSources, type Source } from '../data/sources';
 import { isStale } from '../data/settings-model';
 import { refreshSource } from '../data/sync';
@@ -36,6 +38,7 @@ import Icon from '../ui/Icon';
 import { Button, Chip, T } from '../ui/kit';
 import Video from '../ui/Video';
 import { useBack } from '../ui/back';
+import { canEditLocks } from '../ui/family';
 import { useIsCompact, useIsPhone } from '../ui/layout';
 import GroupsList from './GroupsList';
 import GuideView from './GuideView';
@@ -159,7 +162,7 @@ export default function LiveScreen({ dataVersion, previewEnabled, onFullscreen, 
   useEffect(() => {
     setOrdering(false);
     if (!group) return;
-    channelsIn(group.id, filter).then(setRawChannels).catch(() => setRawChannels([]));
+    channelsIn(group.id, filter).then((l) => setRawChannels(visibleChannels(l))).catch(() => setRawChannels([]));
   }, [group, filter, dataVersion, localVersion]);
 
   /** Orden de este grupo: Favoritos y Recientes tienen el suyo; los demás, el propio o el de Ajustes. */
@@ -176,9 +179,15 @@ export default function LiveScreen({ dataVersion, previewEnabled, onFullscreen, 
     if (v === 'manual' && sortOf(group.id) !== 'manual') {
       // Al pasar a manual se parte del orden que se ve ahora.
       await saveChannelOrder(channels.map((c) => c.key)).catch(() => {});
-      await channelsIn(group.id, filter).then(setRawChannels).catch(() => {});
+      await channelsIn(group.id, filter).then((l) => setRawChannels(visibleChannels(l))).catch(() => {});
     }
     await setGroupSort(group.id, v);
+    setSortV((x) => x + 1);
+  };
+
+  const toggleLock = async (c: ChannelItem) => {
+    if (!(await canEditLocks())) return;
+    await setLocked('channel', c.key, !isLocked('channel', c.key));
     setSortV((x) => x + 1);
   };
 
@@ -193,8 +202,8 @@ export default function LiveScreen({ dataVersion, previewEnabled, onFullscreen, 
   useEffect(() => {
     const t = setTimeout(() => {
       if (query.trim()) {
-        searchChannels(query, filter).then(setResults).catch(() => setResults([]));
-        searchGuide(query).then(setHits).catch(() => setHits([]));
+        searchChannels(query, filter).then((l) => setResults(visibleChannels(l))).catch(() => setResults([]));
+        searchGuide(query, 30, visibleChannels).then(setHits).catch(() => setHits([]));
       } else {
         setResults(null);
         setHits([]);
@@ -202,7 +211,7 @@ export default function LiveScreen({ dataVersion, previewEnabled, onFullscreen, 
       }
     }, 250);
     return () => clearTimeout(t);
-  }, [query, filter]);
+  }, [query, filter, dataVersion]);
 
   const visible = results ?? (group ? channels : []);
   const guideChannels = results ?? (group ? channels : []);
@@ -415,12 +424,12 @@ export default function LiveScreen({ dataVersion, previewEnabled, onFullscreen, 
                 <View style={styles.listHead}>
                   <Button compact icon="back" label="Grupos" onPress={() => setGroup(null)} />
                   <T kind="title" weight="bold" lines={1} style={{ flex: 1, marginLeft: 8 }}>{group.name}</T>
-                  {group.id === RECENTS ? (
+                  {currentProfile().kid ? (
                     <T kind="label" color={colors.textSecondary}>{channels.length}</T>
                   ) : ordering ? (
                     <Button compact variant="primary" label="Listo" onPress={() => setOrdering(false)} />
                   ) : (
-                    <Button compact icon="list" label="Orden" onPress={() => setOrdering(true)} />
+                    <Button compact icon="edit" label="Editar" onPress={() => setOrdering(true)} />
                   )}
                 </View>
                 {ordering && !special && (
@@ -431,7 +440,7 @@ export default function LiveScreen({ dataVersion, previewEnabled, onFullscreen, 
                     ))}
                   </View>
                 )}
-                {ordering && (special || sortOf(group.id) === 'manual') ? (
+                {ordering ? (
                   <FlatList
                     data={channels}
                     keyExtractor={(c) => c.key}
@@ -439,20 +448,26 @@ export default function LiveScreen({ dataVersion, previewEnabled, onFullscreen, 
                       <View style={styles.editRow}>
                         <T kind="label" color={colors.textSecondary} style={styles.chNum}>{item.number ?? ''}</T>
                         <T weight="semibold" lines={1} style={{ flex: 1 }}>{item.name}</T>
+                        <Pressable accessibilityLabel={isLocked('channel', item.key) ? 'Desbloquear' : 'Bloquear con PIN'} onPress={() => void toggleLock(item)}
+                          style={[styles.arrow, isLocked('channel', item.key) && { backgroundColor: colors.accentSoft }]}>
+                          <T>{isLocked('channel', item.key) ? '🔒' : '🔓'}</T>
+                        </Pressable>
+                        {(special || sortOf(group.id) === 'manual') && (<>
                         <Pressable accessibilityLabel="Subir" disabled={index === 0} style={[styles.arrow, index === 0 && { opacity: 0.3 }]} onPress={() => void move(index, -1)}>
                           <View style={{ transform: [{ rotate: '180deg' }] }}><Icon name="chevronDown" size={20} /></View>
                         </Pressable>
                         <Pressable accessibilityLabel="Bajar" disabled={index === channels.length - 1} style={[styles.arrow, index === channels.length - 1 && { opacity: 0.3 }]} onPress={() => void move(index, 1)}>
                           <Icon name="chevronDown" size={20} />
                         </Pressable>
+                        </>)}
                       </View>
                     )}
                   />
                 ) : (
-                  <>
-                    {ordering && <T kind="caption" color={colors.textSecondary} style={{ marginHorizontal: 8, marginBottom: 6 }}>Elige «Manual» para mover los canales a mano. Solo cambia este grupo.</T>}
-                    <ChannelList channels={channels} selectedKey={selected?.key} nowNext={nowNext} onPick={compact ? openFull : setSelected} onLong={openFull} />
-                  </>
+                  <ChannelList channels={channels} selectedKey={selected?.key} nowNext={nowNext} onPick={compact ? openFull : setSelected} onLong={openFull} />
+                )}
+                {ordering && !special && sortOf(group.id) !== 'manual' && (
+                  <T kind="caption" color={colors.textSecondary} style={{ marginHorizontal: 8, marginTop: 6 }}>Elige «Manual» para mover los canales con flechas. 🔓 = bloquear con PIN. Solo cambia este grupo.</T>
                 )}
               </>
             ) : (

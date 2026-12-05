@@ -67,6 +67,9 @@ Ver ADR-0005. Antes de cada commit se revisa que no haya credenciales, dominios 
 - Todo vive solo en la TV (tablas `tv_profile_stash`, `tv_locks` y ajustes locales). El PIN de control parental y los
   PIN de perfil se guardan en la base local sin cifrar: protegen de los niños, no de alguien con acceso a la TV por ADB.
 - Lo bloqueado se filtra en la app (guía, búsqueda, películas y series); no se toca la lista del proveedor.
+- **Celular/iPad (0.9):** misma lógica y mismas tablas, guardadas solo en ese equipo (la TV y el iPad no se sincronizan).
+  El respaldo del celular (archivo JSON) incluye los PIN, los bloqueos y los datos de cada perfil en texto normal,
+  igual que las contraseñas de las fuentes: hay que guardarlo en un lugar privado.
 
 ## Actualizaciones (0.7 / Roku 0.3)
 

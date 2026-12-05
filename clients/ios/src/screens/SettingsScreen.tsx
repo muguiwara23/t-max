@@ -27,6 +27,7 @@ import {
 import { refreshSource } from '../data/sync';
 import { colors, font, radius } from '../theme';
 import { Button, Chip, Switch, T } from '../ui/kit';
+import FamilySettings from './FamilySettings';
 import { SourceSettingsModal, SubStyleEditor } from './SourceSettings';
 import { useIsCompact, useIsPhone } from '../ui/layout';
 import { cachedUpdate, checkForUpdate, getRokuTarget, hasAppUpdate, installAndroidUpdate, pushToRoku } from '../data/updates';
@@ -35,16 +36,16 @@ import { APP_VERSION } from '../version';
 
 
 
-type Cat = 'sources' | 'channels' | 'player' | 'backup' | 'updates' | 'diag' | 'about';
+type Cat = 'sources' | 'family' | 'channels' | 'player' | 'backup' | 'updates' | 'diag' | 'about';
 const CATS: { id: Cat | 'soon'; name: string }[] = [
   { id: 'sources', name: 'Fuentes' },
+  { id: 'family', name: 'Perfiles y control parental' },
   { id: 'channels', name: 'Canales' },
   { id: 'player', name: 'Reproductor y subtítulos' },
   { id: 'backup', name: 'Respaldo' },
   { id: 'updates', name: 'Actualizaciones' },
   { id: 'diag', name: 'Diagnóstico' },
   { id: 'soon', name: 'Apariencia' },
-  { id: 'soon', name: 'Control parental' },
   { id: 'about', name: 'Acerca de' },
 ];
 
@@ -58,7 +59,7 @@ function ago(ms: number | null): string {
   return `hace ${Math.round(h / 24)} días`;
 }
 
-export default function SettingsScreen({ onDataChanged, startWithAdd }: { onDataChanged: () => void; startWithAdd?: boolean }) {
+export default function SettingsScreen({ onDataChanged, startWithAdd, onPickProfile }: { onDataChanged: () => void; startWithAdd?: boolean; onPickProfile: () => void }) {
   const isPhone = useIsPhone();
   const isCompact = useIsCompact();
   const phone = isPhone || isCompact;
@@ -268,6 +269,8 @@ export default function SettingsScreen({ onDataChanged, startWithAdd }: { onData
               </T>
             </>
           )}
+
+          {cat === 'family' && <FamilySettings onPickProfile={onPickProfile} />}
 
           {cat === 'channels' && listView && (
             <>

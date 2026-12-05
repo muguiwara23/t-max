@@ -4,6 +4,15 @@ App React Native (Expo SDK 57) con reproducción por **libmpv** (`expo-mpv` / MP
 
 **Todo corre en el dispositivo:** fuentes, canales y guía en SQLite local; contraseñas y MAC en el Keychain. El iPad habla directo con las fuentes del usuario. No hay cuentas, servidores de T-Max ni telemetría.
 
+## v0.9 (Etapa 5A, parte 2: perfiles y control parental)
+
+- **Perfiles:** cada persona con sus favoritos, recientes, avance de películas/series e idioma. «¿Quién está viendo?» al abrir, o entrar directo con el último perfil (si tiene PIN, igual lo pide). Ajustes → Perfiles y control parental.
+- **PIN por perfil** y **perfil infantil:** no ve nada bloqueado, no puede editar listas y pide el PIN de control parental para entrar a Ajustes o salir de él.
+- **Bloquear con PIN:** grupos (Editar en Grupos), canales (Editar dentro de un grupo) y categorías de películas/series (chip «Bloquear categoría»). Lo bloqueado no aparece en ningún lado, tampoco al buscar, hasta escribir el PIN.
+- El respaldo ahora incluye perfiles, bloqueos, canales ocultos y su orden manual.
+- Misma lógica que T-Max TV (parte compartida); cada equipo guarda su propia configuración.
+- Pendiente de probar en el iPhone/iPad.
+
 ## v0.8 (Etapa 5A, parte 1: listas como en T-Max TV)
 
 - **Numeración por grupo:** cada grupo empieza en 1 (Ajustes → Canales; «De la lista» muestra el número del proveedor).
