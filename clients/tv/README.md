@@ -7,6 +7,14 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (1.6.6)
+
+- **Mismo código que el celular/iPad 1.0.** Orden por grupo, favoritos, búsqueda en la guía, películas y series de
+  Stalker, perfiles, control parental, formato de imagen, dormir, programas pasados y guía corta de Stalker ahora viven
+  en la parte compartida (`clients/ios/src/data`). En `src/` quedan reexportaciones con lo propio de la TV (al cambiar de
+  perfil recarga sus ajustes; programas pasados apagados por lista). Sin cambios visibles.
+- Una grabación de un canal Stalker se abre directo del archivo (antes intentaba pedirla al portal).
+
 ## Estado (1.6.5)
 
 - **Orden de los canales como en Dispatcharr.** Dispatcharr manda los canales de Xtream ya ordenados por su número real

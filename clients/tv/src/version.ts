@@ -1,2 +1,2 @@
 // Versión de T-Max TV (igual que "version" en app.json).
-export const TV_VERSION = '1.6.5';
+export const TV_VERSION = '1.6.6';
