@@ -1,5 +1,7 @@
-// Programas pasados (catch-up) en T-Max TV. Por ahora solo listas Xtream: el servidor guarda unos días de
-// los canales que lo permiten (catchup_days > 0) y los entrega con un enlace "timeshift".
+// Programas pasados (catch-up) en T-Max TV.
+//  - Xtream: el servidor guarda unos días de los canales que lo permiten (catchup_days > 0) y los entrega
+//    con un enlace "timeshift".
+//  - Stalker (experimental): el portal marca qué programas tiene grabados (tv_archive) y da un enlace por id.
 import { XtreamClient } from '@tmax/core';
 
 import type { ProgrammeRow } from '@shared/data/mapping';
@@ -9,9 +11,11 @@ import { getSecrets, listSources, sourceSettings } from '@shared/data/sources';
 import { fetchHttp } from '@shared/platform/http';
 
 import { catchupOff } from './listPrefs';
+import { stalkerArchiveLink, type StalkerProgramme } from './stalkerEpg';
 
 /** ¿Se puede ver este programa ya pasado? */
 export function canCatchup(ch: ChannelItem, p: ProgrammeRow, now = Date.now()): boolean {
+  if (ch.source_type === 'stalker') return !catchupOff(ch.source_id) && !!(p as StalkerProgramme).archive_id && p.end <= now + 60000;
   return ch.source_type === 'xtream' && !catchupOff(ch.source_id) && ch.catchup_days > 0 && p.end <= now + 60000 && p.start >= now - ch.catchup_days * 86400000;
 }
 
@@ -34,6 +38,11 @@ function partsIn(ms: number, tz: string | null) {
 }
 
 export async function catchupTarget(ch: ChannelItem, p: ProgrammeRow): Promise<PlaybackTarget> {
+  const archiveId = (p as StalkerProgramme).archive_id;
+  if (ch.source_type === 'stalker' && archiveId) {
+    const link = await stalkerArchiveLink(ch, archiveId);
+    return { url: link.url, format: 'ts', headers: link.headers };
+  }
   const source = (await listSources()).find((s) => s.id === ch.source_id);
   if (!source || source.type !== 'xtream') throw new Error('Los programas pasados solo están disponibles en listas Xtream por ahora.');
   const secrets = await getSecrets(source.id);

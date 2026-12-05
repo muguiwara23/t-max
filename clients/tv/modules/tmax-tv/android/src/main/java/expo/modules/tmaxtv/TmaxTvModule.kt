@@ -103,6 +103,8 @@ class TmaxTvModule : Module() {
   @Volatile private var remotePage: String = ""
   // Celulares vinculados como control: el PIN se pide UNA vez y luego basta esta clave (la guarda la app).
   @Volatile private var remoteTokens: Set<String> = emptySet()
+  // Respaldo para el celular: la app lo prepara cuando el celular lo pide y aquí espera a que lo descargue.
+  @Volatile private var backupJson: String? = null
   private var fails = 0
   private var lockUntil = 0L
 
@@ -145,6 +147,8 @@ class TmaxTvModule : Module() {
     Function("setRemotePage") { html: String -> remotePage = html }
 
     Function("setRemoteTokens") { tokens: List<String> -> remoteTokens = tokens.toSet() }
+
+    Function("setBackup") { json: String -> backupJson = json }
 
     Function("stopServer") { stopServer() }
 
@@ -342,13 +346,45 @@ class TmaxTvModule : Module() {
     if (parts.size < 2) return
     val method = parts[0].uppercase()
     val path = parts[1].substringBefore("?")
+    val query = parseForm(parts[1].substringAfter("?", ""))
     var length = 0
     while (true) {
       val h = readLine(input)
       if (h.isEmpty()) break
       if (h.lowercase().startsWith("content-length:")) length = h.substringAfter(":").trim().toIntOrNull() ?: 0
     }
-    if (method == "POST" && path == "/add") {
+    if (method == "POST" && path == "/backup") {
+      // Respaldo (solo celulares vinculados): la app lo arma y el celular lo recoge en /backup.json.
+      val form = parseForm(readBody(input, length))
+      if ((form["t"] ?: "") !in remoteTokens) {
+        respond(sock, 200, "pair", "text/plain")
+      } else {
+        backupJson = null
+        sendEvent("onPhoneForm", mapOf("action" to "backup"))
+        respond(sock, 200, "ok", "text/plain")
+      }
+    } else if (method == "GET" && path == "/backup.json") {
+      if ((query["t"] ?: "") !in remoteTokens) {
+        respond(sock, 200, "pair", "text/plain")
+      } else {
+        val j = backupJson
+        if (j == null) respond(sock, 200, "wait", "text/plain")
+        else {
+          backupJson = null
+          respond(sock, 200, j, "application/json")
+        }
+      }
+    } else if (method == "POST" && path == "/restore") {
+      // El archivo de respaldo llega tal cual en el cuerpo (hasta 20 MB); la clave va en la dirección.
+      if ((query["t"] ?: "") !in remoteTokens) {
+        respond(sock, 200, "pair", "text/plain")
+      } else {
+        sock.soTimeout = 30000
+        val body = readBody(input, length, 20_000_000)
+        sendEvent("onPhoneForm", mapOf("action" to "restore", "data" to body))
+        respond(sock, 200, "ok", "text/plain")
+      }
+    } else if (method == "POST" && path == "/add") {
       respond(sock, 200, render(accept(parseForm(readBody(input, length)))))
     } else if (method == "POST" && path == "/key") {
       respond(sock, 200, remoteKey(parseForm(readBody(input, length))), "text/plain")
@@ -378,8 +414,8 @@ class TmaxTvModule : Module() {
     }
   }
 
-  private fun readBody(input: InputStream, length: Int): String {
-    val body = ByteArray(length.coerceIn(0, 32768))
+  private fun readBody(input: InputStream, length: Int, max: Int = 32768): String {
+    val body = ByteArray(length.coerceIn(0, max))
     var read = 0
     while (read < body.size) {
       val n = input.read(body, read, body.size - read)

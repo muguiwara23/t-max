@@ -10,6 +10,7 @@ import { getDb } from '@shared/data/db';
 import { colors } from '@shared/theme';
 
 import { TmaxTv } from './modules/tmax-tv';
+import { applyBackup, buildBackup } from './src/backup';
 import { addRemoteToken, handlePhoneForm, makePin, startPhoneServer } from './src/phone';
 import TvAddSource from './src/TvAddSource';
 import TvLive from './src/TvLive';
@@ -167,6 +168,30 @@ export default function App() {
       setPhone({ ok: false, ip: '', pin });
     }
     const sub = TmaxTv?.addListener('onPhoneForm', (form) => {
+      if (form.action === 'backup') {
+        void buildBackup()
+          .then((j) => {
+            TmaxTv?.setBackup?.(j);
+            setNotice('Respaldo enviado al celular');
+          })
+          .catch((e: unknown) => setNotice(`No se pudo armar el respaldo: ${e instanceof Error ? e.message : String(e)}`))
+          .finally(() => setTimeout(() => setNotice(null), 4000));
+        return;
+      }
+      if (form.action === 'restore') {
+        setNotice('Restaurando respaldo…');
+        void applyBackup(form.data ?? '')
+          .then((r) => {
+            // Lo más seguro es volver a abrir la app (perfiles, bloqueos y ajustes se leen al arrancar).
+            setNotice(`Respaldo restaurado (${r.sources} listas). T-Max se cerrará en 5 segundos; ábrela de nuevo.`);
+            setTimeout(() => BackHandler.exitApp(), 5000);
+          })
+          .catch((e: unknown) => {
+            setNotice(`No se pudo restaurar: ${e instanceof Error ? e.message : String(e)}`);
+            setTimeout(() => setNotice(null), 6000);
+          });
+        return;
+      }
       if (form.action === 'pair') {
         void addRemoteToken(form.token ?? '');
         setNotice('Celular vinculado como control remoto');

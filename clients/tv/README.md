@@ -7,6 +7,20 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (1.4.0)
+
+- **Buscar en la guía** (`src/guideSearch.ts`): Buscar también muestra en qué canal y a qué hora pasa un programa
+  (guía guardada: XMLTV/Xtream), con Ver, Aviso y Grabar. Estrella para marcar favoritos desde Buscar.
+- **Imagen: Ajustar / Llenar / Estirar** (`src/fit.ts`): por canal desde el menú de pantalla completa, y uno general
+  para películas y series. ExoPlayer con `contentFit`; mpv con `keepaspect`/`panscan`.
+- **Al abrir la app:** opción de entrar directo al último canal en pantalla completa (Ajustes).
+- **Reordenar Favoritos:** en el grupo Favoritos, "Mover arriba/abajo" cambia su propio orden (`fav_sort`).
+- **Solo audio:** tapa la imagen con negro y deja el sonido (menú de pantalla completa).
+- **Programas pasados en Stalker (experimental):** para canales con archivo (`tv_archive`), la guía del día se pide con
+  `epg/get_simple_data_table` y lo marcado como grabado se abre con `tv_archive/create_link` (`auto /media/<id>.mpg`).
+- **Respaldo al celular** (`src/backup.ts`, página `/control`): descargar y restaurar listas, favoritos, perfiles,
+  bloqueos y ajustes. Ver `docs/security-privacy.md` (el archivo lleva las contraseñas).
+
 ## Estado (1.3.3)
 
 - **La selección ya no salta sola a la guía.** Las filas de la guía tenían `hasTVPreferredFocus` siempre activo: cada vez

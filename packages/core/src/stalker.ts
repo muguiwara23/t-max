@@ -325,6 +325,28 @@ export function parseStalkerShortEpg(json: unknown): StalkerEpgItem[] {
   return out.sort((a, b) => a.start - b.start);
 }
 
+/** Programa del día con su id del portal; `archived` = el portal lo tiene grabado (programas pasados). */
+export interface StalkerDayItem extends StalkerEpgItem {
+  id: string;
+  archived: boolean;
+}
+
+/** Una página de la guía de un día (`epg/get_simple_data_table`). */
+export function parseStalkerDayTable(json: unknown): { items: StalkerDayItem[]; total: number; perPage: number } {
+  const root = obj(js(json));
+  const out: StalkerDayItem[] = [];
+  for (const raw of Array.isArray(root.data) ? root.data : []) {
+    const o = obj(raw);
+    const id = toStr(o.id);
+    const start = toInt(o.start_timestamp);
+    const end = toInt(o.stop_timestamp);
+    const title = toStr(o.name);
+    if (!id || !start || !end || end <= start || !title) continue;
+    out.push({ id, start: start * 1000, end: end * 1000, title, description: toStr(o.descr) || null, archived: toInt(o.mark_archive) === 1 });
+  }
+  return { items: out, total: toInt(root.total_items) ?? out.length, perPage: toInt(root.max_page_items) ?? (out.length || 10) };
+}
+
 export class StalkerClient {
   private readonly http: HttpClient;
   private readonly cfg: StalkerConfig;
@@ -508,6 +530,22 @@ export class StalkerClient {
   /** Guía corta de un canal (ahora y lo que sigue). */
   async shortEpg(channelId: string, size = 10): Promise<StalkerEpgItem[]> {
     return parseStalkerShortEpg(await this.call({ type: 'itv', action: 'get_short_epg', ch_id: channelId, size: String(size) }));
+  }
+
+  /** Guía completa de un día (fecha YYYY-MM-DD en la hora del portal), todas sus páginas (máx. 8). */
+  async epgDay(channelId: string, date: string): Promise<StalkerDayItem[]> {
+    const out: StalkerDayItem[] = [];
+    for (let p = 1; p <= 8; p++) {
+      const page = parseStalkerDayTable(await this.call({ type: 'epg', action: 'get_simple_data_table', ch_id: channelId, date, p: String(p) }));
+      out.push(...page.items.filter((x) => !out.some((o) => o.id === x.id)));
+      if (page.items.length === 0 || p * page.perPage >= page.total) break;
+    }
+    return out.sort((a, b) => a.start - b.start);
+  }
+
+  /** Enlace de un programa pasado grabado por el portal (tv_archive). */
+  archiveLink(programmeId: string): Promise<{ url: string; headers: Record<string, string> }> {
+    return this.createLink(`auto /media/${programmeId}.mpg`, { type: 'tv_archive', forceNewToken: true });
   }
 
   // ---------- Películas y series (videoclub del portal) ----------

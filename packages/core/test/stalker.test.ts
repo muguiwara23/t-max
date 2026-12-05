@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AppError } from '../src/errors.ts';
 import { redact, redactHeaders } from '../src/redact.ts';
-import { parseStalkerChannels, parseStalkerEpisodes, parseStalkerSeasons, parseStalkerShortEpg, parseStalkerVodPage, resolveStalkerApi, StalkerClient, stalkerHeaders, stripCmd } from '../src/stalker.ts';
+import { parseStalkerChannels, parseStalkerDayTable, parseStalkerEpisodes, parseStalkerSeasons, parseStalkerShortEpg, parseStalkerVodPage, resolveStalkerApi, StalkerClient, stalkerHeaders, stripCmd } from '../src/stalker.ts';
 import { fakeHttp, fixtureJson, query } from './helpers.ts';
 
 const cfg = { portalUrl: 'http://stalker.example.test/stalker_portal/c/', mac: '00:1A:79:00:00:00', timezone: 'America/Mexico_City', lang: 'es' };
@@ -285,4 +285,22 @@ test('Stalker VOD: página del catálogo y temporadas (datos inventados)', () =>
   assert.equal(p2.items[0]!.hasFiles, true);
   const eps = parseStalkerEpisodes({ js: { data: [{ id: 'e2', name: 'Episodio 2', series_number: 2 }, { id: 'e1', name: 'Episodio 1', series_number: '1' }] } });
   assert.deepEqual(eps.map((e) => [e.number, e.id]), [[1, 'e1'], [2, 'e2']]);
+});
+
+test('parseStalkerDayTable lee la guía del día con su archivo', () => {
+  const r = parseStalkerDayTable({
+    js: {
+      total_items: 2, max_page_items: 10,
+      data: [
+        { id: '101', name: 'Noticias', descr: 'x', start_timestamp: '1700000000', stop_timestamp: '1700003600', mark_archive: '1' },
+        { id: '102', name: 'Película', start_timestamp: '1700003600', stop_timestamp: '1700010800', mark_archive: 0 },
+        { id: '', name: 'Sin id', start_timestamp: '1', stop_timestamp: '2' },
+      ],
+    },
+  });
+  assert.equal(r.items.length, 2);
+  assert.equal(r.items[0]!.archived, true);
+  assert.equal(r.items[1]!.archived, false);
+  assert.equal(r.items[0]!.start, 1700000000000);
+  assert.equal(r.total, 2);
 });

@@ -15,6 +15,7 @@ import { T } from '@shared/ui/kit';
 import { makeHold, setCapture, useRemote } from './remote';
 import { resolveVod } from './stalkerVod';
 import { exoFps, setFrameRate } from './afr';
+import { FIT_LABEL, cycleFit, fitFor, loadFits } from './fit';
 import { applyExoLangs } from './lang';
 import { cycleSleep, sleepLabel } from './sleep';
 import { exoBuffer, loadTvPrefs } from './tvPrefs';
@@ -37,6 +38,9 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
   const [msg, setMsg] = useState<string | null>('Cargando…');
   const [url, setUrl] = useState<string | null>(null);
   const [, setTick] = useState(0);
+  useEffect(() => {
+    void loadFits().then(() => setTick((t) => t + 1));
+  }, []);
   const item = req.queue[index]!;
   const startAt = useRef<number | null>(req.startAt);
   const live = useRef({ pos: 0, dur: 0, item, lastSave: 0 });
@@ -177,6 +181,7 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
         },
       },
       { label: sleepLabel, run: () => { cycleSleep(); setTick((t) => t + 1); } },
+      { label: () => `Imagen: ${FIT_LABEL[fitFor('vod')]}`, run: () => void cycleFit('vod').then(() => setTick((t) => t + 1)) },
     ];
     if (index + 1 < req.queue.length) items.push({ label: 'Siguiente episodio', run: () => { void save(); setOpts(null); setIndex(index + 1); } });
     if (index > 0) items.push({ label: 'Episodio anterior', run: () => { void save(); setOpts(null); setIndex(index - 1); } });
@@ -266,7 +271,7 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
 
   return (
     <View style={[StyleSheet.absoluteFill, { backgroundColor: '#000' }]}>
-      <VideoView player={player} style={StyleSheet.absoluteFill} nativeControls={false} contentFit="contain" />
+      <VideoView player={player} style={StyleSheet.absoluteFill} nativeControls={false} contentFit={fitFor('vod')} />
       {msg ? (
         <View style={styles.center} pointerEvents="none">
           <View style={styles.msg}><T kind="body" weight="bold" style={{ textAlign: 'center' }}>{msg}</T></View>

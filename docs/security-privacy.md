@@ -92,3 +92,10 @@ Ver ADR-0005. Antes de cada commit se revisa que no haya credenciales, dominios 
   sin permisos de almacenamiento y sin subir nada a ningún lado. Android las borra si se desinstala la app.
 - El grabador usa el mismo enlace y cabeceras que el reproductor (puede llevar credenciales del proveedor); no se
   escriben en registros. "Borrar" solo acepta rutas dentro de esa carpeta.
+
+## T-Max TV: respaldo al celular (TV 1.4)
+
+- Solo desde un celular vinculado (clave de `/pair`). `POST /backup` pide a la app armar el respaldo y el celular lo
+  recoge una sola vez en `GET /backup.json`; `POST /restore` recibe el archivo (hasta 20 MB) y la app lo aplica.
+- **El archivo incluye las contraseñas de las listas en texto claro** (para poder restaurarlas). La página lo avisa;
+  hay que guardarlo en un lugar privado. No pasa por ningún servidor: va directo TV ↔ celular en la red local.

@@ -76,6 +76,10 @@ b:active,button:active{background:#3A3F48}.ok{background:#D7F36A;color:#0A0B0D;b
 </div></div>
 <div class="card"><small>Buscar en la TV</small><br><br><input id="txt" placeholder="Canal, película o serie" autocapitalize="off">
 <button id="send" style="width:100%;margin-top:10px;font-size:17px">Buscar en la TV</button></div>
+<div class="card"><small>Respaldo de la TV: listas (con sus contraseñas), favoritos, perfiles, bloqueos y ajustes. Guárdalo en un lugar privado.</small><br><br>
+<button id="bk" style="width:100%;font-size:17px">Descargar respaldo</button><br>
+<small>Restaurar (reemplaza lo de la TV y la app se reinicia):</small><br><br>
+<input id="rf" type="file" accept=".json,application/json" style="padding:8px"></div>
 <small><a href="/">← Agregar fuentes</a></small>
 <script>
 var pin=document.getElementById('pin'),st=document.getElementById('st'),box=document.getElementById('pinbox'),tok='';
@@ -105,6 +109,33 @@ function post(path,body){
 document.querySelectorAll('[data-k]').forEach(function(e){
  e.addEventListener('click',function(){if(navigator.vibrate)navigator.vibrate(15);post('/key','k='+e.dataset.k+(e.dataset.h?'&hold=1':''))});
 });
+document.getElementById('bk').onclick=function(){
+ if(!tok){say('Primero vincula el celular con el PIN');return}
+ say('Preparando respaldo…');
+ send('/backup','t='+tok,function(t){
+  if(t!=='ok'){say(t==='pair'?'Vuelve a vincular el celular':'No se pudo');return}
+  var n=0;(function poll(){
+   fetch('/backup.json?t='+tok).then(function(r){return r.text()}).then(function(x){
+    if(x==='wait'){if(++n<30)return setTimeout(poll,1000);say('La TV no respondió');return}
+    if(x==='pair'){say('Vuelve a vincular el celular');return}
+    var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([x],{type:'application/json'}));
+    var d=new Date();a.download='t-max-tv-respaldo-'+d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate()+'.json';
+    document.body.appendChild(a);a.click();a.remove();say('Respaldo descargado ✓');
+   }).catch(function(){say('Sin conexión con la TV')});
+  })();
+ });
+};
+document.getElementById('rf').onchange=function(e){
+ var f=e.target.files&&e.target.files[0];if(!f)return;
+ if(!tok){say('Primero vincula el celular con el PIN');return}
+ if(!confirm('¿Restaurar este respaldo en la TV? Se reemplazan listas y ajustes.'))return;
+ var r=new FileReader();r.onload=function(){
+  say('Enviando…');
+  fetch('/restore?t='+tok,{method:'POST',headers:{'Content-Type':'text/plain'},body:r.result})
+  .then(function(x){return x.text()}).then(function(t){say(t==='ok'?'Respaldo enviado; la TV se reinicia ✓':t==='pair'?'Vuelve a vincular el celular':'No se pudo')})
+  .catch(function(){say('Sin conexión con la TV')});
+ };r.readAsText(f);
+};
 document.getElementById('send').onclick=function(){var v=document.getElementById('txt').value.trim();if(v)post('/text','text='+encodeURIComponent(v))};
 </script></main></body></html>`;
 

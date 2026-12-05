@@ -21,7 +21,7 @@ import { getSetting, setSetting } from '@shared/data/db';
 import { hhmm, type ProgrammeRow } from '@shared/data/mapping';
 import { resolvePlayback, type PlaybackTarget } from '@shared/data/playback';
 import { addReminder, reminderId, reminderKeys, removeReminder } from '@shared/data/reminders';
-import { channelsIn, listGroups, markWatched, programmesFor, saveChannelOrder, saveManualOrder, setChannelHidden, setGroupHidden, setGroupSortMode, toggleFavorite, type ChannelItem, type GroupItem, type SourceSection } from '@shared/data/queries';
+import { FAVORITES, RECENTS, channelsIn, listGroups, markWatched, programmesFor, saveChannelOrder, saveManualOrder, setChannelHidden, setGroupHidden, setGroupSortMode, toggleFavorite, type ChannelItem, type GroupItem, type SourceSection } from '@shared/data/queries';
 import { listSources, type Source } from '@shared/data/sources';
 import { colors, radius } from '@shared/theme';
 import Icon from '@shared/ui/Icon';
@@ -29,13 +29,15 @@ import { T } from '@shared/ui/kit';
 
 import { TmaxTv } from '../modules/tmax-tv';
 import { canCatchup, catchupTarget } from './catchup';
-import { cachedStalkerEpg, stalkerEpg } from './stalkerEpg';
+import { cachedStalkerEpg, stalkerArchive, stalkerEpg } from './stalkerEpg';
 import { lastKey, makeHold, setCapture, useRemote, type RemoteEvent } from './remote';
 import { TV } from './tvTheme';
 import { FocusTrap, TvRail, type Nav } from './ui';
 import TvVideo, { type Track, type TvVideoHandle, type TvVideoStatus } from './TvVideo';
 import { isLocked, onLocks, parentalPin, setLocked, visibleChannels, visibleGroups } from './parental';
 import { cancelRecAt, listRecs, onRecs, recKeys, recordNow, recordingNow, recSupported, scheduleRec, stopRec } from './tvRec';
+import { FIT_LABEL, cycleFit, fitFor, loadFits } from './fit';
+import { saveFavoriteOrder } from './favorites';
 import { cycleSleep, onSleep, sleepLabel } from './sleep';
 import { BUFFER_LABEL, ENGINE_LABEL, ENGINE_SHORT, cycle, loadTvPrefs, onTvPrefs, setTvPref, sortChannels, type TvPrefs } from './tvPrefs';
 
@@ -128,12 +130,17 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   // completa, al dar OK en un grupo…). Después se desarma: así, si la lista se vuelve a dibujar mientras
   // estás en los íconos o en los grupos, la selección ya no salta sola a la guía.
   const [armed, setArmed] = useState(true);
+  // Solo audio: la imagen se tapa (pantalla negra) y sigue el sonido.
+  const [audioOnly, setAudioOnly] = useState(false);
   const aimRow = (key: string | null) => {
     setFocusKey(key);
     setArmed(true);
   };
   const [now, setNow] = useState(Date.now());
   const [prefs, setPrefs] = useState<TvPrefs | null>(null);
+  /** Orden de los canales de un grupo: Favoritos y Recientes tienen el suyo; los demás, el de Ajustes. */
+  const ordered = (groupId: string | null | undefined, list: ChannelItem[]) =>
+    groupId === FAVORITES || groupId === RECENTS ? list : sortChannels(list, prefs?.sort ?? 'list');
 
   const [playing, setPlaying] = useState<Playing | null>(null);
   const [full, setFull] = useState(false);
@@ -224,6 +231,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   useEffect(() => {
     loadTvPrefs().then(setPrefs).catch(() => {});
     const off = onTvPrefs(setPrefs);
+    void loadFits();
     const offSleep = onSleep(() => setNow(Date.now())); // para que el botón "Dormir" muestre lo nuevo
     const t = setInterval(() => setNow(Date.now()), 30000);
     getSetting('tvLast')
@@ -276,7 +284,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
       .then((all) => {
         if (!alive) return;
         const chs = visibleChannels(all);
-        const sorted = sortChannels(chs, prefs?.sort ?? 'list');
+        const sorted = ordered(group.id, chs);
         setChannels(sorted);
         setProgs(new Map());
         // Al abrir la app: el último canal visto vuelve a la vista previa.
@@ -286,6 +294,10 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
           if (i >= 0) {
             setPlaying({ list: sorted, index: i, groupId: group.id });
             setFocusKey(sorted[i]!.key);
+            // Opción "Abrir directo en el canal": entra en pantalla completa.
+            void loadTvPrefs().then((p) => {
+              if (p.startFull === 'on') setFull(true);
+            });
           }
         }
       })
@@ -343,7 +355,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
       channelsIn(watch.group_id, null)
         .then((all) => {
           const l = visibleChannels(all);
-          const sorted = sortChannels(l, prefs?.sort ?? 'list');
+          const sorted = ordered(watch.group_id, l);
           const i = sorted.findIndex((c) => c.key === watch.key);
           if (i >= 0) setPlaying({ list: sorted, index: i, groupId: watch.group_id });
         })
@@ -440,7 +452,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   };
 
   const pickListGroup = async (g: GroupItem) => {
-    const chs = sortChannels(visibleChannels(await channelsIn(g.id, null).catch(() => [])), prefs?.sort ?? 'list');
+    const chs = ordered(g.id, visibleChannels(await channelsIn(g.id, null).catch(() => [])));
     setListChannels(chs);
     setListGroupId(g.id);
     setLayer('list');
@@ -512,6 +524,11 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     const back = Math.max(2 * 3600000, (c.catchup_days || 0) * 86400000);
     const [m, keys] = await Promise.all([programmesFor([c], t - back, t + 24 * 3600000).catch(() => new Map()), reminderKeys().catch(() => new Set<string>())]);
     let list: ProgrammeRow[] = m.get(c.key) ?? [];
+    // Stalker con archivo: la guía del día (y días anteriores) del portal, con lo que tiene grabado.
+    if (c.source_type === 'stalker' && c.catchup_days > 0) {
+      const arch = await stalkerArchive(c).catch(() => []);
+      if (arch.length) list = arch;
+    }
     if (list.length === 0 && c.source_type === 'stalker') list = await stalkerEpg(c);
     setProgList(list);
     setRemKeys(keys);
@@ -571,6 +588,13 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     if (i < 0 || j < 0 || j >= channels.length) return;
     const list = channels.slice();
     [list[i], list[j]] = [list[j]!, list[i]!];
+    // En Favoritos se mueve su propio orden (no cambia el orden de la lista).
+    if (group?.id === FAVORITES) {
+      setChannels(list);
+      aimRow(c.key);
+      await saveFavoriteOrder(list.map((x) => x.key)).catch(() => {});
+      return;
+    }
     const ordered = list.map((x, k) => ({ ...x, manual_sort: k }));
     setChannels(ordered);
     aimRow(c.key);
@@ -858,6 +882,8 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
           { label: sleepLabel(), run: () => cycleSleep() },
           { label: recLive.has(c.key) ? '⏺ Grabando · detener' : '⏺ Grabar', run: () => void recToggle(c, cur ?? null) },
           { label: 'Multivista', run: () => openMulti(c) },
+          { label: `Imagen: ${FIT_LABEL[fitFor(c.key)]}`, run: () => void cycleFit(c.key).then(() => setNow(Date.now())) },
+          { label: audioOnly ? 'Mostrar imagen' : 'Solo audio', run: () => { setAudioOnly(!audioOnly); setLayer('none'); } },
           { label: 'Reproductor externo', run: () => void external(c) },
         ]
       : [
@@ -976,7 +1002,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
       {/* ===== Video: el mismo en la vista previa y en pantalla completa ===== */}
       {channel && prefs && (
         <View style={full ? StyleSheet.absoluteFill : [styles.previewVideo, previewRect]} pointerEvents="none">
-          <TvVideo ref={video} channel={channel} engine={prefs.engine} buffer={prefs.buffer} audioLang={prefs.audioLang} subLang={prefs.subLang} afr={prefs.afr === 'on' && full} style={StyleSheet.absoluteFill} override={catchup?.target ?? null}
+          <TvVideo ref={video} channel={channel} engine={prefs.engine} buffer={prefs.buffer} audioLang={prefs.audioLang} subLang={prefs.subLang} afr={prefs.afr === 'on' && full} fit={fitFor(channel.key)} style={StyleSheet.absoluteFill} override={catchup?.target ?? null}
             onStatus={(s) => { setStatus(s); if (s.exoError) setExoErr(s.exoError); }} />
           {status && (status.state === 'loading' || status.state === 'error') && (
             <View style={styles.center}>
@@ -988,6 +1014,12 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
           )}
         </View>
       )}
+      {full && audioOnly && channel ? (
+        <View style={[StyleSheet.absoluteFill, { backgroundColor: '#000', alignItems: 'center', justifyContent: 'center', gap: 6 }]} pointerEvents="none">
+          <T kind="title" weight="bold">🔊 Solo audio · {channel.name}</T>
+          <T kind="caption" color={colors.textSecondary}>Mantén OK → "Mostrar imagen"</T>
+        </View>
+      ) : null}
 
       {/* ===== Capas de pantalla completa (salen del lado izquierdo) ===== */}
       {full && channel && (layer === 'info' || layer === 'details' || layer === 'menu' || layer === 'tracks') && (

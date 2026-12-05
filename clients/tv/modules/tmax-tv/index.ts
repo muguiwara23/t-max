@@ -21,6 +21,8 @@ interface TmaxTvNative {
   recInfo?(id: string): { state: 'none' | 'recording' | 'done' | 'failed'; bytes?: number; error?: string | null; reconnects?: number };
   recForget?(id: string): void;
   deleteFile?(path: string): boolean;
+  /** 1.4.0 o más nuevo: respaldo para el celular. */
+  setBackup?(json: string): void;
   stopServer(): void;
   setCapture(mode: number): void;
   epgDownload(url: string, headers: Record<string, string>, timeoutMs: number): Promise<string>;

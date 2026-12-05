@@ -12,6 +12,7 @@ import type { ChannelItem } from '@shared/data/queries';
 import Video, { type VideoHandle } from '@shared/ui/Video';
 
 import { exoFps, setFrameRate } from './afr';
+import { mpvFitProps, type Fit } from './fit';
 import { applyExoLangs, mpvLangProps } from './lang';
 import { exoBuffer, mpvBuffer, type AudioLang, type BufferLevel, type Engine, type SubLang } from './tvPrefs';
 
@@ -51,6 +52,8 @@ interface Props {
   muted?: boolean;
   /** Cuadros automáticos: cambiar la frecuencia de la pantalla a la del video (solo pantalla completa). */
   afr?: boolean;
+  /** Formato de imagen (Ajustar / Llenar / Estirar). */
+  fit?: Fit;
 }
 
 /** ¿Este canal tiene otro formato que probar (.ts ↔ .m3u8)? */
@@ -81,7 +84,7 @@ function exoInfo(p: VideoPlayer, format: string): string {
   return parts.join(' · ');
 }
 
-const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, engine: chosen, buffer, style, onStatus, override, audioLang = 'auto', subLang = 'off', muted = false, afr = false }, ref) {
+const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, engine: chosen, buffer, style, onStatus, override, audioLang = 'auto', subLang = 'off', muted = false, afr = false, fit = 'contain' }, ref) {
   const engine: Engine = override ? 'exo' : chosen;
   // Motor activo para ESTE canal (en automático puede pasar de exo a mpv).
   const [active, setActive] = useState<'exo' | 'mpv'>(engine === 'mpv' ? 'mpv' : 'exo');
@@ -110,6 +113,11 @@ const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, eng
   useEffect(() => {
     player.muted = muted;
   }, [muted, player]);
+
+  useEffect(() => {
+    if (active !== 'mpv') return;
+    for (const [k, v] of mpvFitProps(fit)) void mpv.current?.setProp(k, v).catch(() => {});
+  }, [fit, active]);
 
   // Cuadros automáticos (solo con ExoPlayer, que informa los cuadros por segundo del video).
   const afrOwner = useRef({});
@@ -270,7 +278,7 @@ const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, eng
   return (
     <View style={[styles.box, style]}>
       {active === 'exo' ? (
-        <VideoView player={player} style={StyleSheet.absoluteFill} nativeControls={false} contentFit="contain" />
+        <VideoView player={player} style={StyleSheet.absoluteFill} nativeControls={false} contentFit={fit} />
       ) : (
         <Video
           ref={mpv}

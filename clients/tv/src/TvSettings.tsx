@@ -156,6 +156,14 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
         </View>
 
         <View style={styles.card}>
+          <T kind="title" weight="bold">Al abrir la app</T>
+          <View style={styles.rowWrap}>
+            <Opt label="Mostrar la guía" on={prefs.startFull === 'off'} onPress={() => void setTvPref('startFull', 'off')} />
+            <Opt label="Último canal en pantalla completa" on={prefs.startFull === 'on'} onPress={() => void setTvPref('startFull', 'on')} />
+          </View>
+        </View>
+
+        <View style={styles.card}>
           <T kind="title" weight="bold">Cuadros automáticos (AFR)</T>
           <View style={styles.rowWrap}>
             <Opt label="Apagado" on={prefs.afr === 'off'} onPress={() => void setTvPref('afr', 'off')} />
