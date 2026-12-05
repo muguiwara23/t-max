@@ -7,7 +7,9 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
 import { getDb } from './src/data/db';
 import { loadLocks, onLocks } from './src/data/parental';
-import { askOnStart, listProfiles, loadCurrentProfile, onProfile, type Profile } from './src/data/profiles';
+import { invalidateLangs } from './src/data/playerPrefs';
+import { askOnStart, listProfiles, loadCurrentProfile, onProfile, setProfileReload, type Profile } from './src/data/profiles';
+import { onSleep, setSleep, sleepUntil } from './src/data/sleep';
 import { invalidatePlaybackCache } from './src/data/playback';
 import { getChannelByKey, type ChannelItem } from './src/data/queries';
 import { needsAutoRefresh } from './src/data/settings-model';
@@ -18,6 +20,7 @@ import DvrEngine from './src/dvr/DvrEngine';
 import { onNotificationTap } from './src/platform/notify';
 import DvrScreen from './src/screens/DvrScreen';
 import LiveScreen from './src/screens/LiveScreen';
+import MultiScreen from './src/screens/MultiScreen';
 import MyProgramsScreen from './src/screens/MyProgramsScreen';
 import PlayerScreen from './src/screens/PlayerScreen';
 import ProfilePicker from './src/screens/ProfilePicker';
@@ -28,6 +31,10 @@ import { colors } from './src/theme';
 import Rail, { type Section } from './src/ui/Rail';
 import { useIsCompact, useIsPhone } from './src/ui/layout';
 import { useBack } from './src/ui/back';
+import { Button, T } from './src/ui/kit';
+
+// Al cambiar de perfil cambia el idioma preferido: se vuelve a leer.
+setProfileReload(async () => invalidateLangs());
 import UpdateBanner from './src/ui/UpdateBanner';
 import PinHost from './src/ui/PinHost';
 import { enterProfile, guardKid } from './src/ui/family';
@@ -43,6 +50,8 @@ export default function App() {
   const [player, setPlayer] = useState<{ list: ChannelItem[]; index: number; autoRecord?: { until: number | null } } | null>(null);
   const [firstRun, setFirstRun] = useState(false);
   const [vodPlayer, setVodPlayer] = useState<VodPlayRequest | null>(null);
+  // iPad: dos canales a la vez.
+  const [multi, setMulti] = useState<{ first: ChannelItem; list: ChannelItem[] } | null>(null);
   // Android: Atrás fuera de TV en vivo regresa a TV en vivo (las pantallas internas responden antes).
   useBack(section !== 'live', () => setSection('live'));
   const [progressVersion, setProgressVersion] = useState(0);
@@ -67,6 +76,30 @@ export default function App() {
     };
   }, []);
 
+  // Dormir: aviso un minuto antes; al llegar la hora se cierra el video y la pantalla queda en negro.
+  const [asleep, setAsleep] = useState(false);
+  const [sleepWarn, setSleepWarn] = useState(false);
+  useEffect(() => {
+    const check = () => {
+      const u = sleepUntil();
+      if (!u) return setSleepWarn(false);
+      const left = u - Date.now();
+      if (left > 0) return setSleepWarn(left <= 60000);
+      setSleep(0);
+      setSleepWarn(false);
+      setPlayer(null);
+      setVodPlayer(null);
+      setMulti(null);
+      setAsleep(true);
+    };
+    const t = setInterval(check, 5000);
+    const off = onSleep(check);
+    return () => {
+      clearInterval(t);
+      off();
+    };
+  }, []);
+
   const openPicker = (why: 'start' | 'settings') => {
     listProfiles().then((l) => {
       setProfiles(l);
@@ -82,6 +115,7 @@ export default function App() {
     setPicking(null);
     setPlayer(null);
     setVodPlayer(null);
+    setMulti(null);
     setSection('live');
   };
   /** En perfil infantil, Ajustes pide el PIN de control parental. */
@@ -174,11 +208,12 @@ export default function App() {
             <View style={[styles.fill, section !== 'live' && styles.hidden]}>
               <LiveScreen
                 dataVersion={dataVersion}
-                previewEnabled={section === 'live' && !player}
+                previewEnabled={section === 'live' && !player && !multi && !asleep && !picking}
                 onFullscreen={(list, index, opts) => setPlayer({ list, index, autoRecord: opts?.autoRecord })}
                 onOpenSettings={() => setSection('settings')}
                 focus={liveFocus}
                 onDataChanged={bump}
+                onPlayVod={setVodPlayer}
               />
             </View>
             {visited.movies && (
@@ -198,12 +233,33 @@ export default function App() {
         </View>
       </SafeAreaView>
       <DvrEngine onChange={() => setDvrVersion((v) => v + 1)} />
-      <UpdateBanner hidden={!!player || !!vodPlayer || !!picking} />
+      <UpdateBanner hidden={!!player || !!vodPlayer || !!multi || !!picking} />
       {vodPlayer && <VodPlayerScreen request={vodPlayer} onClose={() => { setVodPlayer(null); setProgressVersion((v) => v + 1); }} />}
       {picking && (
         <ProfilePicker profiles={profiles} current={profileId} onPick={(p) => void pickProfile(p)} onCancel={picking === 'settings' ? () => setPicking(null) : undefined} />
       )}
-      {player && <PlayerScreen list={player.list} startIndex={player.index} autoRecord={player.autoRecord} onClose={(last) => { setPlayer(null); setLiveFocus({ channel: last, n: Date.now() }); bump(); }} />}
+      {multi && (
+        <MultiScreen first={multi.first} list={multi.list} onClose={(keep) => {
+          const list = multi.list;
+          setMulti(null);
+          const i = list.findIndex((c) => c.key === keep.key);
+          setPlayer(i >= 0 ? { list, index: i } : { list: [keep], index: 0 });
+        }} />
+      )}
+      {player && <PlayerScreen list={player.list} startIndex={player.index} autoRecord={player.autoRecord}
+        onMulti={phone ? undefined : (c) => { const list = player.list; setPlayer(null); setMulti({ first: c, list }); }} onClose={(last) => { setPlayer(null); setLiveFocus({ channel: last, n: Date.now() }); bump(); }} />}
+      {sleepWarn && !asleep && (
+        <View style={styles.sleepWarn}>
+          <T weight="semibold" style={{ flex: 1 }}>T-Max se va a dormir en 1 minuto.</T>
+          <Button compact variant="primary" label="Seguir viendo" onPress={() => setSleep(0)} />
+        </View>
+      )}
+      {asleep && (
+        <View style={[StyleSheet.absoluteFill, styles.asleep]}>
+          <T color="#6C727C">T-Max se durmió.</T>
+          <Button label="Seguir viendo" onPress={() => setAsleep(false)} />
+        </View>
+      )}
       <PinHost />
     </SafeAreaProvider>
   );
@@ -216,4 +272,6 @@ const styles = StyleSheet.create({
   shellPhone: { flexDirection: 'column-reverse', padding: 8, gap: 8 },
   fill: { flex: 1 },
   hidden: { display: 'none' },
+  asleep: { backgroundColor: '#000', alignItems: 'center', justifyContent: 'center', gap: 16 },
+  sleepWarn: { position: 'absolute', top: 24, alignSelf: 'center', width: 420, maxWidth: '92%', flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 16, backgroundColor: colors.overlayPanel },
 });

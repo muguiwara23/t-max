@@ -17,11 +17,13 @@ import StreamInfo, { useStreamFacts } from '../ui/StreamInfo';
 import { useBack } from '../ui/back';
 import { useIsCompact } from '../ui/layout';
 
+import { FIT_LABEL, FITS, fitFor, mpvFitProps, setFit, type Fit } from '../data/fit';
 import { hhmm, type ProgrammeRow } from '../data/mapping';
+import { setSleep, sleepUntil } from '../data/sleep';
 import { markWatched, programmesFor, toggleFavorite, type ChannelItem } from '../data/queries';
 import { colors, radius } from '../theme';
 import Icon from '../ui/Icon';
-import { T } from '../ui/kit';
+import { Chip, T } from '../ui/kit';
 import Video, { type VideoHandle } from '../ui/Video';
 
 interface Props {
@@ -31,6 +33,8 @@ interface Props {
   onClose: (last: ChannelItem) => void;
   /** Empezar a grabar en cuanto abra (desde "Grabar" en la ficha de TV en vivo). */
   autoRecord?: { until: number | null } | null;
+  /** iPad: abrir la multivista con este canal (no se muestra en iPhone). */
+  onMulti?: (c: ChannelItem) => void;
 }
 
 function mmss(ms: number): string {
@@ -41,13 +45,14 @@ function mmss(ms: number): string {
   return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
 }
 
-export default function PlayerScreen({ list, startIndex, onClose, autoRecord }: Props) {
+export default function PlayerScreen({ list, startIndex, onClose, autoRecord, onMulti }: Props) {
   useKeepAwake();
   const compact = useIsCompact();
   const video = useRef<VideoHandle>(null);
   const [index, setIndex] = useState(startIndex);
   const [overlay, setOverlay] = useState(true);
-  const [panel, setPanel] = useState<'none' | 'channels' | 'audio' | 'subs'>('none');
+  const [panel, setPanel] = useState<'none' | 'channels' | 'audio' | 'subs' | 'more'>('none');
+  const [fitV, setFitV] = useState(0);
   const [state, setState] = useState<PlaybackState>('idle');
   const [tracks, setTracks] = useState<TrackInfo[]>([]);
   const [progs, setProgs] = useState<ProgrammeRow[]>([]);
@@ -285,6 +290,17 @@ export default function PlayerScreen({ list, startIndex, onClose, autoRecord }: 
     ]);
   };
 
+  const fit: Fit = fitFor(channel.key);
+  const chooseFit = async (f: Fit) => {
+    await setFit(channel.key, f).catch(() => {});
+    setFitV((x) => x + 1);
+    for (const [k, v] of mpvFitProps(f)) await setProp(k, v).catch(() => {});
+  };
+  const sleepLeft = () => {
+    const u = sleepUntil();
+    return u ? Math.max(1, Math.ceil((u - Date.now()) / 60000)) : 0;
+  };
+
   const audio = tracks.filter((t) => t.type === 'audio');
   const subs = tracks.filter((t) => t.type === 'sub');
   const label = (t: TrackInfo) => [t.title, t.lang, t.codec, t.channelCount ? `${t.channelCount}ch` : ''].filter(Boolean).join(' · ') || `Pista ${t.id}`;
@@ -351,6 +367,26 @@ export default function PlayerScreen({ list, startIndex, onClose, autoRecord }: 
             </View>
           )}
 
+          {panel === 'more' && (
+            <View style={[styles.tracks, compact && styles.tracksCompact]} key={fitV}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
+                <T kind="label" weight="bold" color={colors.textSecondary} style={{ flex: 1 }}>MÁS OPCIONES</T>
+                <Pressable accessibilityLabel="Cerrar" onPress={() => setPanel('none')} hitSlop={10}><Icon name="close" size={18} /></Pressable>
+              </View>
+              <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={{ gap: 8 }}>
+                <T kind="label" weight="semibold">Imagen de este canal</T>
+                <View style={styles.chips}>{FITS.map((f) => <Chip key={f} label={FIT_LABEL[f]} active={fit === f} onPress={() => void chooseFit(f)} />)}</View>
+                <T kind="label" weight="semibold">Dormir{sleepLeft() ? ` · faltan ${sleepLeft()} min` : ''}</T>
+                <View style={styles.chips}>{[0, 30, 60, 90, 120].map((m) => <Chip key={m} label={m ? `${m} min` : 'No'} active={m === 0 ? !sleepUntil() : false} onPress={() => { setSleep(m); setFitV((x) => x + 1); }} />)}</View>
+                {onMulti && !compact ? (
+                  <Pressable onPress={() => { void stopRec(); onMulti(channel); }} style={styles.trackRow}>
+                    <T weight="bold" color={colors.accent}>Multivista: ver este canal junto a otro</T>
+                  </Pressable>
+                ) : null}
+              </ScrollView>
+            </View>
+          )}
+
           {(panel === 'audio' || panel === 'subs') && (
             <View style={[styles.tracks, compact && styles.tracksCompact]}>
               <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
@@ -406,6 +442,7 @@ export default function PlayerScreen({ list, startIndex, onClose, autoRecord }: 
               <Ctl compact={compact} icon="list" label="Lista de canales" onPress={() => { setPanel((p) => (p === 'channels' ? 'none' : 'channels')); poke(); }} />
               {Platform.OS === 'android' && <Ctl compact={compact} icon="expand" label="Imagen en imagen" onPress={() => video.current?.pip()} />}
               <Ctl compact={compact} icon="dvr" label={rec ? 'Detener grabación' : 'Grabar'} active={!!rec} onPress={() => { if (rec) void stopRec(); else nowActions(); poke(); }} />
+              <Ctl compact={compact} icon="settings" label="Más opciones" onPress={() => { poke(); setPanel((p) => (p === 'more' ? 'none' : 'more')); }} />
             </View>
           </View>
         </>
@@ -414,7 +451,7 @@ export default function PlayerScreen({ list, startIndex, onClose, autoRecord }: 
   );
 }
 
-function Ctl({ compact, icon, label, onPress, big, active }: { compact?: boolean; icon: 'subtitles' | 'audio' | 'prev' | 'next' | 'list' | 'dvr' | 'expand'; label: string; onPress: () => void; big?: boolean; active?: boolean }) {
+function Ctl({ compact, icon, label, onPress, big, active }: { compact?: boolean; icon: 'subtitles' | 'audio' | 'prev' | 'next' | 'list' | 'dvr' | 'expand' | 'settings'; label: string; onPress: () => void; big?: boolean; active?: boolean }) {
   const s = compact ? (big ? 46 : 40) : big ? 60 : 52;
   return (
     <Pressable accessibilityLabel={label} onPress={onPress} style={[styles.ctl, { width: s, height: s, borderRadius: s / 2 }, active && { backgroundColor: colors.live }]}>
@@ -444,5 +481,6 @@ const styles = StyleSheet.create({
   tracksCompact: { top: 8, bottom: undefined, right: 8, maxHeight: '94%', padding: 12 },
   playBtnCompact: { width: 56, height: 56, borderRadius: 28 },
   bottomCompact: { paddingVertical: 10, paddingHorizontal: 16, gap: 8, left: 8, right: 8, bottom: 8 },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   playBtn: { width: 76, height: 76, borderRadius: 38, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
 });

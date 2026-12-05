@@ -10,7 +10,7 @@ Reproductor IPTV multiplataforma, local-first, para uso personal y familiar.
 
 | Orden | Plataforma | Cliente | Estado |
 |---|---|---|---|
-| 1 | iPhone / iPad (y Android celular) | React Native (TypeScript) + libmpv (MPVKit) | **v0.9** en [`clients/ios`](clients/ios) |
+| 1 | iPhone / iPad (y Android celular) | React Native (TypeScript) + libmpv (MPVKit) | **v1.0** en [`clients/ios`](clients/ios) |
 | 2 | Samsung Tizen | Web app TypeScript + AVPlay | Pendiente |
 | 2 | LG webOS | Web app TypeScript + HTML5 media | Pendiente |
 | 3 | Roku | BrightScript + SceneGraph | Pendiente |

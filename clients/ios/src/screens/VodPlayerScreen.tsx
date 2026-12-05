@@ -8,13 +8,16 @@ import { PanResponder, Platform, ScrollView, StyleSheet, View, type LayoutChange
 import Pressable from '../ui/Press';
 import { redact } from '@tmax/core';
 
+import { FIT_LABEL, FITS, fitFor, loadFits, mpvFitProps, setFit, type Fit } from '../data/fit';
+import { mpvLangProps } from '../data/playerPrefs';
 import { settingsFor, subPropsFor } from '../data/prefs';
+import { setSleep, sleepUntil } from '../data/sleep';
 import { resolveVod } from '../data/stalkerVod';
 import { saveProgress, userVodFor, type VodPlayItem, type VodPlayRequest } from '../data/vod';
 import { clock, resumeFrom } from '../data/vod-mapping';
 import { colors, radius } from '../theme';
 import Icon, { type IconName } from '../ui/Icon';
-import { Button, T } from '../ui/kit';
+import { Button, Chip, T } from '../ui/kit';
 import StreamInfo, { useStreamFacts } from '../ui/StreamInfo';
 import { useBack } from '../ui/back';
 import { useIsCompact } from '../ui/layout';
@@ -59,7 +62,11 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
   const [bufPct, setBufPct] = useState(100);
   const [error, setError] = useState<string | null>(null);
   const [overlay, setOverlay] = useState(true);
-  const [panel, setPanel] = useState<'none' | 'audio' | 'subs'>('none');
+  const [panel, setPanel] = useState<'none' | 'audio' | 'subs' | 'more'>('none');
+  const [fit, setFitState] = useState<Fit>('contain');
+  const [speed, setSpeedState] = useState(1);
+  // Siguiente episodio: cuenta regresiva al final (se puede cancelar para este episodio).
+  const [noAutoNext, setNoAutoNext] = useState<string | null>(null);
   const [tracks, setTracks] = useState<TrackInfo[]>([]);
   const [scrub, setScrub] = useState<number | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -72,6 +79,8 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
 
   const save = useCallback(async (ended = false) => {
     const { pos: p, dur: d, item: it } = live.current;
+    // Los programas pasados no se guardan en "Continuar viendo".
+    if (it.key.startsWith('cu:')) return;
     if (!ended && p < 5) return;
     live.current.lastSave = Date.now();
     await saveProgress({
@@ -112,6 +121,12 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
       const m = mpv.current;
       for (const [k, v] of VOD_MPV_OPTIONS) await m?.setPropertyString(k, v).catch(() => {});
       for (const [k, v] of await subPropsFor(item.sourceId).catch(() => [])) await m?.setPropertyString(k, v).catch(() => {});
+      // Idioma preferido del perfil y formato de imagen de películas/series.
+      for (const [k, v] of await mpvLangProps().catch(() => [])) await m?.setPropertyString(k, v).catch(() => {});
+      await loadFits().catch(() => {});
+      const f = fitFor('vod');
+      setFitState(f);
+      for (const [k, v] of mpvFitProps(f)) await m?.setPropertyString(k, v).catch(() => {});
       const ua = (await settingsFor(item.sourceId).catch(() => ({ userAgent: '' }))).userAgent;
       if (ua) await m?.setPropertyString('user-agent', ua).catch(() => {});
       const extra = Object.entries(r.headers ?? {}).filter(([k]) => k.toLowerCase() !== 'user-agent');
@@ -170,6 +185,21 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
     poke();
   };
 
+  const chooseFit = async (f: Fit) => {
+    setFitState(f);
+    await setFit('vod', f).catch(() => {});
+    for (const [k, v] of mpvFitProps(f)) await mpv.current?.setPropertyString(k, v).catch(() => {});
+  };
+  const chooseSpeed = (v: number) => {
+    setSpeedState(v);
+    void mpv.current?.setSpeed(v).catch(() => {});
+  };
+  const [, setSleepTick] = useState(0);
+  const sleepLeft = () => {
+    const u = sleepUntil();
+    return u ? Math.max(1, Math.ceil((u - Date.now()) / 60000)) : 0;
+  };
+
   const seekTo = (sec: number) => {
     const d = live.current.dur;
     const t = Math.max(0, d > 0 ? Math.min(d - 2, sec) : sec);
@@ -221,6 +251,8 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
   const shown = scrub ?? pos;
   const pct = dur > 0 ? (shown / dur) * 100 : 0;
   const busy = !error && (state === 'loading' || state === 'buffering' || state === 'idle');
+  const left = dur > 0 ? dur - pos : Infinity;
+  const countdown = next && noAutoNext !== item.key && state === 'playing' && left <= 20 ? Math.max(0, Math.ceil(left)) : null;
 
   return (
     <View style={styles.root}>
@@ -251,10 +283,11 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
         onEnd={({ nativeEvent }) => {
           if (nativeEvent.reason !== 'ended') return;
           void save(true).then(() => {
-            if (next) {
+            if (next && noAutoNext !== item.key) {
               setAttempt(0);
               setIndex((i) => i + 1);
-            } else onClose();
+            } else if (!next) onClose();
+            else setOverlay(true);
           });
         }}
         onError={({ nativeEvent }) => {
@@ -277,6 +310,17 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
         </View>
       )}
 
+      {countdown !== null && next && (
+        <View style={[styles.upNext, compact && { right: 8, bottom: 8 }, overlay && { bottom: compact ? 150 : 210 }]}>
+          <T kind="caption" color={colors.textSecondary}>Siguiente episodio en {countdown} s</T>
+          <T weight="bold" lines={1}>{next.subtitle ?? next.title}</T>
+          <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
+            <Button compact variant="primary" icon="skipNext" label="Ver ahora" onPress={() => void goNext()} />
+            <Button compact label="Cancelar" onPress={() => setNoAutoNext(item.key)} />
+          </View>
+        </View>
+      )}
+
       {overlay && (
         <>
           <View style={styles.topScrim} pointerEvents="none" />
@@ -289,6 +333,23 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
               <StreamInfo facts={{ ...facts, format: (item.ext && item.ext !== 'stk' && !/^https?:/i.test(item.ext) ? item.ext : null) ?? (item.localUrl ? item.localUrl.split('.').pop() : undefined) }} />
             </View>
           </View>
+
+          {panel === 'more' && (
+            <View style={[styles.tracks, compact && styles.tracksCompact]}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
+                <T kind="label" weight="bold" color={colors.textSecondary} style={{ flex: 1 }}>MÁS OPCIONES</T>
+                <Pressable accessibilityLabel="Cerrar" onPress={() => setPanel('none')} hitSlop={10}><Icon name="close" size={18} /></Pressable>
+              </View>
+              <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={{ gap: 8 }}>
+                <T kind="label" weight="semibold">Imagen</T>
+                <View style={styles.chips}>{FITS.map((f) => <Chip key={f} label={FIT_LABEL[f]} active={fit === f} onPress={() => void chooseFit(f)} />)}</View>
+                <T kind="label" weight="semibold">Velocidad</T>
+                <View style={styles.chips}>{[0.75, 1, 1.25, 1.5, 2].map((v) => <Chip key={v} label={`${v}×`} active={speed === v} onPress={() => chooseSpeed(v)} />)}</View>
+                <T kind="label" weight="semibold">Dormir{sleepLeft() ? ` · faltan ${sleepLeft()} min` : ''}</T>
+                <View style={styles.chips}>{[0, 30, 60, 90, 120].map((m) => <Chip key={m} label={m ? `${m} min` : 'No'} active={m === 0 ? !sleepUntil() : false} onPress={() => { setSleep(m); setSleepTick((x) => x + 1); }} />)}</View>
+              </ScrollView>
+            </View>
+          )}
 
           {(panel === 'audio' || panel === 'subs') && (
             <View style={[styles.tracks, compact && styles.tracksCompact]}>
@@ -331,6 +392,7 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
             <View style={styles.controls}>
               <Ctl compact={compact} icon="subtitles" label="Subtítulos" onPress={() => openTracks('subs')} />
               <Ctl compact={compact} icon="audio" label="Audio" onPress={() => openTracks('audio')} />
+              <Ctl compact={compact} icon="settings" label="Más opciones" onPress={() => { poke(); setPanel((p) => (p === 'more' ? 'none' : 'more')); }} />
               <View style={{ width: 16 }} />
               <Ctl compact={compact} icon="replay" label="Atrás 10 segundos" caption="10" big onPress={() => seekBy(-10)} />
               <Pressable accessibilityLabel={state === 'paused' ? 'Reproducir' : 'Pausa'} style={[styles.playBtn, compact && styles.playBtnCompact]}
@@ -394,5 +456,7 @@ const styles = StyleSheet.create({
   playBtnCompact: { width: 56, height: 56, borderRadius: 28 },
   bottomCompact: { paddingVertical: 10, paddingHorizontal: 16, gap: 8, left: 8, right: 8, bottom: 8 },
   playBtn: { width: 76, height: 76, borderRadius: 38, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  upNext: { position: 'absolute', zIndex: 30, elevation: 30, right: 24, bottom: 24, width: 300, maxWidth: '80%', borderRadius: radius.lg, backgroundColor: colors.overlayPanel, padding: 14, gap: 2 },
   nextBtn: { height: 52, paddingHorizontal: 16, borderRadius: radius.pill, backgroundColor: '#FFFFFF14', flexDirection: 'row', alignItems: 'center', gap: 10 },
 });

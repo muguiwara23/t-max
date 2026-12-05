@@ -186,5 +186,6 @@ export async function resolveVod(it: VodPlayItem): Promise<{ uri: string; header
   // Xtream / M3U: se manda el User-Agent propio de la lista, si tiene (algunos servidores lo exigen).
   const uri = await playUrl(it);
   const ua = (await settingsFor(it.sourceId).catch(() => null))?.userAgent;
-  return ua ? { uri, headers: { 'User-Agent': ua } } : { uri };
+  const headers = { ...(ua ? { 'User-Agent': ua } : {}), ...(it.headers ?? {}) };
+  return Object.keys(headers).length ? { uri, headers } : { uri };
 }

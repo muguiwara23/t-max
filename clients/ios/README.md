@@ -4,6 +4,18 @@ App React Native (Expo SDK 57) con reproducción por **libmpv** (`expo-mpv` / MP
 
 **Todo corre en el dispositivo:** fuentes, canales y guía en SQLite local; contraseñas y MAC en el Keychain. El iPad habla directo con las fuentes del usuario. No hay cuentas, servidores de T-Max ni telemetría.
 
+## v1.0 (Etapa 5A, parte 3: reproductor)
+
+- **Idioma preferido** de audio y subtítulos (Ajustes → Reproductor y subtítulos; es de cada perfil). mpv elige la pista al abrir cada video; en el reproductor se puede cambiar.
+- **Más opciones** (botón ⚙ en ambos reproductores): formato de imagen (Ajustar, Llenar, Estirar, **4:3**, 16:9; se recuerda por canal y uno para películas/series), **dormir** (30–120 min; aviso 1 minuto antes y pantalla en negro), velocidad en películas/series y **multivista** en iPad.
+- **Siguiente episodio** con cuenta regresiva de 20 s (Ver ahora / Cancelar).
+- **Programas pasados:** Xtream (canales con catch-up) y Stalker (experimental, lo que el portal tenga grabado) desde la guía o la búsqueda; se abren con barra de tiempo.
+- **Stalker sin guía XMLTV:** al elegir un canal se pide al portal lo que pasa ahora y después.
+- **Multivista (iPad):** dos canales lado a lado; se oye el del marco de color. Usa 2 conexiones del proveedor.
+- Las insignias de calidad (4K/HD, HDR, audio, formato) ya estaban en la línea de datos técnicos.
+- Misma lógica que T-Max TV (formato, dormir, programas pasados, guía corta de Stalker en la parte compartida).
+- Pendiente de probar en el iPhone/iPad.
+
 ## v0.9 (Etapa 5A, parte 2: perfiles y control parental)
 
 - **Perfiles:** cada persona con sus favoritos, recientes, avance de películas/series e idioma. «¿Quién está viendo?» al abrir, o entrar directo con el último perfil (si tiene PIN, igual lo pide). Ajustes → Perfiles y control parental.

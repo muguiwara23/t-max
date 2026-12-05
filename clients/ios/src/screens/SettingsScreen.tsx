@@ -7,6 +7,7 @@ import Pressable from '../ui/Press';
 import { SORT_LABEL } from '../data/channelSort';
 import { getSetting, setSetting } from '../data/db';
 import { getListView, setDefaultSort, setNumbering, type ListView } from '../data/listView';
+import { AUDIO_LABEL, SUB_LABEL, getLangs, setLangs, type AudioLang, type SubLang } from '../data/playerPrefs';
 import { deriveStalkerDeviceIds } from '@tmax/core';
 
 import { exportBackup, pickBackup, restoreBackup } from '../data/backup';
@@ -69,9 +70,15 @@ export default function SettingsScreen({ onDataChanged, startWithAdd, onPickProf
   const [editing, setEditing] = useState<Source | 'new' | null>(startWithAdd ? 'new' : null);
   const [format, setFormat] = useState('auto');
   const [listView, setListView] = useState<ListView | null>(null);
+  const [langs, setLangsState] = useState<{ audio: AudioLang; subs: SubLang } | null>(null);
   useEffect(() => {
     getListView().then(setListView).catch(() => {});
+    getLangs().then(setLangsState).catch(() => {});
   }, []);
+  const changeLangs = (v: { audio: AudioLang; subs: SubLang }) => {
+    setLangsState(v);
+    setLangs(v).catch(() => {});
+  };
   const [tuning, setTuning] = useState<Source | null>(null);
   const [subs, setSubs] = useState<SubStyle>(DEFAULT_SUB_STYLE);
   const [backupBusy, setBackupBusy] = useState<string | null>(null);
@@ -309,6 +316,25 @@ export default function SettingsScreen({ onDataChanged, startWithAdd, onPickProf
                 ))}
               </View>
               <T kind="caption" color={colors.textSecondary}>Cada fuente puede tener su propio formato en su botón de ajustes (⚙) en Fuentes.</T>
+              {langs && (
+                <>
+                  <View style={[styles.card, { flexWrap: 'wrap' }]}>
+                    <View style={{ flex: 1, minWidth: 200, gap: 3 }}>
+                      <T weight="bold">Idioma del audio</T>
+                      <T kind="caption" color={colors.textSecondary}>Si el video lo trae, se elige solo al abrirlo.</T>
+                    </View>
+                    {(['auto', 'es', 'en'] as const).map((v) => <Chip key={v} label={AUDIO_LABEL[v]} active={langs.audio === v} onPress={() => changeLangs({ ...langs, audio: v })} />)}
+                  </View>
+                  <View style={[styles.card, { flexWrap: 'wrap' }]}>
+                    <View style={{ flex: 1, minWidth: 200, gap: 3 }}>
+                      <T weight="bold">Subtítulos</T>
+                      <T kind="caption" color={colors.textSecondary}>«Los del video» muestra los que vengan marcados para verse.</T>
+                    </View>
+                    {(['off', 'auto', 'es', 'en'] as const).map((v) => <Chip key={v} label={SUB_LABEL[v]} active={langs.subs === v} onPress={() => changeLangs({ ...langs, subs: v })} />)}
+                  </View>
+                  <T kind="caption" color={colors.textSecondary}>El idioma es de cada perfil. Se aplica al abrir el siguiente video; dentro del reproductor puedes cambiar de pista.</T>
+                </>
+              )}
               <T kind="title" weight="bold" style={{ marginTop: 8 }}>Subtítulos</T>
               <View style={[styles.card, { flexDirection: 'column', alignItems: 'stretch' }]}>
                 <SubStyleEditor value={subs} onChange={(v) => { setSubs(v); setGlobalSubStyle(v).catch(() => {}); invalidatePlaybackCache(); }} />

@@ -291,8 +291,10 @@ export interface VodPlayItem {
   poster?: string | null;
   parentKey?: string | null;
   durationSec?: number | null;
-  /** Archivo en el iPad (grabaciones del DVR). */
+  /** Archivo en el iPad (grabaciones del DVR) o enlace ya resuelto (programas pasados). */
   localUrl?: string | null;
+  /** Cabeceras para ese enlace (p. ej. las del portal Stalker). */
+  headers?: Record<string, string> | null;
 }
 
 export interface VodPlayRequest {

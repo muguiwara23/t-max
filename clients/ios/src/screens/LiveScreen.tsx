@@ -8,6 +8,7 @@ import { scheduleRecording, scheduledKeys } from '../data/dvr';
 import { addReminder, reminderId, reminderKeys, removeReminder } from '../data/reminders';
 
 import { SORT_LABEL, sortChannels, type ChannelSort } from '../data/channelSort';
+import { canCatchup, catchupTarget } from '../data/catchup';
 import { getSetting, setSetting } from '../data/db';
 import { saveFavoriteOrder } from '../data/favorites';
 import { groupSort, loadGroupSorts, setGroupSort } from '../data/groupSort';
@@ -31,6 +32,8 @@ import {
 import { isLocked, setLocked, visibleChannels } from '../data/parental';
 import { currentProfile } from '../data/profiles';
 import { listSources, type Source } from '../data/sources';
+import { stalkerArchive, stalkerEpg } from '../data/stalkerEpg';
+import type { VodPlayRequest } from '../data/vod';
 import { isStale } from '../data/settings-model';
 import { refreshSource } from '../data/sync';
 import { colors, font, radius } from '../theme';
@@ -52,6 +55,8 @@ interface Props {
   focus?: { channel: ChannelItem; n: number } | null;
   /** Avisar a la app que cambiaron los datos (p. ej. tras actualizar listas desde el aviso). */
   onDataChanged?: () => void;
+  /** Ver un programa pasado (se abre en el reproductor de películas: con barra de tiempo). */
+  onPlayVod?: (r: VodPlayRequest) => void;
 }
 
 const HALF_HOUR = 30 * 60000;
@@ -65,7 +70,7 @@ function useClock(): number {
   return now;
 }
 
-export default function LiveScreen({ dataVersion, previewEnabled, onFullscreen, onOpenSettings, focus, onDataChanged }: Props) {
+export default function LiveScreen({ dataVersion, previewEnabled, onFullscreen, onOpenSettings, focus, onDataChanged, onPlayVod }: Props) {
   const now = useClock();
   const phone = useIsPhone();
   const compact = useIsCompact();
@@ -91,7 +96,23 @@ export default function LiveScreen({ dataVersion, previewEnabled, onFullscreen, 
   const [selected, setSelected] = useState<ChannelItem | null>(null);
   // iPad/tablet: ocultar la lista de canales para ver la vista previa más grande.
   const [listHidden, setListHidden] = useState(false);
-  const [programmes, setProgrammes] = useState<Map<string, ProgrammeRow[]>>(new Map());
+  const [dbProgrammes, setProgrammes] = useState<Map<string, ProgrammeRow[]>>(new Map());
+  // Portales Stalker sin guía XMLTV: la guía corta (y los programas pasados que guarde) se piden al portal.
+  const [stkProgs, setStkProgs] = useState<Map<string, ProgrammeRow[]>>(new Map());
+  const programmes = useMemo(() => {
+    if (stkProgs.size === 0) return dbProgrammes;
+    const m = new Map(dbProgrammes);
+    for (const [k, v] of stkProgs) if (!(m.get(k)?.length)) m.set(k, v);
+    return m;
+  }, [dbProgrammes, stkProgs]);
+  const loadStalkerGuide = async (c: ChannelItem) => {
+    if (c.source_type !== 'stalker' || dbProgrammes.get(c.key)?.length || stkProgs.has(c.key)) return;
+    const [short, past] = await Promise.all([stalkerEpg(c).catch(() => []), c.catchup_days > 0 ? stalkerArchive(c).catch(() => []) : Promise.resolve([])]);
+    const list = [...past];
+    for (const p of short) if (!list.some((x) => x.start === p.start)) list.push(p);
+    list.sort((a, b) => a.start - b.start);
+    setStkProgs((m) => new Map(m).set(c.key, list));
+  };
   const [guideStart, setGuideStart] = useState(() => Math.floor(Date.now() / HALF_HOUR) * HALF_HOUR - HALF_HOUR);
   const [guideSel, setGuideSel] = useState<{ key: string; start: number } | null>(null);
 
@@ -121,6 +142,7 @@ export default function LiveScreen({ dataVersion, previewEnabled, onFullscreen, 
     const remOn = marks.rem.has(reminderId(c.key, p.start));
     const recOn = marks.rec.has(`${c.key}@${p.start}`);
     Alert.alert(p.title, `${c.name} · ${hhmm(p.start)} – ${hhmm(p.end)}`, [
+      ...(onPlayVod && canCatchup(c, p) ? [{ text: 'Ver programa pasado', onPress: () => void watchPast(c, p) }] : []),
       ...(p.start > Date.now() || remOn ? [{ text: remOn ? 'Quitar de Mis programas' : 'Recordarme', onPress: () => void toggleReminder(c, p) }] : []),
       ...(p.end > Date.now() && !recOn ? [{ text: 'Grabar', onPress: () => (p.start <= Date.now() ? recordNow(c, p) : void recordProgramme(c, p)) }] : []),
       { text: 'Cerrar', style: 'cancel' as const },
@@ -237,6 +259,27 @@ export default function LiveScreen({ dataVersion, previewEnabled, onFullscreen, 
   );
 
   const sel = selected ? nowNext(selected.key) : { current: undefined, next: [] as ProgrammeRow[] };
+  useEffect(() => {
+    if (selected) void loadStalkerGuide(selected);
+  }, [selected?.key]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** Programa pasado: se pide el enlace al servidor y se abre con barra de tiempo. */
+  const watchPast = async (c: ChannelItem, p: ProgrammeRow) => {
+    try {
+      const t = await catchupTarget(c, p);
+      onPlayVod?.({
+        queue: [{
+          key: `cu:${c.key}@${p.start}`, kind: 'movie', sourceId: c.source_id, streamId: '', ext: t.format,
+          title: p.title, subtitle: `${c.name} · ${hhmm(p.start)} – ${hhmm(p.end)} · programa pasado`,
+          durationSec: Math.round((p.end - p.start) / 1000), localUrl: t.url, headers: t.headers ?? null,
+        }],
+        index: 0,
+        startAt: null,
+      });
+    } catch (e) {
+      Alert.alert('No se pudo abrir', e instanceof Error ? e.message : String(e));
+    }
+  };
   const empty = sources.length === 0 || (filter === null && allGroup !== null && allGroup.count === 0);
 
   useBack(previewEnabled && (ordering || listHidden || !!group || !!query || mode === 'guide'), () => {
@@ -349,6 +392,9 @@ export default function LiveScreen({ dataVersion, previewEnabled, onFullscreen, 
                   <View style={{ flex: 1 }} />
                   <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
                     <Button variant="primary" icon="play" label="Ver canal" onPress={() => openFull(guideSelected.c)} />
+                    {guideSelected.p && onPlayVod && canCatchup(guideSelected.c, guideSelected.p, now) && (
+                      <Button icon="replay" label="Ver programa pasado" onPress={() => void watchPast(guideSelected.c, guideSelected.p!)} />
+                    )}
                     {guideSelected.p && (guideSelected.p.start > now || marks.rem.has(reminderId(guideSelected.c.key, guideSelected.p.start))) && (
                       <Button icon="bell" label={marks.rem.has(reminderId(guideSelected.c.key, guideSelected.p.start)) ? 'En Mis programas' : 'Recordarme'}
                         onPress={() => void toggleReminder(guideSelected.c, guideSelected.p!)} />
@@ -379,6 +425,7 @@ export default function LiveScreen({ dataVersion, previewEnabled, onFullscreen, 
                 else programmeActions(c, p);
                 return;
               }
+              void loadStalkerGuide(c);
               setGuideSel(p ? { key: c.key, start: p.start } : { key: c.key, start: -1 });
               if (!p || (p.start <= now && p.end > now)) setSelected(c);
             }}
