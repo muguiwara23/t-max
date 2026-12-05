@@ -4,7 +4,9 @@ import { Alert, Keyboard, KeyboardAvoidingView, Linking, Modal, Platform, Scroll
 
 import Pressable from '../ui/Press';
 
+import { SORT_LABEL } from '../data/channelSort';
 import { getSetting, setSetting } from '../data/db';
+import { getListView, setDefaultSort, setNumbering, type ListView } from '../data/listView';
 import { deriveStalkerDeviceIds } from '@tmax/core';
 
 import { exportBackup, pickBackup, restoreBackup } from '../data/backup';
@@ -33,9 +35,10 @@ import { APP_VERSION } from '../version';
 
 
 
-type Cat = 'sources' | 'player' | 'backup' | 'updates' | 'diag' | 'about';
+type Cat = 'sources' | 'channels' | 'player' | 'backup' | 'updates' | 'diag' | 'about';
 const CATS: { id: Cat | 'soon'; name: string }[] = [
   { id: 'sources', name: 'Fuentes' },
+  { id: 'channels', name: 'Canales' },
   { id: 'player', name: 'Reproductor y subtítulos' },
   { id: 'backup', name: 'Respaldo' },
   { id: 'updates', name: 'Actualizaciones' },
@@ -64,6 +67,10 @@ export default function SettingsScreen({ onDataChanged, startWithAdd }: { onData
   const [busy, setBusy] = useState<Record<string, string>>({});
   const [editing, setEditing] = useState<Source | 'new' | null>(startWithAdd ? 'new' : null);
   const [format, setFormat] = useState('auto');
+  const [listView, setListView] = useState<ListView | null>(null);
+  useEffect(() => {
+    getListView().then(setListView).catch(() => {});
+  }, []);
   const [tuning, setTuning] = useState<Source | null>(null);
   const [subs, setSubs] = useState<SubStyle>(DEFAULT_SUB_STYLE);
   const [backupBusy, setBackupBusy] = useState<string | null>(null);
@@ -259,6 +266,30 @@ export default function SettingsScreen({ onDataChanged, startWithAdd }: { onData
               <T kind="caption" color={colors.textSecondary}>
                 Las contraseñas y MAC se guardan cifradas en el Keychain de este iPad. T-Max no tiene servidores ni cuentas: el iPad habla directo con tus fuentes.
               </T>
+            </>
+          )}
+
+          {cat === 'channels' && listView && (
+            <>
+              <T kind="title" weight="bold">Canales</T>
+              <View style={styles.card}>
+                <View style={{ flex: 1, gap: 3 }}>
+                  <T weight="bold">Numeración</T>
+                  <T kind="caption" color={colors.textSecondary}>«Por grupo» empieza cada grupo en 1. «De la lista» muestra el número que manda tu proveedor.</T>
+                </View>
+                <Chip label="Por grupo" active={listView.numbering === 'group'} onPress={async () => { await setNumbering('group'); setListView({ ...listView, numbering: 'group' }); onDataChanged(); }} />
+                <Chip label="De la lista" active={listView.numbering === 'list'} onPress={async () => { await setNumbering('list'); setListView({ ...listView, numbering: 'list' }); onDataChanged(); }} />
+              </View>
+              <View style={[styles.card, { flexWrap: 'wrap' }]}>
+                <View style={{ flex: 1, minWidth: 220, gap: 3 }}>
+                  <T weight="bold">Orden de los canales</T>
+                  <T kind="caption" color={colors.textSecondary}>Para todos los grupos. Cada grupo puede tener el suyo con su botón «Orden».</T>
+                </View>
+                {(['list', 'number', 'name', 'manual'] as const).map((v) => (
+                  <Chip key={v} label={SORT_LABEL[v]} active={listView.sort === v} onPress={async () => { await setDefaultSort(v); setListView({ ...listView, sort: v }); onDataChanged(); }} />
+                ))}
+              </View>
+              <T kind="caption" color={colors.textSecondary}>«Orden de la lista» respeta el orden de tu proveedor (en Dispatcharr, el mismo que ves ahí). Si cambió algo, actualiza la fuente una vez.</T>
             </>
           )}
 

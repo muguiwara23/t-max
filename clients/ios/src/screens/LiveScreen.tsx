@@ -7,11 +7,19 @@ import Pressable from '../ui/Press';
 import { scheduleRecording, scheduledKeys } from '../data/dvr';
 import { addReminder, reminderId, reminderKeys, removeReminder } from '../data/reminders';
 
+import { SORT_LABEL, sortChannels, type ChannelSort } from '../data/channelSort';
 import { getSetting, setSetting } from '../data/db';
-import { hhmm, type ProgrammeRow } from '../data/mapping';
+import { saveFavoriteOrder } from '../data/favorites';
+import { groupSort, loadGroupSorts, setGroupSort } from '../data/groupSort';
+import { searchGuide, type GuideHit } from '../data/guideSearch';
+import { getListView, type ListView } from '../data/listView';
+import { hhmm, moveItem, type ProgrammeRow } from '../data/mapping';
 import {
   ALL,
+  FAVORITES,
+  RECENTS,
   channelsIn,
+  saveChannelOrder,
   listGroups,
   programmesFor,
   searchChannels,
@@ -25,7 +33,7 @@ import { isStale } from '../data/settings-model';
 import { refreshSource } from '../data/sync';
 import { colors, font, radius } from '../theme';
 import Icon from '../ui/Icon';
-import { Button, T } from '../ui/kit';
+import { Button, Chip, T } from '../ui/kit';
 import Video from '../ui/Video';
 import { useBack } from '../ui/back';
 import { useIsCompact, useIsPhone } from '../ui/layout';
@@ -66,9 +74,17 @@ export default function LiveScreen({ dataVersion, previewEnabled, onFullscreen, 
   const [staleBusy, setStaleBusy] = useState(false);
   const [allGroup, setAllGroup] = useState<GroupItem | null>(null);
   const [group, setGroup] = useState<GroupItem | null>(null);
-  const [channels, setChannels] = useState<ChannelItem[]>([]);
+  const [rawChannels, setRawChannels] = useState<ChannelItem[]>([]);
+  const [view, setView] = useState<ListView | null>(null);
+  // Cambia cuando se elige otro orden para el grupo (fuerza a reordenar).
+  const [sortV, setSortV] = useState(0);
+  // Modo para elegir el orden del grupo y mover canales a mano.
+  const [ordering, setOrdering] = useState(false);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<ChannelItem[] | null>(null);
+  // Programas de la guía que coinciden con la búsqueda ("¿a qué hora pasan…?").
+  const [hits, setHits] = useState<GuideHit[]>([]);
+  const [showHits, setShowHits] = useState(false);
   const [selected, setSelected] = useState<ChannelItem | null>(null);
   // iPad/tablet: ocultar la lista de canales para ver la vista previa más grande.
   const [listHidden, setListHidden] = useState(false);
@@ -136,14 +152,54 @@ export default function LiveScreen({ dataVersion, previewEnabled, onFullscreen, 
   };
 
   useEffect(() => {
+    getListView().then(setView).catch(() => {});
+    loadGroupSorts().then(() => setSortV((v) => v + 1)).catch(() => {});
+  }, [dataVersion]);
+
+  useEffect(() => {
+    setOrdering(false);
     if (!group) return;
-    channelsIn(group.id, filter).then(setChannels).catch(() => setChannels([]));
+    channelsIn(group.id, filter).then(setRawChannels).catch(() => setRawChannels([]));
   }, [group, filter, dataVersion, localVersion]);
+
+  /** Orden de este grupo: Favoritos y Recientes tienen el suyo; los demás, el propio o el de Ajustes. */
+  const special = group?.id === FAVORITES || group?.id === RECENTS;
+  const sortOf = (id: string | undefined): ChannelSort => groupSort(id) ?? view?.sort ?? 'list';
+  const channels = useMemo(() => {
+    const list = special ? rawChannels : sortChannels(rawChannels, sortOf(group?.id));
+    // Numeración por grupo: cada grupo empieza en 1 (como en la TV).
+    return view?.numbering === 'list' ? list : list.map((c, i) => ({ ...c, number: i + 1 }));
+  }, [rawChannels, group?.id, view, sortV]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const chooseSort = async (v: ChannelSort | undefined) => {
+    if (!group) return;
+    if (v === 'manual' && sortOf(group.id) !== 'manual') {
+      // Al pasar a manual se parte del orden que se ve ahora.
+      await saveChannelOrder(channels.map((c) => c.key)).catch(() => {});
+      await channelsIn(group.id, filter).then(setRawChannels).catch(() => {});
+    }
+    await setGroupSort(group.id, v);
+    setSortV((x) => x + 1);
+  };
+
+  const move = async (index: number, dir: -1 | 1) => {
+    const list = moveItem(channels, index, dir);
+    const keys = list.map((c) => c.key);
+    if (group?.id === FAVORITES) await saveFavoriteOrder(keys);
+    else await saveChannelOrder(keys);
+    setRawChannels(rawChannels.map((c) => ({ ...c, manual_sort: keys.indexOf(c.key) })).sort((a, b) => keys.indexOf(a.key) - keys.indexOf(b.key)));
+  };
 
   useEffect(() => {
     const t = setTimeout(() => {
-      if (query.trim()) searchChannels(query, filter).then(setResults).catch(() => setResults([]));
-      else setResults(null);
+      if (query.trim()) {
+        searchChannels(query, filter).then(setResults).catch(() => setResults([]));
+        searchGuide(query).then(setHits).catch(() => setHits([]));
+      } else {
+        setResults(null);
+        setHits([]);
+        setShowHits(false);
+      }
     }, 250);
     return () => clearTimeout(t);
   }, [query, filter]);
@@ -174,8 +230,9 @@ export default function LiveScreen({ dataVersion, previewEnabled, onFullscreen, 
   const sel = selected ? nowNext(selected.key) : { current: undefined, next: [] as ProgrammeRow[] };
   const empty = sources.length === 0 || (filter === null && allGroup !== null && allGroup.count === 0);
 
-  useBack(previewEnabled && (listHidden || !!group || !!query || mode === 'guide'), () => {
-    if (listHidden) setListHidden(false);
+  useBack(previewEnabled && (ordering || listHidden || !!group || !!query || mode === 'guide'), () => {
+    if (ordering) setOrdering(false);
+    else if (listHidden) setListHidden(false);
     else if (query) setQuery('');
     else if (mode === 'guide') setMode('list');
     else setGroup(null);
@@ -234,7 +291,7 @@ export default function LiveScreen({ dataVersion, previewEnabled, onFullscreen, 
         <View style={{ flex: 1 }} />
         <View style={[styles.search, (phone || compact) && { width: undefined, flex: 2 }, compact && { height: 36 }]}>
           <Icon name="search" size={18} color={colors.textSecondary} />
-          <TextInput value={query} onChangeText={setQuery} placeholder="Buscar canal o número" placeholderTextColor={colors.textTertiary}
+          <TextInput value={query} onChangeText={setQuery} placeholder="Buscar canal, número o programa" placeholderTextColor={colors.textTertiary}
             autoCapitalize="none" autoCorrect={false} style={styles.searchInput} />
         </View>
         {!phone && !compact && <T kind="title" weight="semibold" style={{ fontVariant: ['tabular-nums'] }}>{hhmm(now)}</T>}
@@ -323,17 +380,80 @@ export default function LiveScreen({ dataVersion, previewEnabled, onFullscreen, 
           <View style={[styles.panel, styles.listCol, (phone || compact) && { width: undefined, flex: 1 }, listHidden && !phone && !compact && { display: 'none' }]}>
             {results ? (
               <>
-                <View style={styles.listHead}><T kind="title" weight="bold">Resultados</T><T kind="label" color={colors.textSecondary}>{results.length}</T></View>
-                <ChannelList channels={results} selectedKey={selected?.key} nowNext={nowNext} onPick={compact ? openFull : setSelected} onLong={openFull} />
+                <View style={styles.listHead}>
+                  <Chip label={`Canales  ${results.length}`} active={!showHits} onPress={() => setShowHits(false)} />
+                  <Chip label={`En la guía  ${hits.length}`} active={showHits} onPress={() => setShowHits(true)} />
+                </View>
+                {showHits ? (
+                  <FlatList
+                    data={hits}
+                    keyExtractor={(h) => `${h.ch.key}@${h.p.start}`}
+                    ListEmptyComponent={<T color={colors.textSecondary} style={{ padding: 12 }}>{query.trim().length < 3 ? 'Escribe al menos 3 letras.' : 'Ningún programa de la guía coincide.'}</T>}
+                    renderItem={({ item: h }) => {
+                      const live = h.p.start <= now && h.p.end > now;
+                      return (
+                        <Pressable onPress={() => (live ? openFull(h.ch) : programmeActions(h.ch, h.p))} style={styles.hitRow}>
+                          <View style={{ width: 64 }}>
+                            <T kind="label" weight="bold" color={live ? colors.accent : colors.text}>{live ? 'AHORA' : hhmm(h.p.start)}</T>
+                            <T kind="caption" color={colors.textSecondary}>{dayLabel(h.p.start, now)}</T>
+                          </View>
+                          <View style={{ flex: 1, gap: 2 }}>
+                            <T weight="semibold" lines={1}>{h.p.title}</T>
+                            <T kind="caption" color={colors.textSecondary} lines={1}>{h.ch.name}</T>
+                          </View>
+                          {marks.rem.has(reminderId(h.ch.key, h.p.start)) ? <Icon name="bell" size={14} color={colors.accent} /> : null}
+                        </Pressable>
+                      );
+                    }}
+                  />
+                ) : (
+                  <ChannelList channels={results} selectedKey={selected?.key} nowNext={nowNext} onPick={compact ? openFull : setSelected} onLong={openFull} />
+                )}
               </>
             ) : group ? (
               <>
                 <View style={styles.listHead}>
                   <Button compact icon="back" label="Grupos" onPress={() => setGroup(null)} />
                   <T kind="title" weight="bold" lines={1} style={{ flex: 1, marginLeft: 8 }}>{group.name}</T>
-                  <T kind="label" color={colors.textSecondary}>{channels.length}</T>
+                  {group.id === RECENTS ? (
+                    <T kind="label" color={colors.textSecondary}>{channels.length}</T>
+                  ) : ordering ? (
+                    <Button compact variant="primary" label="Listo" onPress={() => setOrdering(false)} />
+                  ) : (
+                    <Button compact icon="list" label="Orden" onPress={() => setOrdering(true)} />
+                  )}
                 </View>
-                <ChannelList channels={channels} selectedKey={selected?.key} nowNext={nowNext} onPick={compact ? openFull : setSelected} onLong={openFull} />
+                {ordering && !special && (
+                  <View style={styles.modes}>
+                    <Chip label={`Como Ajustes (${SORT_LABEL[view?.sort ?? 'list'].toLowerCase()})`} active={!groupSort(group.id)} onPress={() => void chooseSort(undefined)} />
+                    {(['list', 'number', 'name', 'manual'] as const).map((v) => (
+                      <Chip key={v} label={SORT_LABEL[v]} active={groupSort(group.id) === v} onPress={() => void chooseSort(v)} />
+                    ))}
+                  </View>
+                )}
+                {ordering && (special || sortOf(group.id) === 'manual') ? (
+                  <FlatList
+                    data={channels}
+                    keyExtractor={(c) => c.key}
+                    renderItem={({ item, index }) => (
+                      <View style={styles.editRow}>
+                        <T kind="label" color={colors.textSecondary} style={styles.chNum}>{item.number ?? ''}</T>
+                        <T weight="semibold" lines={1} style={{ flex: 1 }}>{item.name}</T>
+                        <Pressable accessibilityLabel="Subir" disabled={index === 0} style={[styles.arrow, index === 0 && { opacity: 0.3 }]} onPress={() => void move(index, -1)}>
+                          <View style={{ transform: [{ rotate: '180deg' }] }}><Icon name="chevronDown" size={20} /></View>
+                        </Pressable>
+                        <Pressable accessibilityLabel="Bajar" disabled={index === channels.length - 1} style={[styles.arrow, index === channels.length - 1 && { opacity: 0.3 }]} onPress={() => void move(index, 1)}>
+                          <Icon name="chevronDown" size={20} />
+                        </Pressable>
+                      </View>
+                    )}
+                  />
+                ) : (
+                  <>
+                    {ordering && <T kind="caption" color={colors.textSecondary} style={{ marginHorizontal: 8, marginBottom: 6 }}>Elige «Manual» para mover los canales a mano. Solo cambia este grupo.</T>}
+                    <ChannelList channels={channels} selectedKey={selected?.key} nowNext={nowNext} onPick={compact ? openFull : setSelected} onLong={openFull} />
+                  </>
+                )}
               </>
             ) : (
               <GroupsList filter={filter} dataVersion={dataVersion + localVersion} onOpen={setGroup} onChanged={() => setLocalVersion((v) => v + 1)} />
@@ -457,6 +577,16 @@ function ChannelList({ channels, selectedKey, nowNext, onPick, onLong }: {
   );
 }
 
+/** "hoy", "mañana" o el día de la semana. */
+function dayLabel(t: number, now: number): string {
+  const d = new Date(t);
+  const today = new Date(now);
+  const days = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() - new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime()) / 86400000);
+  if (days === 0) return 'hoy';
+  if (days === 1) return 'mañana';
+  return ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'][d.getDay()]!;
+}
+
 function staleAge(last: number | null, now: number): string {
   if (!last) return 'tiempo';
   const d = Math.floor((now - last) / 86400000);
@@ -476,6 +606,10 @@ const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 },
   listCol: { width: 380, paddingVertical: 10, paddingHorizontal: 8 },
   listHead: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6, paddingBottom: 10, gap: 6 },
+  hitRow: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 8, borderRadius: radius.md },
+  modes: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingHorizontal: 6, paddingBottom: 8 },
+  editRow: { height: 52, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 6 },
+  arrow: { width: 40, height: 40, borderRadius: 20, backgroundColor: colors.hover, alignItems: 'center', justifyContent: 'center' },
   sectionLabel: { marginTop: 10, marginBottom: 4, marginLeft: 12, letterSpacing: 0.6 },
   groupRow: { height: 52, borderRadius: radius.md, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 10 },
   chRow: { height: 66, marginBottom: 2, borderRadius: radius.md, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 12 },

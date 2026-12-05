@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { Image, ScrollView, StyleSheet, View } from 'react-native';
 
 import { humanError } from '../data/sync';
+import { stalkerInfo, stalkerMovieStream } from '../data/stalkerVod';
 import { movieDetail, setWatched, toggleVodFavorite, userVodFor, type UserVod, type VodItem, type VodPlayRequest } from '../data/vod';
 import { clock, humanDuration, resumeFrom } from '../data/vod-mapping';
 import { colors, radius } from '../theme';
@@ -29,6 +30,16 @@ export default function MovieDetailView({ item, dataVersion, onBack, onPlay }: P
 
   useEffect(() => {
     setErr(null);
+    const stk = stalkerInfo(item);
+    if (stk) {
+      // Stalker: la ficha viene con el catálogo; no hay que pedir nada más.
+      setD({
+        sourceItemId: item.source_item_id, title: item.title, poster: item.poster, categoryId: item.category_id, rating: item.rating, year: item.year,
+        containerExtension: null, tmdbId: null, synopsis: stk.description, durationSec: stk.durationMin ? stk.durationMin * 60 : null,
+        genres: [], cast: stk.actors ? stk.actors.split(/\s*,\s*/).filter(Boolean) : [], director: stk.director, backdrop: null,
+      });
+      return;
+    }
     movieDetail(item).then(setD).catch((e) => setErr(humanError(e)));
   }, [item.key]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -51,8 +62,9 @@ export default function MovieDetailView({ item, dataVersion, onBack, onPlay }: P
   const play = (from: number | null) =>
     onPlay({
       queue: [{
-        key: item.key, kind: 'movie', sourceId: item.source_id, streamId: item.source_item_id,
-        ext: d?.containerExtension ?? item.ext, title, subtitle: [d?.year ?? item.year, humanDuration(durationSec)].filter(Boolean).join(' · ') || null,
+        key: item.key, kind: 'movie', sourceId: item.source_id,
+        ...(stalkerInfo(item) ? stalkerMovieStream(item) : { streamId: item.source_item_id, ext: d?.containerExtension ?? item.ext }),
+        title, subtitle: [d?.year ?? item.year, humanDuration(durationSec)].filter(Boolean).join(' · ') || null,
         poster, durationSec,
       }],
       index: 0,

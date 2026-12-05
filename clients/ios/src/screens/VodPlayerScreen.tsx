@@ -9,7 +9,8 @@ import Pressable from '../ui/Press';
 import { redact } from '@tmax/core';
 
 import { settingsFor, subPropsFor } from '../data/prefs';
-import { playUrl, saveProgress, userVodFor, type VodPlayItem, type VodPlayRequest } from '../data/vod';
+import { resolveVod } from '../data/stalkerVod';
+import { saveProgress, userVodFor, type VodPlayItem, type VodPlayRequest } from '../data/vod';
 import { clock, resumeFrom } from '../data/vod-mapping';
 import { colors, radius } from '../theme';
 import Icon, { type IconName } from '../ui/Icon';
@@ -97,7 +98,9 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
     live.current.pos = 0;
     live.current.dur = 0;
     (async () => {
-      const u = await playUrl(item);
+      // Stalker pide el enlace al portal en el momento (con sus cabeceras); Xtream y M3U son directos.
+      const r = await resolveVod(item);
+      const u = r.uri;
       let from: number | undefined = undefined;
       if (index === request.index && attempt === 0) from = request.startAt ?? undefined;
       else if (attempt > 0) from = live.current.pos > 5 ? live.current.pos : start;
@@ -111,6 +114,11 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
       for (const [k, v] of await subPropsFor(item.sourceId).catch(() => [])) await m?.setPropertyString(k, v).catch(() => {});
       const ua = (await settingsFor(item.sourceId).catch(() => ({ userAgent: '' }))).userAgent;
       if (ua) await m?.setPropertyString('user-agent', ua).catch(() => {});
+      const extra = Object.entries(r.headers ?? {}).filter(([k]) => k.toLowerCase() !== 'user-agent');
+      const hua = Object.entries(r.headers ?? {}).find(([k]) => k.toLowerCase() === 'user-agent')?.[1];
+      if (hua) await m?.setPropertyString('user-agent', hua).catch(() => {});
+      // mpv separa las cabeceras con comas: las comas dentro de un valor se escapan.
+      await m?.setPropertyString('http-header-fields', extra.map(([k, v]) => `${k}: ${v.replace(/,/g, '\\,')}`).join(',')).catch(() => {});
       setStart(from);
       setUrl(u);
     })().catch((e) => alive && setError(redact(e instanceof Error ? e.message : String(e))));
@@ -278,7 +286,7 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
             <View style={{ flex: 1, marginLeft: 12 }}>
               <T kind="title" weight="bold" lines={1}>{item.title}</T>
               {item.subtitle ? <T kind="label" color={colors.textSecondary} lines={1}>{item.subtitle}</T> : null}
-              <StreamInfo facts={{ ...facts, format: (item.ext && !/^https?:/i.test(item.ext) ? item.ext : null) ?? (item.localUrl ? item.localUrl.split('.').pop() : undefined) }} />
+              <StreamInfo facts={{ ...facts, format: (item.ext && item.ext !== 'stk' && !/^https?:/i.test(item.ext) ? item.ext : null) ?? (item.localUrl ? item.localUrl.split('.').pop() : undefined) }} />
             </View>
           </View>
 

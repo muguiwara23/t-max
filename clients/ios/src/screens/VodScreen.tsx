@@ -25,6 +25,7 @@ import {
   type VodPlayRequest,
 } from '../data/vod';
 import { clock, type VodKind } from '../data/vod-mapping';
+import { isStalkerItem, rememberStalkerItem, stalkerCategories, stalkerItems, stalkerSearch, stalkerVodSources } from '../data/stalkerVod';
 import { colors, font, radius } from '../theme';
 import Icon from '../ui/Icon';
 import Poster, { TONES } from '../ui/Poster';
@@ -75,10 +76,17 @@ export default function VodScreen({ kind, dataVersion, progressVersion, onPlay, 
   const [width, setWidth] = useState(0);
   const [localVersion, setLocalVersion] = useState(0);
   const loading = useRef(false);
+  // Portales Stalker: su catálogo no se descarga; categorías y páginas se piden al portal.
+  const [stkIds, setStkIds] = useState<Set<string>>(new Set());
+  const [page, setPage] = useState(1);
+  const [stkErr, setStkErr] = useState<string | null>(null);
+  const isStk = !!filter && stkIds.has(filter);
 
   useEffect(() => {
     (async () => {
-      const list = await vodSources(kind);
+      const stk = await stalkerVodSources().catch(() => [] as Source[]);
+      setStkIds(new Set(stk.map((x) => x.id)));
+      const list = [...(await vodSources(kind)).filter((x) => x.type !== 'stalker'), ...stk];
       setSources(list);
       const saved = await getSetting(settingKey);
       if (list.length === 1) setFilterState(list[0]!.id);
@@ -94,7 +102,15 @@ export default function VodScreen({ kind, dataVersion, progressVersion, onPlay, 
 
   useEffect(() => {
     if (!sources) return;
-    listVodCategories(kind, filter).then(setCats).catch(() => setCats([]));
+    if (isStk) {
+      stalkerCategories(filter!, kind)
+        .then((c) => {
+          setCats(c);
+          // Stalker no tiene "Todas": se abre la primera categoría.
+          setCat((v) => (v === VOD_ALL && c[0] ? c[0].id : v));
+        })
+        .catch(() => setCats([]));
+    } else listVodCategories(kind, filter).then(setCats).catch(() => setCats([]));
     continueWatching(kind, filter).then(setCont).catch(() => setCont([]));
   }, [sources, filter, dataVersion, progressVersion, localVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -102,6 +118,26 @@ export default function VodScreen({ kind, dataVersion, progressVersion, onPlay, 
   useEffect(() => {
     if (!sources) return;
     let alive = true;
+    setStkErr(null);
+    setPage(1);
+    if (isStk && cat !== VOD_FAV) {
+      setItems([]);
+      if (cat === VOD_ALL) return;
+      stalkerItems(cat, 1)
+        .then((r) => {
+          if (!alive) return;
+          setItems(r.items);
+          setHasMore(r.more);
+        })
+        .catch((e: unknown) => {
+          if (!alive) return;
+          setItems([]);
+          setStkErr(e instanceof Error ? e.message : String(e));
+        });
+      return () => {
+        alive = false;
+      };
+    }
     listVodItems(kind, filter, cat, PAGE, 0)
       .then((r) => {
         if (!alive) return;
@@ -131,21 +167,40 @@ export default function VodScreen({ kind, dataVersion, progressVersion, onPlay, 
     if (!hasMore || loading.current || results) return;
     loading.current = true;
     try {
+      if (isStk && cat !== VOD_FAV) {
+        const r = await stalkerItems(cat, page + 1);
+        setPage(page + 1);
+        setItems((prev) => [...prev, ...r.items.filter((x) => !prev.some((p) => p.key === x.key))]);
+        setHasMore(r.more);
+        return;
+      }
       const r = await listVodItems(kind, filter, cat, PAGE, items.length);
       setItems((prev) => [...prev, ...r]);
       setHasMore(r.length === PAGE);
     } finally {
       loading.current = false;
     }
-  }, [hasMore, results, kind, filter, cat, items.length]);
+  }, [hasMore, results, kind, filter, cat, items.length, isStk, page]);
 
   useEffect(() => {
     const t = setTimeout(() => {
-      if (query.trim().length >= 2) searchVod(kind, filter, query).then(setResults).catch(() => setResults([]));
-      else setResults(null);
-    }, 250);
+      const q = query.trim();
+      if (q.length < 2) {
+        setResults(null);
+        return;
+      }
+      (async () => {
+        const local = isStk ? [] : await searchVod(kind, filter, q).catch(() => []);
+        setResults(local);
+        // Después, el catálogo de los portales Stalker (también títulos que nunca se han abierto).
+        if (q.length < 3 || stkIds.size === 0 || (filter && !isStk)) return;
+        const skip = new Set([...stkIds].filter((id) => filter && id !== filter));
+        const more = await stalkerSearch(q, kind, skip).catch(() => []);
+        setResults((r) => (r ? [...r, ...more.filter((x) => !r.some((o) => o.key === x.key))] : r));
+      })();
+    }, isStk ? 500 : 250);
     return () => clearTimeout(t);
-  }, [query, filter, kind]);
+  }, [query, filter, kind, isStk, stkIds]);
 
   const openContinue = async (u: UserVod) => {
     const it = await getVodItem(kind === 'movie' ? u.key : (u.parent_key ?? ''));
@@ -165,6 +220,12 @@ export default function VodScreen({ kind, dataVersion, progressVersion, onPlay, 
         },
       },
     ]);
+  };
+
+  /** Abrir la ficha. Un título de Stalker se guarda para que aparezca en Continuar viendo y Favoritos. */
+  const open = (it: VodItem) => {
+    if (isStalkerItem(it)) void rememberStalkerItem(it).catch(() => {});
+    setDetail(it);
   };
 
   useBack(!!detail, () => back());
@@ -197,7 +258,7 @@ export default function VodScreen({ kind, dataVersion, progressVersion, onPlay, 
           <Icon name={kind === 'movie' ? 'movies' : 'series'} size={44} color={colors.textTertiary} />
           <T kind="title" weight="bold" style={{ marginTop: 12 }}>Aún no hay {kind === 'movie' ? 'películas' : 'series'}</T>
           <T color={colors.textSecondary} style={{ marginTop: 6, marginBottom: 16, textAlign: 'center', maxWidth: 520 }}>
-            Se descargan al actualizar una fuente Xtream que las tenga. Las listas M3U y los portales Stalker aún no traen {kind === 'movie' ? 'películas' : 'series'} en esta versión.
+            Aparecen al actualizar una fuente Xtream o una lista M3U que las tenga. Los portales Stalker se consultan al momento.
           </T>
           <Button variant="primary" icon="refresh" label="Ir a Ajustes → Fuentes" onPress={onOpenSettings} />
         </View>
@@ -219,10 +280,10 @@ export default function VodScreen({ kind, dataVersion, progressVersion, onPlay, 
       )}
       {!results && (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }}>
-          <Chip label="Todas" active={cat === VOD_ALL} onPress={() => setCat(VOD_ALL)} />
+          {!isStk && <Chip label="Todas" active={cat === VOD_ALL} onPress={() => setCat(VOD_ALL)} />}
           <Chip label="Favoritos" active={cat === VOD_FAV} onPress={() => setCat(VOD_FAV)} />
           {cats.map((c) => (
-            <Chip key={c.id} label={`${c.name}  ${c.count}`} active={cat === c.id} onPress={() => setCat(c.id)} />
+            <Chip key={c.id} label={c.count ? `${c.name}  ${c.count}` : c.name} active={cat === c.id} onPress={() => setCat(c.id)} />
           ))}
         </ScrollView>
       )}
@@ -261,11 +322,11 @@ export default function VodScreen({ kind, dataVersion, progressVersion, onPlay, 
             ListEmptyComponent={
               <View style={[styles.panel, { padding: 24 }]}>
                 <T color={colors.textSecondary}>
-                  {results ? 'Sin resultados.' : cat === VOD_FAV ? 'Aún no tienes favoritos. Ábrelos desde la ficha con el botón Favorito.' : 'Esta categoría está vacía.'}
+                  {stkErr ? `El portal no respondió: ${stkErr}` : results ? 'Sin resultados.' : isStk && cat !== VOD_FAV ? 'Cargando del portal…' : cat === VOD_FAV ? 'Aún no tienes favoritos. Ábrelos desde la ficha con el botón Favorito.' : 'Esta categoría está vacía.'}
                 </T>
               </View>
             }
-            renderItem={({ item, index }) => <PosterCard item={item} width={cardW} tone={TONES[index % TONES.length]!} onPress={() => setDetail(item)} />}
+            renderItem={({ item, index }) => <PosterCard item={item} width={cardW} tone={TONES[index % TONES.length]!} onPress={() => open(item)} />}
           />
         )}
       </View>

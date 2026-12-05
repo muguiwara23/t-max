@@ -6,6 +6,7 @@ import { FlatList, ScrollView, StyleSheet, View } from 'react-native';
 import Pressable from '../ui/Press';
 
 import { humanError } from '../data/sync';
+import { stalkerEpisodeStream, stalkerInfo, stalkerSeriesDetail } from '../data/stalkerVod';
 import { seriesDetail, setWatched, toggleVodFavorite, userVodFor, type UserVod, type VodItem, type VodPlayItem, type VodPlayRequest } from '../data/vod';
 import { clock, continueEpisode, episodeKey, episodeLabel, humanDuration, orderEpisodes, resumeFrom } from '../data/vod-mapping';
 import { colors, radius } from '../theme';
@@ -34,7 +35,7 @@ export default function SeriesDetailView({ item, dataVersion, onBack, onPlay }: 
 
   useEffect(() => {
     setErr(null);
-    seriesDetail(item).then(setD).catch((e) => setErr(humanError(e)));
+    (stalkerInfo(item) ? stalkerSeriesDetail(item) : seriesDetail(item)).then(setD).catch((e) => setErr(humanError(e)));
   }, [item.key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const episodes = useMemo(() => orderEpisodes(d?.episodes ?? []), [d]);
@@ -76,8 +77,7 @@ export default function SeriesDetailView({ item, dataVersion, onBack, onPlay }: 
     key: keyOf(e),
     kind: 'episode',
     sourceId: item.source_id,
-    streamId: e.sourceItemId,
-    ext: e.containerExtension,
+    ...(stalkerInfo(item) ? stalkerEpisodeStream(item, e) : { streamId: e.sourceItemId, ext: e.containerExtension }),
     title,
     subtitle: `${episodeLabel(e)}${e.title && !/^episod/i.test(e.title) ? ` · ${e.title}` : ''}`,
     poster,

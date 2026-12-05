@@ -1,11 +1,12 @@
 // Preferencias de T-Max TV: motor de video, buffer, orden de canales y actualización automática de listas.
 // Se guardan en la misma base de datos que el resto de la app (tabla de ajustes).
 import { getSetting, setSetting } from '@shared/data/db';
-import type { ChannelItem } from '@shared/data/queries';
+
+import type { ChannelSort } from '@shared/data/channelSort';
+export { SORT_LABEL, sortChannels, type ChannelSort } from '@shared/data/channelSort';
 
 export type Engine = 'auto' | 'exo' | 'mpv';
 export type BufferLevel = 'none' | 'low' | 'mid' | 'high';
-export type ChannelSort = 'list' | 'name' | 'number' | 'manual';
 /** Cada cuántas horas se actualizan solas las listas ('manual' = solo con el botón). */
 export type AutoRefresh = 'manual' | '6' | '8' | '12' | '24';
 /** Idioma que se elige solo al abrir un video ('auto' = el que mande el canal). */
@@ -51,7 +52,6 @@ export interface TvPrefs {
 export const ENGINE_LABEL: Record<Engine, string> = { auto: 'Automático (ExoPlayer, si falla mpv)', exo: 'ExoPlayer', mpv: 'mpv' };
 export const ENGINE_SHORT: Record<Engine, string> = { auto: 'Automático', exo: 'ExoPlayer', mpv: 'mpv' };
 export const BUFFER_LABEL: Record<BufferLevel, string> = { none: 'Sin buffer', low: 'Bajo', mid: 'Medio', high: 'Alto' };
-export const SORT_LABEL: Record<ChannelSort, string> = { list: 'Orden de la lista', name: 'Por nombre', number: 'Por número', manual: 'Manual' };
 export const AUTO_LABEL: Record<AutoRefresh, string> = { manual: 'Solo a mano', '6': 'Cada 6 horas', '8': 'Cada 8 horas', '12': 'Cada 12 horas', '24': 'Cada 24 horas' };
 export const AUDIO_LABEL: Record<AudioLang, string> = { auto: 'El del canal', es: 'Español', en: 'Inglés' };
 export const SUB_LABEL: Record<SubLang, string> = { off: 'Apagados', es: 'Español', en: 'Inglés' };
@@ -153,17 +153,6 @@ export function mpvBuffer(level: BufferLevel): [string, string][] {
   ];
 }
 
-export function sortChannels(list: ChannelItem[], sort: ChannelSort): ChannelItem[] {
-  if (sort === 'list') return list;
-  const out = list.slice();
-  if (sort === 'manual') {
-    // Primero los que tienen posición manual; los demás después, en el orden de la lista.
-    const pos = new Map(list.map((c, i) => [c.key, i]));
-    out.sort((a, b) => (a.manual_sort ?? 1e9 + pos.get(a.key)!) - (b.manual_sort ?? 1e9 + pos.get(b.key)!));
-  } else if (sort === 'name') out.sort((a, b) => a.name.localeCompare(b.name, 'es', { numeric: true, sensitivity: 'base' }));
-  else out.sort((a, b) => (Number(a.number) || 1e9) - (Number(b.number) || 1e9));
-  return out;
-}
 
 /** Vuelve a leer los ajustes (al cambiar de perfil cambian idioma y otros). */
 export async function reloadTvPrefs(): Promise<TvPrefs> {

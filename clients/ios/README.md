@@ -4,6 +4,17 @@ App React Native (Expo SDK 57) con reproducción por **libmpv** (`expo-mpv` / MP
 
 **Todo corre en el dispositivo:** fuentes, canales y guía en SQLite local; contraseñas y MAC en el Keychain. El iPad habla directo con las fuentes del usuario. No hay cuentas, servidores de T-Max ni telemetría.
 
+## v0.8 (Etapa 5A, parte 1: listas como en T-Max TV)
+
+- **Numeración por grupo:** cada grupo empieza en 1 (Ajustes → Canales; «De la lista» muestra el número del proveedor).
+- **Orden de canales:** general en Ajustes → Canales y propio por grupo con el botón «Orden» (lista, número, nombre o manual con flechas). «Orden de la lista» respeta el orden de Dispatcharr.
+- **Reordenar favoritos:** en Favoritos → «Orden».
+- **Buscar en la guía:** la búsqueda de TV en vivo también muestra programas («En la guía»): ver si está en vivo, o Recordarme / Grabar.
+- **Películas y Series de portales Stalker:** categorías y páginas se piden al portal; búsqueda en su catálogo; lo que abres queda en Continuar viendo y Favoritos.
+- Películas y series de **listas M3U** (llegan al actualizar la lista).
+- La lógica nueva es la misma de T-Max TV (parte compartida en `src/data`).
+- Pendiente de probar en el iPhone/iPad y en Android celular.
+
 ## v0.2
 
 - Ajustes → Fuentes: Xtream, M3U y Stalker (agregar, activar, actualizar, editar, borrar).
