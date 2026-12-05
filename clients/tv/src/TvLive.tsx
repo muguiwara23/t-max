@@ -1017,6 +1017,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
       const g = groupFocus.current;
       groupFocus.current = null;
       const opening = !!g && g.id !== groupRef.current?.id;
+      if (groupTimer.current) clearTimeout(groupTimer.current);
       if (opening) {
         setGroup(g);
         aimRow(null);
@@ -1034,7 +1035,8 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   );
   const onPressRow = useCallback((c: ChannelItem, i: number) => act.current.rowPress(c, i), []);
   const playingKey = channel?.key ?? null;
-  const homeKey = focused?.key ?? focusKey ?? playingKey;
+  // Al entrar a los canales desde los grupos (→), la selección cae siempre en el primer canal del grupo.
+  const homeKey = channels[0]?.key ?? null;
   const renderRow = useCallback(
     ({ item, index }: { item: ChannelItem; index: number }) => (
       <GuideRow item={item} index={index} ps={progs.get(item.key) ?? extra.get(item.key)} on={item.key === playingKey} fav={favs[item.key] ?? item.favorite}
@@ -1078,13 +1080,14 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
                     if (groupAim) setGroupAim(null);
                     leaveRows();
                     groupFocus.current = e.g;
+                    // Pasar por un grupo lo abre (al detenerse un momento en él).
+                    if (e.g.id !== curGroupId) pickGuideGroup(e.g);
                     // Los grupos de una lista se pueden ocultar y mover (mantener OK); Favoritos/Recientes/Todos no.
-                    // Pasar por un grupo ya no lo abre: se abre con → u OK (así la guía no cambia sola).
                     if (!e.g.special && e.g.source_id) {
                       onGroup.current = e.g;
                       applyCapture();
-                      setHint('→ u OK = ver grupo · Mantener OK = ocultar o mover');
-                    } else setHint('→ u OK = ver grupo');
+                      setHint('→ u OK = entrar a los canales · Mantener OK = ocultar o mover');
+                    } else setHint('→ u OK = entrar a los canales');
                   }}
                   onPress={() => {
                     setGroup(e.g);
