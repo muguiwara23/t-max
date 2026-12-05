@@ -49,13 +49,15 @@ export function TvRail({ active, nav, onFocusItem }: { active: Section; nav: Nav
     else if (id === 'settings') nav.settings();
     else if (id !== active) nav.go(id);
   };
+  // Al entrar a la barra desde la derecha, la selección cae en el ícono de la sección actual.
+  const [activeNode, setActiveNode] = useState<unknown>(null);
   return (
-    <TrapV remember={false} style={{ width: TV.railW, alignItems: 'center', gap: 6 }}>
+    <TrapV remember={false} target={activeNode} style={{ width: TV.railW, alignItems: 'center', gap: 6 }}>
       <T kind="body" weight="bold" color={colors.accent} style={{ marginBottom: 4 }}>T</T>
       {ITEMS.map((it) => {
         const on = it.id === active;
         return (
-          <Pressable key={it.id} accessibilityLabel={it.label} onFocus={() => onFocusItem?.(it.label)} onPress={() => run(it.id)}
+          <Pressable key={it.id} ref={on ? (setActiveNode as never) : undefined} accessibilityLabel={it.label} onFocus={() => onFocusItem?.(it.label)} onPress={() => run(it.id)}
             style={({ focused }) => [styles.rail, on && styles.railOn, focused && styles.btnFocus]}>
             {({ focused }) => <Icon name={it.icon} size={19} color={focused ? colors.onAccent : on ? colors.accent : colors.textSecondary} />}
           </Pressable>
@@ -89,9 +91,15 @@ export function FocusTrap({ style, children }: { style?: StyleProp<ViewStyle>; c
  * pósters) la selección se queda ahí en lugar de brincar a otra parte de la pantalla. Izquierda y
  * derecha sí salen. Al volver a entrar, regresa al último elemento que tuvo la selección.
  */
-export function TrapV({ style, children, remember = true }: { style?: StyleProp<ViewStyle>; children: React.ReactNode; remember?: boolean }) {
+export function TrapV({ style, children, remember = true, target }: {
+  style?: StyleProp<ViewStyle>;
+  children: React.ReactNode;
+  remember?: boolean;
+  /** Al entrar a la columna desde un lado, la selección cae aquí (p. ej. el grupo o canal actual). */
+  target?: unknown;
+}) {
   return (
-    <TVFocusGuideView autoFocus={remember} trapFocusUp trapFocusDown style={style}>
+    <TVFocusGuideView autoFocus={remember} trapFocusUp trapFocusDown destinations={target ? ([target] as never) : undefined} style={style}>
       {children}
     </TVFocusGuideView>
   );

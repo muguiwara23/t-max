@@ -7,6 +7,12 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (1.4.2)
+
+- **Navegación por niveles en la guía:** íconos → (→) grupos → (→) canales. Pasar por un grupo ya no lo abre: se abre
+  con → u OK. Con ← se regresa al nivel anterior y la selección cae en el grupo o canal donde estabas
+  (`destinations` de `TVFocusGuideView` apuntando a la fila actual; en la barra, al ícono de la sección).
+
 ## Estado (1.4.1)
 
 - **Ajustes por secciones** que se abren con OK (una a la vez; Atrás la cierra): Perfiles y control parental ·

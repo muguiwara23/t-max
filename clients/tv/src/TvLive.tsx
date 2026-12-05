@@ -59,10 +59,13 @@ const GuideRow = memo(function GuideRow(p: {
   item: ChannelItem; index: number; ps: ProgrammeRow[] | undefined; on: boolean; fav: boolean; preferred: boolean;
   now: number; winStart: number; lineW: number;
   onFocusRow: (c: ChannelItem) => void; onPressRow: (c: ChannelItem, i: number) => void;
+  /** Solo la fila "de regreso": al volver a la guía desde los grupos, la selección cae aquí. */
+  anchor?: (node: unknown) => void;
 }) {
   const { item, ps, on, now, winStart, lineW } = p;
   return (
     <Pressable
+      ref={p.anchor as never}
       hasTVPreferredFocus={p.preferred}
       onFocus={() => p.onFocusRow(item)}
       // Con el módulo nativo, OK / mantener OK en un canal se manejan en useRemote.
@@ -134,6 +137,11 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   const [audioOnly, setAudioOnly] = useState(false);
   // Foco inicial de un solo uso en las listas de pantalla completa y en Programación (ver useFirstFocus).
   const sideFocus = useFirstFocus();
+  // Navegación por niveles: íconos → (→) grupos → (→) canales; ← regresa al nivel anterior y la selección
+  // cae en el grupo / canal donde estabas (no en el más cercano), así nada cambia solo.
+  const [rowNode, setRowNode] = useState<unknown>(null);
+  const [groupNode, setGroupNode] = useState<unknown>(null);
+  const groupFocus = useRef<GroupItem | null>(null);
   const progFocus = useFirstFocus();
   const aimRow = (key: string | null) => {
     setFocusKey(key);
@@ -229,6 +237,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   }, [applyCapture]);
   const railFocus = (l: string) => {
     leaveRows();
+    groupFocus.current = null;
     setHint(l);
   };
 
@@ -702,6 +711,15 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
         return;
       }
       if (!first) return;
+      if (e.key === 'right' && groupFocus.current) {
+        // → en un grupo: se abre y la selección entra a sus canales (si es el mismo grupo, al canal donde estabas).
+        const g = groupFocus.current;
+        if (g.id !== group?.id) {
+          setGroup(g);
+          aimRow(null);
+        }
+        return;
+      }
       if (e.key === 'right' && onRow.current && focused) void openProgs(focused);
       else if (e.key === 'menu' && onGroup.current) setGroupMenu(onGroup.current);
       else if (e.key === 'menu' && focused && onRow.current) setGuideMenu(focused);
@@ -780,6 +798,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
       setFocused(c);
       setHint(null);
       setArmed(false);
+      groupFocus.current = null;
       if (!onRow.current) {
         onRow.current = true;
         onGroup.current = null;
@@ -790,13 +809,14 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   );
   const onPressRow = useCallback((c: ChannelItem, i: number) => act.current.rowPress(c, i), []);
   const playingKey = channel?.key ?? null;
+  const homeKey = focused?.key ?? focusKey ?? playingKey;
   const renderRow = useCallback(
     ({ item, index }: { item: ChannelItem; index: number }) => (
       <GuideRow item={item} index={index} ps={progs.get(item.key) ?? extra.get(item.key)} on={item.key === playingKey} fav={favs[item.key] ?? item.favorite}
         preferred={armed && (focusKey ? item.key === focusKey : index === 0)} now={now} winStart={winStart} lineW={lineW}
-        onFocusRow={onFocusRow} onPressRow={onPressRow} />
+        onFocusRow={onFocusRow} onPressRow={onPressRow} anchor={item.key === homeKey ? setRowNode : undefined} />
     ),
-    [progs, extra, playingKey, favs, focusKey, armed, now, winStart, lineW, onFocusRow, onPressRow],
+    [progs, extra, playingKey, favs, focusKey, armed, now, winStart, lineW, onFocusRow, onPressRow, homeKey],
   );
 
   const groupEntries = useMemo<GroupEntry[]>(() => {
@@ -826,15 +846,17 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
                 </Pressable>
               ) : (
                 <Pressable
+                  ref={e.g.id === curGroupId ? (setGroupNode as never) : undefined}
                   onFocus={() => {
                     leaveRows();
+                    groupFocus.current = e.g;
                     // Los grupos de una lista se pueden ocultar y mover (mantener OK); Favoritos/Recientes/Todos no.
+                    // Pasar por un grupo ya no lo abre: se abre con → u OK (así la guía no cambia sola).
                     if (!e.g.special && e.g.source_id) {
                       onGroup.current = e.g;
                       applyCapture();
-                      setHint('OK = ver grupo · Mantener OK = ocultar o mover');
-                    } else setHint(null);
-                    pickGuideGroup(e.g);
+                      setHint('→ u OK = ver grupo · Mantener OK = ocultar o mover');
+                    } else setHint('→ u OK = ver grupo');
                   }}
                   onPress={() => {
                     setGroup(e.g);
@@ -912,7 +934,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
         <TvRail active="live" nav={nav} onFocusItem={railFocus} />
 
         {/* Listas y grupos: cada fuente por separado */}
-        <TrapV style={[styles.panel, { width: TV.groupsW }]}>
+        <TrapV target={groupNode} style={[styles.panel, { width: TV.groupsW }]}>
           <FlatList
             data={groupEntries}
             keyExtractor={(e) => (e.kind === 'source' ? `s:${e.id}` : e.g.id)}
@@ -966,7 +988,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
                 <T key={t} kind="caption" color={colors.textSecondary} style={{ position: 'absolute', left: TV.chanW + ((t - winStart) / MIN) * TV.pxPerMin + 4 }}>{hhmm(t)}</T>
               ))}
             </View>
-            <TrapV style={{ flex: 1 }}>
+            <TrapV target={rowNode} style={{ flex: 1 }}>
             <FlatList
               ref={grid}
               data={channels}
