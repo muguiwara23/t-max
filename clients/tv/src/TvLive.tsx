@@ -15,7 +15,7 @@
 import * as IntentLauncher from 'expo-intent-launcher';
 import { useKeepAwake } from 'expo-keep-awake';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BackHandler, Dimensions, FlatList, Image, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { BackHandler, Dimensions, FlatList, Image, Pressable, StyleSheet, View } from 'react-native';
 
 import { getSetting, setSetting } from '@shared/data/db';
 import { hhmm, type ProgrammeRow } from '@shared/data/mapping';
@@ -32,6 +32,7 @@ import { canCatchup, catchupTarget } from './catchup';
 import { cachedStalkerEpg, stalkerArchive, stalkerEpg } from './stalkerEpg';
 import { lastKey, makeHold, setCapture, useBackHold, useRemote, type RemoteEvent } from './remote';
 import { TV } from './tvTheme';
+import { CtlButton, Fade, Sheet, SheetList, SheetRow } from './PlayerUi';
 import { FocusTrap, TrapV, TvRail, useFirstFocus, type Nav } from './ui';
 import TvVideo, { type Track, type TvVideoHandle, type TvVideoStatus } from './TvVideo';
 import { isLocked, onLocks, parentalPin, setLocked, visibleChannels, visibleGroups } from './parental';
@@ -44,7 +45,7 @@ import { groupSort, loadGroupSorts, setGroupSort } from './groupSort';
 import { cycleSleep, onSleep, sleepLabel } from './sleep';
 import { BUFFER_LABEL, ENGINE_LABEL, ENGINE_SHORT, cycle, loadTvPrefs, onTvPrefs, setTvPref, sortChannels, type TvPrefs, SORT_LABEL } from './tvPrefs';
 
-type Layer = 'none' | 'info' | 'list' | 'groups' | 'details' | 'menu' | 'tracks';
+type Layer = 'none' | 'info' | 'list' | 'groups' | 'details' | 'menu';
 interface Playing { list: ChannelItem[]; index: number; groupId: string | null }
 type GroupEntry =
   | { kind: 'group'; g: GroupItem; indent: boolean }
@@ -145,7 +146,8 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   // Solo audio: la imagen se tapa (pantalla negra) y sigue el sonido.
   const [audioOnly, setAudioOnly] = useState(false);
   // Menú de pantalla completa por páginas: principal · Imagen · Ajustes del canal · Más.
-  const [menuPage, setMenuPage] = useState<'main' | 'image' | 'channel' | 'more'>('main');
+  // Controles de pantalla completa: panel abierto a la derecha (Audio y subtítulos · Más).
+  const [sheet, setSheet] = useState<'av' | 'more' | null>(null);
   // Pausa en vivo: al pausar se graba lo que llega y se ve desde el archivo (servido por la propia TV).
   const [badges, setBadges] = useState<string[]>([]);
   const [ts, setTs] = useState<{ id: string; file: string; start: number; behind: number; pausedAt: number | null; from: number } | null>(null);
@@ -213,7 +215,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   const [listChannels, setListChannels] = useState<ChannelItem[]>([]);
   const [listGroupId, setListGroupId] = useState<string | null>(null);
   const [listProgs, setListProgs] = useState<Map<string, ProgrammeRow[]>>(new Map());
-  const [tracks, setTracks] = useState<{ kind: 'audio' | 'subs'; items: Track[] } | null>(null);
+  const [avTracks, setAvTracks] = useState<{ audio: Track[]; subs: Track[] } | null>(null);
   const [favs, setFavs] = useState<Record<string, boolean>>({});
   const [num, setNum] = useState('');
   const [toast, setToast] = useState<string | null>(null);
@@ -647,10 +649,11 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     flash(v ? `${c.name}: agregado a Favoritos` : `${c.name}: quitado de Favoritos`);
   };
 
-  const openTracks = async (kind: 'audio' | 'subs') => {
+  /** Panel "Audio y subtítulos": las dos listas juntas. */
+  const openTracks = async () => {
     const t = await video.current?.tracks().catch(() => null);
-    setTracks({ kind, items: t ? (kind === 'audio' ? t.audio : t.subs) : [] });
-    setLayer('tracks');
+    setAvTracks({ audio: t?.audio ?? [], subs: t?.subs ?? [] });
+    setSheet('av');
   };
 
   const external = async (c: ChannelItem) => {
@@ -839,7 +842,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   act.current.fullOk = () => {
     setTech(video.current?.info() ?? null);
     setBadges(video.current?.badges() ?? []);
-    setMenuPage('main');
+    setSheet(null);
     setLayer('menu');
   };
   act.current.guideOk = () => {
@@ -879,11 +882,16 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   useEffect(() => {
     if (!full || layer === 'none' || layer === 'info') return;
     lastKeyAt.current = Date.now();
+    // Con un panel abierto se espera un poco más.
+    const wait = sheet ? 15000 : 8000;
     const t = setInterval(() => {
-      if (Date.now() - lastKeyAt.current > 8000) setLayer('none');
+      if (Date.now() - lastKeyAt.current > wait) {
+        setSheet(null);
+        setLayer('none');
+      }
     }, 1000);
     return () => clearInterval(t);
-  }, [full, layer]);
+  }, [full, layer, sheet]);
   const holdFull = useMemo(() => makeHold(() => act.current.fullOk(), () => act.current.fullOk()), []);
   const holdGuide = useMemo(() => makeHold(() => act.current.guideOk(), () => act.current.guideLong()), []);
 
@@ -981,7 +989,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     if (e.key === 'chDown') return zap(-1);
     if (e.key === 'playPause' || e.key === 'play' || e.key === 'pause') return void (channel && pauseToggle(channel));
     if (e.key === 'guide') return exitFull();
-    if (e.key === 'menu' && layer !== 'menu' && layer !== 'tracks') return act.current.fullOk();
+    if (e.key === 'menu' && layer !== 'menu') return act.current.fullOk();
 
     if ((layer === 'list' || layer === 'groups') && (e.key === 'down' || e.key === 'up')) {
       const n = layer === 'list' ? listChannels.length : allGroups.length;
@@ -1045,8 +1053,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
         flash('Presiona Atrás otra vez para salir');
         return true;
       }
-      if (layer === 'menu' && menuPage !== 'main') setMenuPage('main');
-      else if (layer === 'tracks') setLayer('menu');
+      if (layer === 'menu' && sheet) setSheet(null);
       else if (layer === 'groups') setLayer('list');
       else if (layer === 'list' || layer === 'details' || layer === 'menu') setLayer('none');
       else if (catchup) {
@@ -1183,47 +1190,9 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     return 'como Ajustes';
   };
 
-  const menuItems = (c: ChannelItem, inFull: boolean): { label: string; run: () => void }[] =>
-    inFull && prefs
-      ? menuPage === 'image'
-        ? [
-            { label: '‹ Volver', run: () => setMenuPage('main') },
-            ...FITS.map((f) => ({ label: `${FIT_LABEL[f]}${fitFor(c.key) === f ? '  ✓' : ''}`, run: () => void setFit(c.key, f).then(() => setNow(Date.now())) })),
-            { label: audioOnly ? 'Mostrar imagen' : 'Solo audio', run: () => { setAudioOnly(!audioOnly); setLayer('none'); } },
-          ]
-        : menuPage === 'channel'
-          ? [
-              { label: '‹ Volver', run: () => setMenuPage('main') },
-              { label: `Motor: ${motorLabel(c)}`, run: () => void setChanPref(c.key, { engine: cycleOpt(['auto', 'exo', 'mpv'] as const, chanPref(c.key).engine), learned: undefined }) },
-              { label: `Buffer: ${chanPref(c.key).buffer ? BUFFER_LABEL[chanPref(c.key).buffer!] : 'como Ajustes'}`, run: () => void setChanPref(c.key, { buffer: cycleOpt(['none', 'low', 'mid', 'high'] as const, chanPref(c.key).buffer) }) },
-              { label: `Audio por: ${chanPref(c.key).decode ? DECODE_LABEL[chanPref(c.key).decode!] : 'como Ajustes'}`, run: () => void setChanPref(c.key, { decode: cycleOpt(['tv', 'sw'] as const, chanPref(c.key).decode) }) },
-            ]
-          : menuPage === 'more'
-            ? [
-                { label: '‹ Volver', run: () => setMenuPage('main') },
-                { label: sleepLabel(), run: () => cycleSleep() },
-                { label: 'Información técnica', run: () => setLayer('details') },
-              ]
-            : [
-                { label: pausedNow ? '▶ Play' : '⏸ Pausa', run: () => void pauseToggle(c) },
-                ...(ts
-                  ? [
-                      { label: '⏪ 10 s', run: () => tsSeek(-10) },
-                      { label: '⏩ 10 s', run: () => tsSeek(10) },
-                      { label: '⏭ En vivo', run: () => { stopTs(); flash('En vivo'); } },
-                    ]
-                  : []),
-                { label: isFav(c) ? '★ Favorito' : '☆ Favorito', run: () => void toggleFav(c) },
-                { label: 'Audio', run: () => void openTracks('audio') },
-                { label: 'Subtítulos', run: () => void openTracks('subs') },
-                { label: recLive.has(c.key) ? '⏺ Grabando · detener' : '⏺ Grabar', run: () => void recToggle(c, cur ?? null) },
-                { label: 'Multivista', run: () => openMulti(c) },
-                { label: 'Reproductor externo', run: () => void external(c) },
-                { label: `Imagen: ${FIT_LABEL[fitFor(c.key)]} ›`, run: () => setMenuPage('image') },
-                { label: 'Ajustes del canal ›', run: () => setMenuPage('channel') },
-                { label: 'Más ›', run: () => setMenuPage('more') },
-              ]
-      : [
+  // Menú de un canal en la guía (mantener OK).
+  const menuItems = (c: ChannelItem): { label: string; run: () => void }[] =>
+    [
           { label: 'Ver en pantalla completa', run: () => { const i = channels.findIndex((x) => x.key === c.key); if (i >= 0) play(channels, i, group?.id ?? null); enterFull(); } },
           { label: isFav(c) ? '★ Quitar de Favoritos' : '☆ Agregar a Favoritos', run: () => void toggleFav(c).then(() => setGuideMenu(null)) },
           { label: 'Programación (→)', run: () => void openProgs(c) },
@@ -1376,7 +1345,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
         </View>
       )}
       {/* Esquinas: EN VIVO a la izquierda y la hora a la derecha (con la información o los controles abiertos). */}
-      {full && channel && (layer === 'info' || layer === 'menu' || layer === 'tracks') ? (
+      {full && channel && (layer === 'info' || layer === 'menu') ? (
         <>
           {!ts && !livePaused ? (
             <View style={[styles.corner, { left: 24 }]} pointerEvents="none">
@@ -1404,9 +1373,11 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
         </View>
       ) : null}
 
-      {/* ===== Capas de pantalla completa (salen del lado izquierdo) ===== */}
-      {full && channel && (layer === 'info' || layer === 'details' || layer === 'menu' || layer === 'tracks') && (
-        <View style={[styles.banner, (layer === 'menu' || layer === 'tracks') && { bottom: 78 }]} pointerEvents="none">
+      {/* ===== Pantalla completa: información del canal abajo y, con OK, los controles ===== */}
+      {full && channel && (layer === 'info' || layer === 'details' || layer === 'menu') && (
+        <>
+          <Fade edge="bottom" height={layer === 'menu' ? 340 : 230} />
+          <View style={[styles.banner, layer === 'menu' && { bottom: 150 }]} pointerEvents="none">
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
             <T kind="title" weight="bold" style={{ flex: 1 }} lines={1}>{playing ? numOf(channel, playing.index) : ''}  {channel.name}{isFav(channel) ? '  ★' : ''}</T>
           </View>
@@ -1431,31 +1402,64 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
               <View key={b} style={styles.badge}><T kind="caption" weight="bold">{b}</T></View>
             ))}
             <T kind="caption" color={colors.textTertiary} lines={1} style={{ flex: 1 }}>
-              {layer === 'menu' || layer === 'tracks' ? `Motor: ${ENGINE_SHORT[engineFor(channel.key, prefs?.engine ?? 'auto')]}` : 'OK = controles · ← canales · → programación · Atrás = guía'}
+              {layer === 'menu' ? `Motor: ${ENGINE_SHORT[engineFor(channel.key, prefs?.engine ?? 'auto')]} · Atrás = ocultar` : 'OK = controles · ← canales · → programación · Atrás = guía'}
             </T>
           </View>
         </View>
+        </>
       )}
 
-      {/* Ajustes del canal: una sola línea abajo, se recorre con ← → */}
-      {full && channel && (layer === 'menu' || (layer === 'tracks' && tracks)) && (
-        <FocusTrap style={styles.optBar}>
-          {layer === 'tracks' && tracks ? (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.optRow}>
-              <T kind="caption" weight="bold" color={colors.textSecondary} style={{ marginRight: 4 }}>{tracks.kind === 'audio' ? 'AUDIO' : 'SUBTÍTULOS'}</T>
-              {tracks.kind === 'subs' && <OptChip first label="Sin subtítulos" run={() => { video.current?.setSub(null); setLayer('none'); }} />}
-              {tracks.items.map((t, i) => (
-                <OptChip key={t.id} first={tracks.kind === 'audio' && i === 0} on={t.selected} label={t.label}
-                  run={() => { if (tracks.kind === 'audio') video.current?.setAudio(t.id); else video.current?.setSub(t.id); setLayer('none'); }} />
-              ))}
-              {tracks.items.length === 0 && <T kind="caption" color={colors.textSecondary}>Este canal no tiene {tracks.kind === 'audio' ? 'otras pistas de audio' : 'subtítulos'}.</T>}
-            </ScrollView>
-          ) : (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.optRow}>
-              {menuItems(channel, true).map((m, i) => <OptChip key={`${menuPage}-${i}`} label={m.label} run={m.run} first={i === 0} />)}
-            </ScrollView>
-          )}
+      {/* Controles: pocos botones; lo demás en "Más" (panel a la derecha). */}
+      {full && channel && layer === 'menu' && (
+        <FocusTrap style={styles.ctlRow}>
+          {ts ? <CtlButton icon="replay" label="−10 s" onPress={() => tsSeek(-10)} /> : null}
+          <CtlButton big first icon={pausedNow ? 'play' : 'pause'} label={pausedNow ? 'Reproducir' : 'Pausa'} onPress={() => void pauseToggle(channel)} />
+          {ts ? <CtlButton icon="forward" label="+10 s" onPress={() => tsSeek(10)} /> : null}
+          {ts ? <CtlButton icon="live" label="Volver al vivo" onPress={() => { stopTs(); flash('En vivo'); }} /> : null}
+          <View style={{ width: 28 }} />
+          <CtlButton icon="subtitles" label="Audio y subtítulos" active={sheet === 'av'} onPress={() => void openTracks()} />
+          <CtlButton icon={isFav(channel) ? 'starFilled' : 'star'} label={isFav(channel) ? 'Quitar de favoritos' : 'Favorito'} active={isFav(channel)} onPress={() => void toggleFav(channel)} />
+          <CtlButton icon="dvr" label={recLive.has(channel.key) ? 'Detener grabación' : 'Grabar'} active={recLive.has(channel.key)} onPress={() => void recToggle(channel, cur ?? null)} />
+          <CtlButton icon="settings" label="Más" active={sheet === 'more'} onPress={() => setSheet('more')} />
         </FocusTrap>
+      )}
+
+      {full && channel && layer === 'menu' && sheet === 'av' && avTracks && (
+        <Sheet title="Audio y subtítulos" width={620}>
+          <View style={{ flex: 1, flexDirection: 'row', gap: 18 }}>
+            <SheetList title="Audio">
+              {avTracks.audio.length === 0 ? <T kind="caption" color={colors.textSecondary}>Este canal no tiene otras pistas.</T> : null}
+              {avTracks.audio.map((t, i) => (
+                <SheetRow key={t.id} first={t.selected || (i === 0 && !avTracks.audio.some((x) => x.selected))} label={t.label} on={t.selected}
+                  onPress={() => { video.current?.setAudio(t.id); setTimeout(() => void openTracks(), 300); }} />
+              ))}
+            </SheetList>
+            <SheetList title="Subtítulos">
+              <SheetRow first={avTracks.audio.length === 0} label="Sin subtítulos" on={!avTracks.subs.some((x) => x.selected)} onPress={() => { video.current?.setSub(null); setTimeout(() => void openTracks(), 300); }} />
+              {avTracks.subs.map((t) => (
+                <SheetRow key={t.id} label={t.label} on={t.selected} onPress={() => { video.current?.setSub(t.id); setTimeout(() => void openTracks(), 300); }} />
+              ))}
+            </SheetList>
+          </View>
+        </Sheet>
+      )}
+
+      {full && channel && layer === 'menu' && sheet === 'more' && prefs && (
+        <Sheet title="Más opciones" hint="OK cambia la opción">
+          <SheetList>
+            <SheetRow first label="Imagen" value={FIT_LABEL[fitFor(channel.key)]} onPress={() => void setFit(channel.key, FITS[(FITS.indexOf(fitFor(channel.key)) + 1) % FITS.length]!).then(() => setNow(Date.now()))} />
+            <SheetRow label="Solo audio" value={audioOnly ? 'sí' : 'no'} onPress={() => { setAudioOnly(!audioOnly); setNow(Date.now()); }} />
+            <SheetRow label="Multivista" onPress={() => openMulti(channel)} />
+            <SheetRow label="Abrir en reproductor externo" onPress={() => void external(channel)} />
+            <T kind="caption" weight="bold" color={colors.textSecondary} style={{ marginTop: 12, marginBottom: 4 }}>ESTE CANAL</T>
+            <SheetRow label="Motor" value={motorLabel(channel)} onPress={() => void setChanPref(channel.key, { engine: cycleOpt(['auto', 'exo', 'mpv'] as const, chanPref(channel.key).engine), learned: undefined }).then(() => setNow(Date.now()))} />
+            <SheetRow label="Buffer" value={chanPref(channel.key).buffer ? BUFFER_LABEL[chanPref(channel.key).buffer!] : 'como Ajustes'} onPress={() => void setChanPref(channel.key, { buffer: cycleOpt(['none', 'low', 'mid', 'high'] as const, chanPref(channel.key).buffer) }).then(() => setNow(Date.now()))} />
+            <SheetRow label="Audio por" value={chanPref(channel.key).decode ? DECODE_LABEL[chanPref(channel.key).decode!] : 'como Ajustes'} onPress={() => void setChanPref(channel.key, { decode: cycleOpt(['tv', 'sw'] as const, chanPref(channel.key).decode) }).then(() => setNow(Date.now()))} />
+            <T kind="caption" weight="bold" color={colors.textSecondary} style={{ marginTop: 12, marginBottom: 4 }}>OTROS</T>
+            <SheetRow label="Dormir" value={sleepLabel().replace(/^Dormir:?\s*/i, '')} onPress={() => { cycleSleep(); setNow(Date.now()); }} />
+            <SheetRow label="Información técnica" onPress={() => { setSheet(null); setLayer('details'); }} />
+          </SheetList>
+        </Sheet>
       )}
 
       {full && channel && layer === 'details' && (
@@ -1604,21 +1608,13 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
       {!full && guideMenu && (
         <FocusTrap style={styles.sheet}>
           <T kind="body" weight="bold" lines={2} style={{ marginBottom: 6 }}>{guideMenu.name}</T>
-          {menuItems(guideMenu, false).map((m, i) => <MenuRow key={i} label={m.label} run={m.run} first={i === 0} />)}
+          {menuItems(guideMenu).map((m, i) => <MenuRow key={i} label={m.label} run={m.run} first={i === 0} />)}
         </FocusTrap>
       )}
 
       {num ? <View style={styles.num} pointerEvents="none"><T kind="display" weight="bold">{num}</T></View> : null}
       {toast ? <View style={styles.toast} pointerEvents="none"><T kind="label" weight="bold" style={{ textAlign: 'center' }}>{toast}</T></View> : null}
     </View>
-  );
-}
-
-function OptChip({ label, run, first, on }: { label: string; run: () => void; first?: boolean; on?: boolean }) {
-  return (
-    <Pressable hasTVPreferredFocus={first} onPress={run} style={({ focused: f }) => [styles.chip, on && styles.on, f && styles.focus]}>
-      {({ focused: f }) => <T kind="label" weight="semibold" lines={1} color={f ? colors.onAccent : on ? colors.accent : colors.text}>{label}{on ? '  ✓' : ''}</T>}
-    </Pressable>
   );
 }
 
@@ -1654,11 +1650,10 @@ const styles = StyleSheet.create({
   nowLine: { position: 'absolute', bottom: 0, width: 2, backgroundColor: colors.accent, opacity: 0.8 },
   center: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
   msg: { maxWidth: 560, padding: 14, borderRadius: radius.lg, backgroundColor: colors.overlayPanel },
-  banner: { position: 'absolute', left: 24, right: 24, bottom: 20, borderRadius: radius.lg, backgroundColor: colors.overlayPanel, padding: 14, gap: 4 },
+  banner: { position: 'absolute', left: 48, right: 48, bottom: 24, gap: 4 },
+  ctlRow: { position: 'absolute', left: 48, right: 48, bottom: 22, flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'center', gap: 4 },
   welcome: { margin: 8, padding: 18, gap: 6, borderRadius: radius.lg, backgroundColor: colors.panel },
   wBtn: { height: 32, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: colors.raised, justifyContent: 'center' },
-  optBar: { position: 'absolute', left: 24, right: 24, bottom: 20, height: 50, borderRadius: radius.lg, backgroundColor: colors.overlayPanel, justifyContent: 'center' },
-  optRow: { alignItems: 'center', gap: 8, paddingHorizontal: 10 },
   chip: { height: 34, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: colors.raised, justifyContent: 'center' },
   leftPanel: { position: 'absolute', left: 18, top: 18, width: 300, borderRadius: radius.lg, backgroundColor: '#0D0F12F2', padding: 12, gap: 2 },
   // Menús de la guía: panel a la derecha, de arriba abajo, con lo de atrás oscurecido.

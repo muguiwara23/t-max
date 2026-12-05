@@ -1,11 +1,12 @@
 // Reproductor de películas y episodios en T-Max TV (ExoPlayer). Guarda el avance para "Continuar viendo".
-// Control: OK = pausa/sigue · ← → = retroceder/adelantar (más rápido si se mantiene) · ↓ o mantener OK =
-// opciones abajo (audio, subtítulos, velocidad, dormir, siguiente episodio, reproductor externo) · Atrás = salir.
+// Sin controles: ← → = retroceder/adelantar (más rápido si se mantiene) · OK o ↓ = controles · Atrás = salir.
+// Controles: arriba el título; abajo la barra de tiempo (↑ para recorrerla con ← →) y pocos botones:
+// ⏪ ⏯ ⏩ · Audio y subtítulos · Siguiente episodio · Más (panel a la derecha). Atrás cierra por capas.
 import * as IntentLauncher from 'expo-intent-launcher';
 import { useKeepAwake } from 'expo-keep-awake';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BackHandler, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { BackHandler, Pressable, StyleSheet, View } from 'react-native';
 
 import { saveProgress, type VodPlayRequest } from '@shared/data/vod';
 import { clock } from '@shared/data/vod-mapping';
@@ -17,23 +18,26 @@ import { resolveVod } from './stalkerVod';
 import { TmaxTv } from '../modules/tmax-tv';
 import { exoFps, setFrameRate } from './afr';
 import { qualityBadges } from './quality';
-import { FITS, FIT_LABEL, cycleFit, fitFor, fitRatio, loadFits, setFit } from './fit';
+import { FITS, FIT_LABEL, fitFor, fitRatio, loadFits, setFit } from './fit';
 import { applyExoLangs } from './lang';
 import { cycleSleep, sleepLabel } from './sleep';
 import { exoBuffer, loadTvPrefs, peekTvPrefs } from './tvPrefs';
+import { CtlButton, Fade, Scrubber, Sheet, SheetList, SheetRow } from './PlayerUi';
 import { FocusTrap } from './ui';
 
-/** label puede ser una función para que el botón muestre el valor nuevo sin cerrar las opciones. */
-type Opt = { label: string | (() => string); run: () => void; on?: boolean; focus?: boolean };
 const afrOwner = {};
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
-const optLabel = (o: Opt) => (typeof o.label === 'function' ? o.label() : o.label);
+type Track = { id: string; label: string; on: boolean; pick: () => void };
 
 export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onClose: () => void }) {
   useKeepAwake();
   const [index, setIndex] = useState(req.index);
   const [bar, setBar] = useState(true);
-  const [opts, setOpts] = useState<{ title: string; items: Opt[]; page?: 'main' | 'image' | 'more' } | null>(null);
+  // Controles a la vista y panel abierto a la derecha (Audio y subtítulos · Más).
+  const [ctl, setCtl] = useState(false);
+  const [sheet, setSheet] = useState<'av' | 'more' | null>(null);
+  // La barra de tiempo tiene la selección: ← → recorren el video.
+  const [scrub, setScrub] = useState(false);
   // Siguiente episodio: cuenta atrás al terminar uno (null = no hay cuenta).
   const [nextIn, setNextIn] = useState<number | null>(null);
   const [pos, setPos] = useState(0);
@@ -47,7 +51,7 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
   }, []);
   const item = req.queue[index]!;
   const startAt = useRef<number | null>(req.startAt);
-  const live = useRef({ pos: 0, dur: 0, item, lastSave: 0 });
+  const live = useRef({ pos: 0, dur: 0, item, lastSave: 0, paused: false });
   live.current.item = item;
   const barTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -129,7 +133,7 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
           setTimeout(() => load(at), 2500 * tries.current);
           return;
         }
-        setMsg(`No se pudo reproducir: ${why}. Presiona ↓ para abrirlo en un reproductor externo.`);
+        setMsg(`No se pudo reproducir: ${why}. OK → Más → Abrir en reproductor externo.`);
       }
     });
     const s2 = player.addListener('timeUpdate', ({ currentTime }) => {
@@ -175,10 +179,11 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
     };
   }, [player, index]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Las flechas y OK son del reproductor, salvo con las opciones abiertas o el aviso de siguiente episodio.
+  // Sin controles, las flechas y OK son del reproductor. Con controles, Android mueve la selección,
+  // salvo en la barra de tiempo (← → recorren el video).
   useEffect(() => {
-    setCapture(opts || nextIn !== null ? 'none' : 'all');
-  }, [opts, nextIn !== null]); // eslint-disable-line react-hooks/exhaustive-deps
+    setCapture(nextIn !== null ? 'none' : !ctl ? 'all' : scrub && !sheet ? 'selectH' : 'none');
+  }, [ctl, scrub, sheet, nextIn !== null]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (nextIn === null) return;
     if (nextIn <= 0) {
@@ -191,59 +196,45 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
   }, [nextIn]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => setCapture('none'), []);
 
-  const openOptions = (page: 'main' | 'image' | 'more' = 'main') => {
-    const back: Opt = { label: '‹ Volver', run: () => openOptions('main') };
-    let items: Opt[];
-    if (page === 'image') {
-      items = [back, ...FITS.map((f) => ({ label: () => `${FIT_LABEL[f]}${fitFor('vod') === f ? '  ✓' : ''}`, run: () => void setFit('vod', f).then(() => setTick((t) => t + 1)) }))];
-    } else if (page === 'more') {
-      items = [
-        back,
-        {
-          label: () => `Velocidad: ${String(player.playbackRate).replace('.', ',')}×`,
-          run: () => {
-            const i = SPEEDS.indexOf(player.playbackRate);
-            player.playbackRate = SPEEDS[(i + 1) % SPEEDS.length] ?? 1;
-            setTick((t) => t + 1);
-          },
-        },
-        { label: sleepLabel, run: () => { cycleSleep(); setTick((t) => t + 1); } },
-      ];
-      if (index + 1 < req.queue.length) items.push({ label: 'Siguiente episodio', run: () => { void save(); setOpts(null); setIndex(index + 1); } });
-      if (index > 0) items.push({ label: 'Episodio anterior', run: () => { void save(); setOpts(null); setIndex(index - 1); } });
-      items.push({ label: 'Reproductor externo', run: () => void external() });
-      items.push({ label: 'Salir', run: () => void close() });
-    } else {
-      items = [
-        // Controles visibles: la selección empieza en Pausa/Play.
-        { label: '⏪ 10 s', run: () => { player.seekBy(-10); setTick((t) => t + 1); } },
-        { label: () => (player.playing ? '⏸ Pausa' : '▶ Play'), focus: true, run: () => { if (player.playing) player.pause(); else player.play(); setTimeout(() => setTick((t) => t + 1), 150); } },
-        { label: '⏩ 10 s', run: () => { player.seekBy(10); setTick((t) => t + 1); } },
-        { label: 'Audio', run: () => tracks('audio') },
-        { label: 'Subtítulos', run: () => tracks('subs') },
-        { label: () => `Imagen: ${FIT_LABEL[fitFor('vod')]} ›`, run: () => openOptions('image') },
-        { label: 'Más ›', run: () => openOptions('more') },
-      ];
-    }
-    setOpts({ title: 'Controles', items, page });
+  const openControls = () => {
+    setSheet(null);
+    setScrub(false);
+    setCtl(true);
+  };
+  const hideControls = () => {
+    setCtl(false);
+    setSheet(null);
+    setScrub(false);
+  };
+  const togglePlay = () => {
+    if (player.playing) player.pause();
+    else player.play();
+    setTimeout(() => setTick((t) => t + 1), 150);
+  };
+  const go = (i: number) => {
+    void save();
+    hideControls();
+    setIndex(i);
   };
 
-  const tracks = (kind: 'audio' | 'subs') => {
+  const trackList = (kind: 'audio' | 'subs'): Track[] => {
     const list = kind === 'audio' ? player.availableAudioTracks : player.availableSubtitleTracks;
     const cur = kind === 'audio' ? player.audioTrack : player.subtitleTrack;
-    const items: Opt[] = list.map((t, i) => ({
+    const out: Track[] = list.map((t, i) => ({
+      id: t.id ?? `${kind}-${i}`,
       label: t.label || t.language || `${kind === 'audio' ? 'Audio' : 'Subtítulos'} ${i + 1}`,
       on: !!cur && cur.id === t.id,
-      run: () => {
+      pick: () => {
         if (kind === 'audio') player.audioTrack = t;
         else player.subtitleTrack = t;
-        setOpts(null);
+        setTick((x) => x + 1);
       },
     }));
-    if (kind === 'subs') items.unshift({ label: 'Sin subtítulos', on: !cur, run: () => { player.subtitleTrack = null; setOpts(null); } });
-    if (items.length === 0) items.push({ label: 'No hay otras pistas', run: () => setOpts(null) });
-    setOpts({ title: kind === 'audio' ? 'Audio' : 'Subtítulos', items });
+    if (kind === 'subs') out.unshift({ id: 'off', label: 'Sin subtítulos', on: !cur, pick: () => { player.subtitleTrack = null; setTick((x) => x + 1); } });
+    return out;
   };
+
+  const cycle = <V,>(list: readonly V[], cur: V): V => list[(list.indexOf(cur) + 1) % list.length]!;
 
   const external = async () => {
     try {
@@ -260,38 +251,49 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
     onClose();
   };
 
-  const act = useRef({ openOptions });
-  act.current.openOptions = openOptions;
+  const act = useRef({ openControls, togglePlay });
+  act.current = { openControls, togglePlay };
   const hold = useMemo(
     () => makeHold(
-      () => act.current.openOptions(), // OK = mostrar los controles
-      () => act.current.openOptions(),
+      () => act.current.openControls(), // OK = mostrar los controles
+      () => act.current.openControls(),
     ),
     [], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
-  // Los controles se esconden solos tras 8 s sin tocar nada.
+  // Los controles se esconden solos tras 8 s sin tocar nada (con un panel abierto, tras 15 s).
   const idle = useRef<ReturnType<typeof setTimeout> | null>(null);
   const kick = () => {
     if (idle.current) clearTimeout(idle.current);
-    idle.current = setTimeout(() => setOpts(null), 8000);
+    idle.current = setTimeout(() => {
+      if (live.current.paused) return; // en pausa se quedan a la vista
+      hideControls();
+    }, sheet ? 15000 : 8000);
   };
+  live.current.paused = !playing;
   useEffect(() => {
-    if (opts) kick();
+    if (ctl) kick();
     return () => {
       if (idle.current) clearTimeout(idle.current);
     };
-  }, [opts]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ctl, sheet, playing]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useRemote((e) => {
     if (nextIn !== null) return;
-    if (opts) {
+    if (ctl) {
       kick();
-      return; // con los controles abiertos, Android mueve la selección
+      // En la barra de tiempo: ← → recorren (10 s; manteniendo, 30 s y luego 60 s) y OK pausa/sigue.
+      if (scrub && !sheet && e.action === 'down') {
+        const step = e.repeat > 12 ? 60 : e.repeat > 4 ? 30 : 10;
+        if (e.key === 'left') player.seekBy(-step);
+        else if (e.key === 'right') player.seekBy(step);
+        else if (e.key === 'select' && e.repeat === 0) togglePlay();
+      }
+      return; // lo demás: Android mueve la selección
     }
     if (e.key === 'select') {
       showBar();
-      hold(e); // OK = pausa/sigue; mantener OK = opciones (al soltar)
+      hold(e); // OK = controles
       return;
     }
     if (e.action !== 'down') return;
@@ -300,11 +302,8 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
     const step = e.repeat > 12 ? 60 : e.repeat > 4 ? 30 : 10;
     if (e.key === 'left') player.seekBy(-step);
     else if (e.key === 'right') player.seekBy(step);
-    else if (e.repeat === 0 && (e.key === 'down' || e.key === 'menu')) act.current.openOptions();
-    else if (e.repeat === 0 && (e.key === 'playPause' || e.key === 'play' || e.key === 'pause')) {
-      if (player.playing) player.pause();
-      else player.play();
-    }
+    else if (e.repeat === 0 && (e.key === 'down' || e.key === 'up' || e.key === 'menu')) openControls();
+    else if (e.repeat === 0 && (e.key === 'playPause' || e.key === 'play' || e.key === 'pause')) togglePlay();
   });
 
   useEffect(() => {
@@ -313,9 +312,12 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
         setNextIn(null);
         return true;
       }
-      if (opts) {
-        if (opts.page && opts.page !== 'main') openOptions('main');
-        else setOpts(null);
+      if (sheet) {
+        setSheet(null);
+        return true;
+      }
+      if (ctl) {
+        hideControls();
         return true;
       }
       void close();
@@ -325,40 +327,97 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
   }); // se vuelve a registrar para ver el estado actual
 
   const pct = dur > 0 ? Math.min(100, (pos / dur) * 100) : 0;
+  const hasNext = index + 1 < req.queue.length;
+  const badges = qualityBadges(player);
+  const fit = fitFor('vod');
 
   return (
     <View style={[StyleSheet.absoluteFill, { backgroundColor: '#000' }]}>
-      {fitRatio(fitFor('vod')) ? (
+      {fitRatio(fit) ? (
         <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
-          <View style={{ height: '100%', aspectRatio: fitRatio(fitFor('vod'))!, maxWidth: '100%' }}>
+          <View style={{ height: '100%', aspectRatio: fitRatio(fit)!, maxWidth: '100%' }}>
             <VideoView player={player} style={StyleSheet.absoluteFill} nativeControls={false} contentFit="fill" />
           </View>
         </View>
       ) : (
-        <VideoView player={player} style={StyleSheet.absoluteFill} nativeControls={false} contentFit={fitFor('vod') as 'contain' | 'cover' | 'fill'} />
+        <VideoView player={player} style={StyleSheet.absoluteFill} nativeControls={false} contentFit={fit as 'contain' | 'cover' | 'fill'} />
       )}
       {msg ? (
         <View style={styles.center} pointerEvents="none">
           <View style={styles.msg}><T kind="body" weight="bold" style={{ textAlign: 'center' }}>{msg}</T></View>
         </View>
       ) : null}
-      {(bar || opts || !playing) && (
-        <View style={[styles.bar, opts && { bottom: 78 }]} pointerEvents="none">
-          <T kind="title" weight="bold" lines={1}>{item.title}</T>
-          {item.subtitle ? <T kind="label" color={colors.textSecondary} lines={1}>{item.subtitle}</T> : null}
-          {qualityBadges(player).length ? (
-            <View style={{ flexDirection: 'row', gap: 6, marginTop: 2 }}>
-              {qualityBadges(player).map((b) => <View key={b} style={styles.badge}><T kind="caption" weight="bold">{b}</T></View>)}
-            </View>
-          ) : null}
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 4 }}>
-            <T kind="caption" color={colors.textSecondary}>{clock(pos)}</T>
-            <View style={styles.track}><View style={[styles.fill, { width: `${pct}%` }]} /></View>
-            <T kind="caption" color={colors.textSecondary}>{dur > 0 ? `-${clock(dur - pos)}` : ''}</T>
+
+      {/* Sin controles: al adelantar/retroceder o en pausa, solo título y barra de tiempo. */}
+      {!ctl && (bar || !playing) && (
+        <>
+          <Fade edge="bottom" height={180} />
+          <View style={styles.slim} pointerEvents="none">
+            <T kind="title" weight="bold" lines={1}>{item.title}</T>
+            {item.subtitle ? <T kind="label" color={colors.textSecondary} lines={1}>{item.subtitle}</T> : null}
+            <Scrubber pct={pct} left={clock(pos)} right={dur > 0 ? `-${clock(dur - pos)}` : ''} />
+            <T kind="caption" color={colors.textTertiary} lines={1}>{playing ? 'OK = controles · ← → retroceder / adelantar · Atrás = salir' : '⏸ En pausa · OK = controles'}</T>
           </View>
-          {!opts ? <T kind="caption" color={colors.textTertiary} lines={1}>OK = controles (pausa, ⏪ ⏩, audio…) · ← → = retroceder / adelantar · Atrás = salir</T> : null}
-        </View>
+        </>
       )}
+
+      {ctl && (
+        <>
+          <Fade edge="top" height={190} />
+          <Fade edge="bottom" height={300} />
+          <View style={styles.top} pointerEvents="none">
+            <T kind="display" weight="bold" lines={1}>{item.title}</T>
+            {item.subtitle ? <T kind="body" color={colors.textSecondary} lines={1}>{item.subtitle}</T> : null}
+            {badges.length ? (
+              <View style={{ flexDirection: 'row', gap: 6, marginTop: 6 }}>
+                {badges.map((b) => <View key={b} style={styles.badge}><T kind="caption" weight="bold">{b}</T></View>)}
+              </View>
+            ) : null}
+          </View>
+          <FocusTrap style={styles.bottom}>
+            <Scrubber focusable pct={pct} left={clock(pos)} right={dur > 0 ? `-${clock(dur - pos)}` : ''}
+              marker={clock(pos)} onFocus={() => setScrub(true)} onBlur={() => setScrub(false)} onPress={togglePlay} />
+            <View style={styles.buttons}>
+              <CtlButton icon="replay" label="−10 s" onPress={() => { player.seekBy(-10); setTick((t) => t + 1); }} />
+              <CtlButton big first icon={playing ? 'pause' : 'play'} label={playing ? 'Pausa' : 'Reproducir'} onPress={togglePlay} />
+              <CtlButton icon="forward" label="+10 s" onPress={() => { player.seekBy(10); setTick((t) => t + 1); }} />
+              <View style={{ width: 28 }} />
+              <CtlButton icon="subtitles" label="Audio y subtítulos" active={sheet === 'av'} onPress={() => setSheet('av')} />
+              {hasNext ? <CtlButton icon="skipNext" label="Siguiente episodio" onPress={() => go(index + 1)} /> : null}
+              <CtlButton icon="settings" label="Más" active={sheet === 'more'} onPress={() => setSheet('more')} />
+            </View>
+            <T kind="caption" color={colors.textTertiary} style={{ textAlign: 'center' }}>↑ barra de tiempo (← → para recorrer) · Atrás = ocultar</T>
+          </FocusTrap>
+        </>
+      )}
+
+      {ctl && sheet === 'av' && (
+        <Sheet title="Audio y subtítulos" width={620}>
+          <View style={{ flex: 1, flexDirection: 'row', gap: 18 }}>
+            <SheetList title="Audio">
+              {trackList('audio').length === 0 ? <T kind="caption" color={colors.textSecondary}>No hay otras pistas.</T> : null}
+              {trackList('audio').map((t, i) => <SheetRow key={t.id} first={t.on || (i === 0 && !trackList('audio').some((x) => x.on))} label={t.label} on={t.on} onPress={t.pick} />)}
+            </SheetList>
+            <SheetList title="Subtítulos">
+              {trackList('subs').map((t, i) => <SheetRow key={t.id} first={trackList('audio').length === 0 && i === 0} label={t.label} on={t.on} onPress={t.pick} />)}
+            </SheetList>
+          </View>
+        </Sheet>
+      )}
+
+      {ctl && sheet === 'more' && (
+        <Sheet title="Más opciones" hint="OK cambia la opción">
+          <SheetList>
+            <SheetRow first label="Imagen" value={FIT_LABEL[fit]} onPress={() => void setFit('vod', cycle(FITS, fit)).then(() => setTick((t) => t + 1))} />
+            <SheetRow label="Velocidad" value={`${String(player.playbackRate).replace('.', ',')}×`} onPress={() => { player.playbackRate = cycle(SPEEDS, player.playbackRate); setTick((t) => t + 1); }} />
+            <SheetRow label="Dormir" value={sleepLabel().replace(/^Dormir:?\s*/i, '')} onPress={() => { cycleSleep(); setTick((t) => t + 1); }} />
+            {index > 0 ? <SheetRow label="Episodio anterior" onPress={() => go(index - 1)} /> : null}
+            <SheetRow label="Abrir en reproductor externo" onPress={() => void external()} />
+            <SheetRow danger label="Salir" onPress={() => void close()} />
+          </SheetList>
+        </Sheet>
+      )}
+
       {nextIn !== null && req.queue[index + 1] ? (
         <FocusTrap style={styles.next}>
           <T kind="caption" weight="bold" color={colors.textSecondary}>SIGUIENTE EN {nextIn} S</T>
@@ -373,18 +432,6 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
           </View>
         </FocusTrap>
       ) : null}
-      {opts && (
-        <FocusTrap style={styles.optBar}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.optRow}>
-            <T kind="caption" weight="bold" color={colors.textSecondary} style={{ marginRight: 4 }}>{opts.title.toUpperCase()}</T>
-            {opts.items.map((o, i) => (
-              <Pressable key={`${opts.page ?? opts.title}-${i}`} hasTVPreferredFocus={opts.items.some((x) => x.focus) ? !!o.focus : i === 0} onPress={o.run} style={({ focused }) => [styles.chip, o.on && styles.on, focused && styles.focus]}>
-                {({ focused }) => <T kind="label" weight="semibold" lines={1} color={focused ? colors.onAccent : o.on ? colors.accent : colors.text}>{optLabel(o)}{o.on ? '  ✓' : ''}</T>}
-              </Pressable>
-            ))}
-          </ScrollView>
-        </FocusTrap>
-      )}
     </View>
   );
 }
@@ -392,14 +439,12 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
 const styles = StyleSheet.create({
   center: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
   msg: { maxWidth: 560, padding: 14, borderRadius: radius.lg, backgroundColor: colors.overlayPanel },
-  bar: { position: 'absolute', left: 24, right: 24, bottom: 20, borderRadius: radius.lg, backgroundColor: colors.overlayPanel, padding: 14, gap: 3 },
-  track: { flex: 1, height: 5, borderRadius: 3, backgroundColor: colors.hover, overflow: 'hidden' },
-  fill: { height: 5, backgroundColor: colors.accent },
-  optBar: { position: 'absolute', left: 24, right: 24, bottom: 20, height: 50, borderRadius: radius.lg, backgroundColor: colors.overlayPanel, justifyContent: 'center' },
+  slim: { position: 'absolute', left: 48, right: 48, bottom: 28, gap: 4 },
+  top: { position: 'absolute', left: 48, right: 48, top: 36, gap: 2 },
+  bottom: { position: 'absolute', left: 48, right: 48, bottom: 22, gap: 10 },
+  buttons: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'center', gap: 4 },
   next: { position: 'absolute', right: 24, bottom: 24, width: 360, padding: 14, gap: 2, borderRadius: radius.lg, backgroundColor: colors.overlayPanel },
   badge: { paddingHorizontal: 7, paddingVertical: 1, borderRadius: 5, borderWidth: 1, borderColor: colors.textTertiary },
-  optRow: { alignItems: 'center', gap: 8, paddingHorizontal: 10 },
   chip: { height: 34, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: colors.raised, justifyContent: 'center' },
-  on: { backgroundColor: colors.raised },
   focus: { backgroundColor: colors.accent },
 });
