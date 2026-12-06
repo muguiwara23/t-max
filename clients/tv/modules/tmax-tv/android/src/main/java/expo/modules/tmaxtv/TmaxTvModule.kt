@@ -4,10 +4,18 @@
 //  2) Teclas del control leídas directamente de Android (como hacen las apps nativas de TV):
 //     flechas, OK (con "mantener"), Menú, Info, CH+/CH−, números y multimedia.
 //  3) Control desde el celular: la página /control manda teclas que se entregan a T-Max como si
-//     vinieran del control físico (Android no deja mandarlas a otras apps; con el mismo PIN).
+//     vinieran del control físico: se entregan a la pantalla de T-Max (no a otras apps; con el mismo PIN).
 package expo.modules.tmaxtv
 
-import android.app.Instrumentation
+import android.app.Activity
+import android.graphics.Rect
+import android.os.Build
+import android.view.InputDevice
+import android.view.KeyCharacterMap
+import android.view.View
+import android.view.ViewGroup
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
@@ -491,23 +499,74 @@ class TmaxTvModule : Module() {
     val k = form["k"] ?: ""
     val code = remoteKeys[k] ?: (if (k.length == 1 && k[0].isDigit()) KeyEvent.KEYCODE_0 + (k[0] - '0') else null) ?: return "tecla"
     val hold = form["hold"] == "1"
-    // Se inyecta como una tecla real (Instrumentation): así también mueve el foco entre botones.
-    // Android solo lo permite hacia ventanas de la propia app; si T-Max no está al frente, falla.
-    try {
-      val ins = Instrumentation()
-      val t = SystemClock.uptimeMillis()
-      ins.sendKeySync(KeyEvent(t, t, KeyEvent.ACTION_DOWN, code, 0))
-      if (hold) {
-        // "Mantener" = la misma tecla repetida, como cuando se deja presionado el botón del control.
-        Thread.sleep(500)
-        ins.sendKeySync(KeyEvent(t, SystemClock.uptimeMillis(), KeyEvent.ACTION_DOWN, code, 1, 0, 0, 0, KeyEvent.FLAG_LONG_PRESS))
+    // Antes se inyectaba con Instrumentation, pero en esta TV no movía nada. Ahora la tecla se entrega
+    // directo a la pantalla de T-Max (como hace Android con las del control): primero a la app, y si
+    // nadie usa una flecha, se mueve la selección igual que Android (con la API pública de vistas).
+    val act = appContext.currentActivity ?: return "app"
+    val t = SystemClock.uptimeMillis()
+    val src = InputDevice.SOURCE_DPAD
+    val down = KeyEvent(t, t, KeyEvent.ACTION_DOWN, code, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, src)
+    val used = onUi(act) { act.dispatchKeyEvent(down) } ?: return "app"
+    if (hold) {
+      // "Mantener" = la misma tecla repetida, como cuando se deja presionado el botón del control.
+      Thread.sleep(500)
+      val rep = KeyEvent(t, SystemClock.uptimeMillis(), KeyEvent.ACTION_DOWN, code, 1, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, KeyEvent.FLAG_LONG_PRESS, src)
+      onUi(act) { act.dispatchKeyEvent(rep) }
+    }
+    val up = KeyEvent(t, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, code, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, src)
+    onUi(act) {
+      act.dispatchKeyEvent(up)
+      val dir = when (code) {
+        KeyEvent.KEYCODE_DPAD_UP -> View.FOCUS_UP
+        KeyEvent.KEYCODE_DPAD_DOWN -> View.FOCUS_DOWN
+        KeyEvent.KEYCODE_DPAD_LEFT -> View.FOCUS_LEFT
+        KeyEvent.KEYCODE_DPAD_RIGHT -> View.FOCUS_RIGHT
+        else -> 0
       }
-      ins.sendKeySync(KeyEvent(t, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, code, 0))
-    } catch (e: Exception) {
-      Log.w("TmaxTv", "tecla desde el celular: ${e.message}")
-      return "app"
+      if (dir != 0 && !used) moveFocus(act, dir)
     }
     return "ok"
+  }
+
+  /** Corre algo en el hilo de la pantalla y espera el resultado (máximo 2 s). */
+  private fun <R> onUi(act: Activity, f: () -> R): R? {
+    val done = CountDownLatch(1)
+    var out: R? = null
+    act.runOnUiThread {
+      try {
+        out = f()
+      } catch (e: Exception) {
+        Log.w("TmaxTv", "tecla desde el celular: ${e.message}")
+      } finally {
+        done.countDown()
+      }
+    }
+    done.await(2, TimeUnit.SECONDS)
+    return out
+  }
+
+  /** Lo mismo que hace Android con una flecha que nadie usó: buscar la vista vecina y darle la selección. */
+  private fun moveFocus(act: Activity, dir: Int) {
+    val root = act.window?.decorView ?: return
+    val cur = root.findFocus()
+    if (cur == null) {
+      if (Build.VERSION.SDK_INT >= 26) root.restoreDefaultFocus()
+      return
+    }
+    val next = cur.focusSearch(dir) ?: return
+    if (next === cur) return
+    val r = Rect()
+    cur.getFocusedRect(r)
+    if (root is ViewGroup) {
+      try {
+        root.offsetDescendantRectToMyCoords(cur, r)
+        root.offsetRectIntoDescendantCoords(next, r)
+      } catch (_: Exception) {
+        next.requestFocus(dir)
+        return
+      }
+    }
+    next.requestFocus(dir, r)
   }
 
   private fun accept(form: Map<String, String>): String {

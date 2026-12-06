@@ -7,6 +7,12 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (1.8.5)
+
+- Control desde el celular: vinculaba con el PIN pero **ninguna tecla movía nada**. Las teclas ya no se inyectan
+  con `Instrumentation` (en el Hisense no llegaban); se entregan directo a la pantalla de T-Max y, si nadie usa
+  una flecha, se mueve la selección como lo hace Android. Falta confirmarlo en la TV.
+
 ## Estado (1.8.4)
 
 - "Continuar viendo" en el inicio: **mantener OK** sobre un título abre un menú (Seguir viendo · Quitar de
