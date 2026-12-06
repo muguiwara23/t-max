@@ -31,16 +31,19 @@ function ago(ms: number | null): string {
   return h < 48 ? `hace ${h} h` : `hace ${Math.round(h / 24)} días`;
 }
 
-function Opt({ label, on, onPress, first }: { label: string; on?: boolean; onPress: () => void; first?: boolean }) {
+function Opt({ label, on, onPress, first, onFocus }: { label: string; on?: boolean; onPress: () => void; first?: boolean; onFocus?: () => void }) {
   return (
-    <Pressable hasTVPreferredFocus={first} onPress={onPress} style={({ focused }) => [styles.opt, on && styles.optOn, focused && styles.optFocus]}>
+    <Pressable hasTVPreferredFocus={first} onFocus={onFocus} onPress={onPress} style={({ focused }) => [styles.opt, on && styles.optOn, focused && styles.optFocus]}>
       {({ focused }) => <T weight="bold" color={focused ? colors.onAccent : on ? colors.accent : colors.text}>{label}</T>}
     </Pressable>
   );
 }
 
-export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, onChanged, onCheckUpdate, onPickProfile }: {
+export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, onChanged, onCheckUpdate, onPickProfile, aimUpdate, onUpdateAimed }: {
   onCheckUpdate: () => void;
+  /** Regresar la selección a "Buscar actualización" (al cerrar el aviso de versión nueva). */
+  aimUpdate?: boolean;
+  onUpdateAimed?: () => void;
   onPickProfile: () => void;
   version: number;
   phone: { ok: boolean; ip: string; pin: string };
@@ -336,7 +339,7 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
         <T kind="title" weight="bold">Acerca de</T>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
           <T color={colors.textSecondary} style={{ flex: 1 }}>Versión {tvVersion}. Se revisa sola una vez al día si hay una nueva.</T>
-          <Opt label="Buscar actualización" onPress={onCheckUpdate} />
+          <Opt label="Buscar actualización" first={aimUpdate} onFocus={() => aimUpdate && onUpdateAimed?.()} onPress={onCheckUpdate} />
         </View>
         <T color={colors.textSecondary}>T-Max TV {tvVersion} · Software libre (GPL-3.0). Todo corre en esta TV: sin cuentas ni servidores de T-Max.</T>
       </View>

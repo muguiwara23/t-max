@@ -7,6 +7,14 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (1.8.8)
+
+- Inicio más ligero (la 1.8.7 se sentía lenta): Android vuelve a quitar las filas que no se ven; la fila elegida
+  queda un poco abajo para que la de arriba se asome y ↑ la seleccione a la primera. Las filas ya no se
+  redibujan cuando el carrusel cambia de título ni al moverse (filas memorizadas y funciones fijas).
+- Aviso de versión nueva: al elegir "Actualizar ahora" o "Después" la selección ya no salta a lo más cercano de
+  Ajustes; durante la descarga se queda en el aviso y al cerrarlo regresa a "Buscar actualización".
+
 ## Estado (1.8.7)
 
 - Quitar de "Continuar viendo": la selección seguía yéndose a los íconos. La fila de tarjetas no se volvía a

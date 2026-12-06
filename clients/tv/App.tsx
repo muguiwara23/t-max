@@ -88,6 +88,14 @@ export default function App() {
   const [notice, setNotice] = useState<string | null>(null);
   const [update, setUpdate] = useState<TvUpdate | null>(null);
   const [updPct, setUpdPct] = useState<number | null>(null);
+  // Al cerrar el aviso de actualización, la selección regresa a "Buscar actualización" (en Ajustes).
+  const [aimUpd, setAimUpd] = useState(false);
+  const onScreen = useRef(screen);
+  onScreen.current = screen;
+  // Solo si se está en Ajustes (si el aviso salió en otra pantalla, ahí no hay a dónde regresar).
+  const aimUpdate = () => {
+    if (onScreen.current === 'settings') setAimUpd(true);
+  };
   // Temporizador para dormir: aviso el último minuto y, al terminar, pantalla negra sin video.
   const [searchText, setSearchText] = useState<{ text: string; n: number } | null>(null);
   const [asleep, setAsleep] = useState(false);
@@ -339,11 +347,13 @@ export default function App() {
     try {
       await installTvUpdate(update, setUpdPct);
       setUpdate(null);
+      aimUpdate();
     } catch (e: unknown) {
       setNotice(`No se pudo actualizar: ${e instanceof Error ? e.message : String(e)}`);
       setTimeout(() => setNotice(null), 6000);
     }
     setUpdPct(null);
+    aimUpdate();
   };
 
   // Listas: se actualizan solas según Ajustes (cada 6/8/12/24 h, o solo a mano). Se revisa al abrir
@@ -488,6 +498,8 @@ export default function App() {
               onAdd={() => { addFrom.current = 'settings'; setScreen('add'); }}
               onChanged={() => setDataVersion((v) => v + 1)}
               onCheckUpdate={() => void checkNow()}
+              aimUpdate={aimUpd && !update}
+              onUpdateAimed={() => setAimUpd(false)}
               onPickProfile={() => {
                 void listProfiles().then((l) => {
                   setProfiles(l);
@@ -538,13 +550,17 @@ export default function App() {
               Tienes la {TV_VERSION}; ya salió la {update.version}{update.date ? ` (${update.date})` : ''}. Se descarga aquí mismo y Android te pide confirmar la instalación. La primera vez te pedirá permitir que T-Max TV instale apps.
             </Text>
             {updPct !== null ? (
-              <Text style={{ color: colors.accent, fontSize: 15, fontFamily: 'Manrope_700Bold' }}>Descargando… {updPct}%</Text>
+              // Se puede seleccionar a propósito: si los botones desaparecieran sin nada que recibiera la
+              // selección, Android la mandaría a lo más cercano de la pantalla de atrás.
+              <Pressable hasTVPreferredFocus onPress={() => {}} style={({ focused }) => [styles.dBtn, focused && styles.dBtnFocus, { alignSelf: 'flex-start', marginTop: 6 }]}>
+                {({ focused }) => <Text style={{ color: focused ? colors.onAccent : colors.accent, fontSize: 15, fontFamily: 'Manrope_700Bold' }}>Descargando… {updPct}%</Text>}
+              </Pressable>
             ) : (
               <View style={{ flexDirection: 'row', gap: 10, marginTop: 6 }}>
                 <Pressable hasTVPreferredFocus onPress={() => void install()} style={({ focused }) => [styles.dBtn, focused && styles.dBtnFocus]}>
                   {({ focused }) => <Text style={{ color: focused ? colors.onAccent : colors.text, fontSize: 14, fontFamily: 'Manrope_700Bold' }}>Actualizar ahora</Text>}
                 </Pressable>
-                <Pressable onPress={() => setUpdate(null)} style={({ focused }) => [styles.dBtn, focused && styles.dBtnFocus]}>
+                <Pressable onPress={() => { setUpdate(null); aimUpdate(); }} style={({ focused }) => [styles.dBtn, focused && styles.dBtnFocus]}>
                   {({ focused }) => <Text style={{ color: focused ? colors.onAccent : colors.text, fontSize: 14, fontFamily: 'Manrope_700Bold' }}>Después</Text>}
                 </Pressable>
               </View>

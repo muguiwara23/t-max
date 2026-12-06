@@ -6,7 +6,7 @@
 //    Documentales…). Los grupos del proveedor NO se repiten aquí: están en la columna de la izquierda.
 // La sinopsis y el fondo salen primero del proveedor; de TMDB/Cinemeta solo si el proveedor no los trae.
 // Las filas se cargan al acercarse (la lista vertical solo dibuja las cercanas).
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Dimensions, FlatList, Image, Pressable, StyleSheet, View } from 'react-native';
 
 import { catalogRefs, getMetaPrefs, homeRowItems, homeRows, matchTrending, trending, type CatalogRef, type MetaItem } from '@shared/data/meta';
@@ -29,6 +29,8 @@ const CARD_W = 96;
 const CARD_H = CARD_W * 1.5;
 const ROW_H = 30 + CARD_H + 26; // título + póster + nombre
 const ROW_GAP = 12;
+/** Cuánto se asoma la fila de arriba de la elegida (para que ↑ la encuentre). */
+const PEEK = 84;
 const HERO_H = 250;
 const HEAD_H = HERO_H + 16;
 const AUTO_MS = 8000;
@@ -213,16 +215,30 @@ export default function TvVodHome({ kind, version, onOpen, onPlay, onCont, onFoc
     setFavV((v) => v + 1);
   };
 
-  const rows: RowDef[] = [
+  // Las filas solo se rehacen cuando cambian sus datos (no cada vez que el carrusel pasa de título):
+  // así el carrusel se redibuja solo, sin arrastrar todas las filas.
+  const rows = useMemo<RowDef[]>(() => [
     ...(fixed.cont.length ? [{ id: 'cont', title: 'Continuar viendo', type: 'cont' as const }] : []),
     ...(fixed.recs ? [{ id: 'recs', title: 'Recomendadas para ti', type: 'recs' as const }] : []),
     ...(fixed.fav ? [{ id: 'fav', title: 'Mi lista', type: 'fav' as const }] : []),
     { id: 'recent', title: 'Agregadas recientemente', type: 'recent' },
     { id: 'best', title: 'Mejor calificadas', type: 'best' },
     ...metaRows,
-  ];
+  ], [fixed, metaRows]);
+  // La fila elegida queda un poco abajo: la de arriba siempre se asoma, así ↑ la selecciona a la primera
+  // (Android quita de la pantalla lo que no se ve; lo que se asoma sí está listo).
   // Las filas sin títulos en tu lista no ocupan lugar; por eso se salta a la fila por su índice.
-  const toRow = (i: number) => list.current?.scrollToIndex({ index: i, viewPosition: 0, viewOffset: 6, animated: true });
+  const toRow = useCallback((i: number) => list.current?.scrollToIndex({ index: i, viewPosition: 0, viewOffset: PEEK, animated: true }), []);
+  // Las funciones de afuera cambian en cada dibujo; las filas reciben unas fijas que llaman a las de turno.
+  const live = useRef({ onOpen, onCont, onFocusIn, focusCont });
+  live.current = { onOpen, onCont, onFocusIn, focusCont };
+  const fixedCb = useMemo(() => ({
+    open: (it: VodItem) => live.current.onOpen(it),
+    cont: (u: UserVod) => live.current.onCont(u),
+    contFocus: (u: UserVod | null) => live.current.focusCont(u),
+    focusRow: (i: number) => { live.current.onFocusIn(); toRow(i); },
+    back: () => setBackTo(null),
+  }), [toRow]);
 
   const header = (
     <View style={{ height: HEAD_H }}>
@@ -260,6 +276,12 @@ export default function TvVodHome({ kind, version, onOpen, onPlay, onCont, onFoc
   );
 
   const contRow = rows.findIndex((r) => r.type === 'cont');
+  const rowBack = contMenu ? null : backTo;
+  const renderRow = useCallback(({ item: r, index }: { item: RowDef; index: number }) => (
+    <HomeRow def={r} kind={kind} version={version} cont={fixed.cont} index={index} onFocusRow={fixedCb.focusRow}
+      onOpen={fixedCb.open} onCont={fixedCb.cont} onContFocus={fixedCb.contFocus}
+      backTo={index === contRow ? rowBack : null} onBack={fixedCb.back} />
+  ), [kind, version, fixed.cont, contRow, rowBack, fixedCb]);
   return (
     <View>
     <FlatList
@@ -271,17 +293,10 @@ export default function TvVodHome({ kind, version, onOpen, onPlay, onCont, onFoc
       style={{ height: Dimensions.get('window').height - TV.pad * 2 }}
       contentContainerStyle={{ paddingBottom: 220 }}
       showsVerticalScrollIndicator={false}
-      // Android quita de la pantalla las filas que no se ven; la de arriba no se podía seleccionar al subir
-      // (la primera ↑ solo desplazaba la lista). Así siempre está lista para recibir la selección.
-      removeClippedSubviews={false}
       initialNumToRender={4}
       windowSize={5}
-      onScrollToIndexFailed={(e) => list.current?.scrollToOffset({ offset: HEAD_H + e.index * (ROW_H + ROW_GAP), animated: true })}
-      renderItem={({ item: r, index }) => (
-        <HomeRow def={r} kind={kind} version={version} cont={fixed.cont} onFocusRow={() => { onFocusIn(); toRow(index); }}
-          onOpen={onOpen} onCont={onCont} onContFocus={focusCont}
-          backTo={index === contRow && !contMenu ? backTo : null} onBack={() => setBackTo(null)} />
-      )}
+      onScrollToIndexFailed={(e) => list.current?.scrollToOffset({ offset: Math.max(0, HEAD_H + e.index * (ROW_H + ROW_GAP) - PEEK), animated: true })}
+      renderItem={renderRow}
     />
     {contMenu ? (
       <View style={[StyleSheet.absoluteFill, styles.menuBack]}>
@@ -319,7 +334,8 @@ function MenuBtn({ label, onPress, first }: { label: string; onPress: () => void
 }
 
 /** Una fila: carga sus títulos al dibujarse (solo las cercanas a la vista). */
-function HomeRow({ def, kind, version, cont, onFocusRow, onOpen, onCont, onContFocus, backTo, onBack }: {
+const HomeRow = memo(function HomeRow({ def, kind, version, cont, index: rowIndex, onFocusRow, onOpen, onCont, onContFocus, backTo, onBack }: {
+  index: number;
   /** Selección sobre una tarjeta de "Continuar viendo" (o null al salir), para el "mantener OK". */
   onContFocus: (u: UserVod | null) => void;
   /** Tarjeta que debe recibir la selección al cerrar el menú. */
@@ -329,7 +345,7 @@ function HomeRow({ def, kind, version, cont, onFocusRow, onOpen, onCont, onContF
   kind: 'movie' | 'series';
   version: number;
   cont: UserVod[];
-  onFocusRow: () => void;
+  onFocusRow: (i: number) => void;
   onOpen: (it: VodItem) => void;
   onCont: (u: UserVod) => void;
 }) {
@@ -384,14 +400,13 @@ function HomeRow({ def, kind, version, cont, onFocusRow, onOpen, onCont, onContF
           showsHorizontalScrollIndicator={false}
           // Sin esto la lista no se vuelve a dibujar y la tarjeta a la que debe regresar la selección no se entera.
           extraData={backTo}
-          removeClippedSubviews={false}
           initialNumToRender={8}
           windowSize={5}
           getItemLayout={(_d, i) => ({ length: CARD_W + 12, offset: (CARD_W + 12) * i, index: i })}
           renderItem={({ item: c, index }) => (
               <Pressable
                 hasTVPreferredFocus={!!backTo && (c.key === backTo || (index === 0 && !cards.some((x) => x.key === backTo)))}
-                onFocus={() => { if (backTo) onBack(); onFocusRow(); if (c.cont) onContFocus(c.cont); }}
+                onFocus={() => { if (backTo) onBack(); onFocusRow(rowIndex); if (c.cont) onContFocus(c.cont); }}
                 onBlur={() => { if (c.cont) onContFocus(null); }}
                 onPress={() => (c.cont ? onCont(c.cont) : c.item && onOpen(c.item))} style={{ width: CARD_W, marginRight: 12 }}>
                 {({ focused }) => (
@@ -410,7 +425,7 @@ function HomeRow({ def, kind, version, cont, onFocusRow, onOpen, onCont, onContF
       )}
     </View>
   );
-}
+});
 
 function HeroBtn({ icon, label, onPress, primary, focusNow, onFocus }: {
   icon: 'play' | 'list' | 'plus' | 'check';
