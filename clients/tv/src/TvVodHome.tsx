@@ -6,7 +6,7 @@
 // La sinopsis y el fondo salen primero del proveedor; de TMDB/Cinemeta solo si el proveedor no los trae.
 // Las filas se cargan al acercarse (la lista vertical solo dibuja las cercanas).
 import { useEffect, useRef, useState } from 'react';
-import { FlatList, Image, Pressable, StyleSheet, View } from 'react-native';
+import { Dimensions, FlatList, Image, Pressable, StyleSheet, View } from 'react-native';
 
 import { catalogRefs, getMetaPrefs, matchTrending, trending, type MetaItem } from '@shared/data/meta';
 import {
@@ -22,6 +22,7 @@ import { vodHiddenSources } from './listPrefs';
 import { visibleVod } from './parental';
 import { setCapture, useRemote } from './remote';
 import { isStalkerCat, stalkerItems } from './stalkerVod';
+import { TV } from './tvTheme';
 
 const CARD_W = 96;
 const CARD_H = CARD_W * 1.5;
@@ -200,7 +201,8 @@ export default function TvVodHome({ kind, version, groups, onOpen, onPlay, onCon
       data={rows}
       keyExtractor={(r) => r.id}
       ListHeaderComponent={header}
-      style={{ flex: 1 }}
+      // Altura fija: en esta TV una lista con flex:1 no se dibuja (por eso la 1.8.1 salía vacía).
+      style={{ height: Dimensions.get('window').height - TV.pad * 2 }}
       contentContainerStyle={{ paddingBottom: 220 }}
       showsVerticalScrollIndicator={false}
       initialNumToRender={4}

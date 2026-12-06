@@ -7,6 +7,10 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (1.8.2)
+
+- Arreglo: el inicio de Películas/Series salía vacío en la TV (su lista usaba `flex: 1`; aquí necesita altura fija).
+
 ## Estado (1.8.1)
 
 - **Inicio de Películas/Series, opción C** (lienzo: "Películas — inicio C"): la columna de grupos del proveedor queda
