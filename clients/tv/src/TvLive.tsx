@@ -352,6 +352,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   const winStart = Math.floor(now / HALF) * HALF + winShift;
   const winEnd = winStart + (lineW / TV.pxPerMin) * MIN;
 
+  const progsFor = useRef<string | null>(null);
   useEffect(() => {
     if (!group) return;
     let alive = true;
@@ -361,7 +362,9 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
         const chs = visibleChannels(all);
         const sorted = ordered(group.id, chs);
         setChannels(sorted);
-        setProgs(new Map());
+        // Otro grupo: se limpia la guía. Misma lista actualizada en segundo plano: se conserva lo que se ve.
+        if (progsFor.current !== group.id) setProgs(new Map());
+        progsFor.current = group.id;
         // Se pidió entrar a este grupo (OK o →) antes de que llegaran sus canales: ahora sí, al primero.
         if (pendingEnter.current === group.id) {
           pendingEnter.current = null;

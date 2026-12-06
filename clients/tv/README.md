@@ -7,6 +7,14 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (1.8.6)
+
+- Control desde el celular: confirmado en la TV (1.8.5).
+- Al quitar algo de "Continuar viendo", la selección pasa al título de al lado (o a "Ver" si era el único)
+  antes de quitarlo; ya no se va a los íconos de la izquierda.
+- Actualizar la lista en segundo plano ya no mueve la selección: la cuadrícula de películas/series no se vacía
+  (se recarga con los mismos títulos que ya se veían) y la guía de canales conserva la programación mostrada.
+
 ## Estado (1.8.5)
 
 - Control desde el celular: vinculaba con el PIN pero **ninguna tecla movía nada**. Las teclas ya no se inyectan

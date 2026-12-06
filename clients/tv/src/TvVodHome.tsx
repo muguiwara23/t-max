@@ -34,6 +34,8 @@ const HEAD_H = HERO_H + 16;
 const AUTO_MS = 8000;
 
 type Slide = { item: VodItem; meta: MetaItem | null; rank: number | null };
+/** "Regresar la selección al botón Ver" (cuando la fila Continuar viendo se queda vacía). */
+const HERO = '__hero';
 type RowDef = { id: string; title: string; type: 'cont' | 'recs' | 'fav' | 'recent' | 'best' | 'meta' };
 type Card = { key: string; title: string; poster: string | null; rating: string | null; pct: number; item: VodItem | null; cont: UserVod | null };
 
@@ -247,7 +249,8 @@ export default function TvVodHome({ kind, version, onOpen, onPlay, onCont, onFoc
         </View>
       </Pressable>
       <View style={styles.heroBtns}>
-        <HeroBtn primary icon="play" label="Ver" onPress={() => slide && leave(() => onPlay(slide.item))} />
+        <HeroBtn primary icon="play" label="Ver" focusNow={backTo === HERO && !contMenu} onFocus={() => { if (backTo !== HERO) return; setBackTo(null); list.current?.scrollToOffset({ offset: 0, animated: true }); }}
+          onPress={() => slide && leave(() => onPlay(slide.item))} />
         <HeroBtn icon="list" label="Más info" onPress={() => slide && leave(() => onOpen(slide.item))} />
         <HeroBtn icon={fav ? 'check' : 'plus'} label={fav ? 'En mi lista' : 'Mi lista'} onPress={() => void toggleFav()} key={`fav-${favV}`} />
         {credit ? <T kind="caption" color={colors.textTertiary} lines={2} style={{ flex: 1, marginLeft: 8 }}>{credit}</T> : null}
@@ -285,7 +288,16 @@ export default function TvVodHome({ kind, version, onOpen, onPlay, onCont, onFoc
           {contMenu.subtitle ? <T kind="caption" color={colors.textSecondary} lines={1}>{contMenu.subtitle}</T> : null}
           <View style={{ gap: 8, marginTop: 10 }}>
             <MenuBtn first label="Seguir viendo" onPress={() => { const u = contMenu; setContMenu(null); setBackTo(null); onCont(u); }} />
-            <MenuBtn label="Quitar de Continuar viendo" onPress={() => { const u = contMenu; setContMenu(null); void removeCont(u); }} />
+            <MenuBtn label="Quitar de Continuar viendo" onPress={() => {
+              // La selección pasa al título de al lado (o a "Ver" si era el único) ANTES de quitarlo:
+              // si se quedara en el que desaparece, Android la mandaría a los íconos de la izquierda.
+              const u = contMenu;
+              const i = fixed.cont.findIndex((x) => x.key === u.key);
+              const near = fixed.cont[i + 1] ?? fixed.cont[i - 1];
+              setBackTo(near ? near.key : HERO);
+              setContMenu(null);
+              void removeCont(u);
+            }} />
             <MenuBtn label="Cancelar" onPress={() => setContMenu(null)} />
           </View>
         </FocusTrap>
@@ -394,9 +406,16 @@ function HomeRow({ def, kind, version, cont, onFocusRow, onOpen, onCont, onContF
   );
 }
 
-function HeroBtn({ icon, label, onPress, primary }: { icon: 'play' | 'list' | 'plus' | 'check'; label: string; onPress: () => void; primary?: boolean }) {
+function HeroBtn({ icon, label, onPress, primary, focusNow, onFocus }: {
+  icon: 'play' | 'list' | 'plus' | 'check';
+  label: string;
+  onPress: () => void;
+  primary?: boolean;
+  focusNow?: boolean;
+  onFocus?: () => void;
+}) {
   return (
-    <Pressable onPress={onPress} style={({ focused }) => [styles.hBtn, primary && styles.hBtnPrimary, focused && styles.hBtnFocus]}>
+    <Pressable hasTVPreferredFocus={focusNow} onFocus={onFocus} onPress={onPress} style={({ focused }) => [styles.hBtn, primary && styles.hBtnPrimary, focused && styles.hBtnFocus]}>
       {({ focused }) => (
         <>
           <Icon name={icon} size={15} color={focused || primary ? colors.onAccent : colors.text} />

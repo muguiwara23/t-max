@@ -1,6 +1,6 @@
 // Películas y Series en T-Max TV: categorías a la izquierda, carteles en cuadrícula, ficha y reproductor.
 // Usa el mismo catálogo y el mismo avance ("Continuar viendo") que la app del celular.
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, Dimensions, FlatList, Image, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import type { Episode, SeriesDetail, VodMovieDetail } from '@tmax/core';
@@ -139,12 +139,22 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
   }, [kind, extVersion, version, lockV, home]);
 
   // Carteles de la categoría elegida (de 120 en 120).
+  const shown = useRef({ at: '', n: 0 });
+  shown.current.n = items.length;
   useEffect(() => {
     if (cat === CONT || cat === HOME) return;
     let alive = true;
-    setItems([]);
-    setMore(true);
-    setPage(1);
+    // Si solo se actualizó la lista en segundo plano (misma categoría), NO se vacía: si se vaciara, la tarjeta
+    // seleccionada desaparecería un instante y Android pasaría la selección a otra cosa.
+    const same = shown.current.at === `${kind}|${cat}` && shown.current.n > 0;
+    shown.current.at = `${kind}|${cat}`;
+    const want = same ? Math.max(PAGE, Math.ceil(shown.current.n / PAGE) * PAGE) : PAGE;
+    if (!same) {
+      setItems([]);
+      setMore(true);
+      setPage(1);
+    }
+    if (same && isStalkerCat(cat)) return; // Stalker no cambia con una actualización de la lista
     if (isStalkerCat(cat)) {
       setLoading(true);
       setLoadErr(null);
@@ -161,11 +171,12 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
         })
         .finally(() => alive && setLoading(false));
     } else {
-      Promise.all([listVodItems(kind, null, cat, PAGE, 0), vodHiddenSources(kind)])
+      Promise.all([listVodItems(kind, null, cat, want, 0), vodHiddenSources(kind)])
         .then(([r, off]) => {
           if (!alive) return;
           setItems(visibleVod(off.size ? r.filter((x) => !off.has(x.source_id)) : r));
-          setMore(r.length === PAGE);
+          setMore(r.length === want);
+          setPage(want / PAGE);
         })
         .catch(() => setItems([]));
     }
