@@ -20,7 +20,10 @@ import { TmaxTv } from '../modules/tmax-tv';
 import { exoFps, setFrameRate } from './afr';
 import { qualityBadges } from './quality';
 import { FITS, FIT_LABEL, fitFor, fitRatio, loadFits, setFit } from './fit';
+import { getSetting, setSetting } from '@shared/data/db';
+
 import { applyExoLangs } from './lang';
+import { SUB_LABEL, fontLabel, loadSubStyle, nextSub, saveSubStyle, type SubStyle } from './subStyle';
 import { cycleSleep, sleepLabel } from './sleep';
 import { exoBuffer, loadTvPrefs, peekTvPrefs } from './tvPrefs';
 import { CtlButton, Fade, Scrubber, Sheet, SheetList, SheetRow } from './PlayerUi';
@@ -40,6 +43,11 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
   // La barra de tiempo tiene la selección: ← → recorren el video.
   const [scrub, setScrub] = useState(false);
   // Siguiente episodio: cuenta atrás al terminar uno (null = no hay cuenta).
+  // Estilo de los subtítulos (se puede cambiar desde la hoja "Subtítulos").
+  const [sub, setSub] = useState<SubStyle | null>(null);
+  useEffect(() => {
+    void loadSubStyle().then(setSub);
+  }, []);
   const [nextIn, setNextIn] = useState<number | null>(null);
   const [pos, setPos] = useState(0);
   const [dur, setDur] = useState(0);
@@ -170,7 +178,11 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
     });
     // Idioma preferido (Ajustes → Idioma).
     const pickLangs = () => {
-      void loadTvPrefs().then((p) => applyExoLangs(player, p.audioLang, p.subLang)).catch(() => {});
+      void Promise.all([loadTvPrefs(), getSetting('tvVodSub')]).then(([p, last]) => {
+        // Los subtítulos que se eligieron la última vez (o "Sin subtítulos") mandan sobre el idioma de Ajustes.
+        applyExoLangs(player, p.audioLang, last ? 'off' : p.subLang);
+        if (last) applyLastSub(player, last);
+      }).catch(() => {});
     };
     // Cuadros automáticos (Ajustes → Reproducción).
     const afrApply = () => {
@@ -246,12 +258,28 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
       on: !!cur && cur.id === t.id,
       pick: () => {
         if (kind === 'audio') player.audioTrack = t;
-        else player.subtitleTrack = t;
+        else {
+          player.subtitleTrack = t;
+          // Se recuerda para las siguientes películas y episodios (por perfil).
+          void setSetting('tvVodSub', JSON.stringify({ lang: t.language ?? '', label: t.label ?? '' }));
+        }
         setTick((x) => x + 1);
       },
     }));
-    if (kind === 'subs') out.unshift({ id: 'off', label: 'Sin subtítulos', on: !cur, pick: () => { player.subtitleTrack = null; setTick((x) => x + 1); } });
+    if (kind === 'subs') {
+      out.unshift({
+        id: 'off', label: 'Sin subtítulos', on: !cur,
+        pick: () => { player.subtitleTrack = null; void setSetting('tvVodSub', 'off'); setTick((x) => x + 1); },
+      });
+    }
     return out;
+  };
+
+  const changeSub = (key: Parameters<typeof nextSub>[1]) => {
+    if (!sub) return;
+    const next = nextSub(sub, key);
+    setSub(next);
+    void saveSubStyle(next);
   };
 
   const cycle = <V,>(list: readonly V[], cur: V): V => list[(list.indexOf(cur) + 1) % list.length]!;
@@ -429,11 +457,22 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
       )}
 
       {ctl && (sheet === 'audio' || sheet === 'subs') && (
-        <Sheet title={sheet === 'audio' ? 'Audio' : 'Subtítulos'} hint="Atrás = cerrar">
-          <SheetList>
+        <Sheet title={sheet === 'audio' ? 'Audio' : 'Subtítulos'} hint={sheet === 'subs' ? 'OK cambia el estilo · Atrás = cerrar' : 'Atrás = cerrar'}>
+          <SheetList title={sheet === 'subs' ? 'Pista' : undefined}>
             {trackList(sheet).length === 0 ? <T kind="caption" color={colors.textSecondary}>No hay otras pistas.</T> : null}
             {trackList(sheet).map((t, i, all) => <SheetRow key={t.id} first={t.on || (i === 0 && !all.some((x) => x.on))} label={t.label} on={t.on} onPress={t.pick} />)}
           </SheetList>
+          {sheet === 'subs' && sub ? (
+            // El estilo se cambia aquí mismo, sin salir de la película (se guarda igual que en Ajustes).
+            <SheetList title="Estilo">
+              <SheetRow label="Tamaño" value={SUB_LABEL.size[sub.size]} onPress={() => changeSub('size')} />
+              <SheetRow label="Fondo" value={SUB_LABEL.bg[sub.bg]} onPress={() => changeSub('bg')} />
+              {sub.bg !== 'outline' ? <SheetRow label="Opacidad del fondo" value={`${sub.opacity} %`} onPress={() => changeSub('opacity')} /> : null}
+              <SheetRow label="Fuente" value={fontLabel(sub.font)} onPress={() => changeSub('font')} />
+              <SheetRow label="Color" value={SUB_LABEL.color[sub.color]} onPress={() => changeSub('color')} />
+              <SheetRow label="Posición" value={SUB_LABEL.pos[sub.pos]} onPress={() => changeSub('pos')} />
+            </SheetList>
+          ) : null}
         </Sheet>
       )}
 
@@ -492,3 +531,23 @@ const styles = StyleSheet.create({
   chip: { height: 34, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: colors.raised, justifyContent: 'center' },
   focus: { backgroundColor: colors.accent },
 });
+
+/** Pone los subtítulos que se eligieron la última vez: el mismo idioma (o el mismo nombre de pista), o ninguno. */
+function applyLastSub(player: ReturnType<typeof useVideoPlayer>, last: string): void {
+  try {
+    if (last === 'off') {
+      if (player.subtitleTrack) player.subtitleTrack = null;
+      return;
+    }
+    const want = JSON.parse(last) as { lang?: string; label?: string };
+    const list = player.availableSubtitleTracks;
+    const cur = player.subtitleTrack;
+    const same = (t: { language?: string | null; label?: string | null }) =>
+      (!!want.lang && t.language === want.lang) || (!want.lang && !!want.label && t.label === want.label);
+    if (cur && same(cur)) return;
+    const t = list.find((x) => !!want.label && x.label === want.label && (!want.lang || x.language === want.lang)) ?? list.find(same);
+    if (t) player.subtitleTrack = t;
+  } catch {
+    // pistas aún no listas: se intenta de nuevo con el siguiente aviso
+  }
+}

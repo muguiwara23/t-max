@@ -7,6 +7,15 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (1.10.3)
+
+- Subtítulos más chicos: Normal pasa de 5.5 % a 4.4 % del alto de la pantalla (≈ 48 px en 1080p) y hay un paso
+  más («Muy chico»). Sigue siendo proporcional: ocupa lo mismo en cualquier tamaño de TV.
+- En el reproductor de películas/series, la hoja **Subtítulos** trae ahora «Estilo»: tamaño, fondo, opacidad,
+  fuente, color y posición; OK cambia al siguiente valor y se ve al instante (se guarda igual que en Ajustes).
+- **Recuerda los subtítulos**: la pista que elijas (o «Sin subtítulos») se aplica sola en las siguientes películas y
+  episodios, por perfil (ajuste `tvVodSub`); si nunca elegiste, manda el idioma de Ajustes.
+
 ## Estado (1.10.0, correcciones de compilación en 1.10.1 y 1.10.2)
 
 - **Subtítulos con estilo propio** (Ajustes → Películas y series → Subtítulos), guardado por perfil:
