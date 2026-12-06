@@ -7,6 +7,15 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (1.9.0)
+
+- Se quitó "Todos los canales" (con listas grandes se cortaba en 5 000 y nadie lo recorría).
+- **Una sola lista abierta a la vez** en la columna de canales y en la de Películas/Series: OK en el nombre de la
+  lista la abre y cierra la otra (como un spoiler); los grupos de la lista cerrada no se dibujan.
+- **FlashList** (`@shopify/flash-list` 2.0.2, MIT) en Películas/Series: el inicio, sus filas y la cuadrícula
+  reutilizan las tarjetas que salen de la vista en lugar de crear nuevas (menos memoria y movimiento más fluido).
+  La guía de canales sigue con la lista anterior hasta probar esto en la TV.
+
 ## Estado (1.8.8)
 
 - Inicio más ligero (la 1.8.7 se sentía lenta): Android vuelve a quitar las filas que no se ven; la fila elegida

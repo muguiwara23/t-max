@@ -2,6 +2,7 @@
 // Usa el mismo catálogo y el mismo avance ("Continuar viendo") que la app del celular.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, Dimensions, FlatList, Image, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { FlashList } from '@shopify/flash-list';
 
 import type { Episode, SeriesDetail, VodMovieDetail } from '@tmax/core';
 import { getSetting } from '@shared/data/db';
@@ -34,7 +35,7 @@ const CAT_W = 180;
 /** Orilla que queda cuando la columna de grupos está escondida en el inicio. */
 const EDGE_W = 18;
 
-type Entry = { kind: 'header'; name: string } | { kind: 'cat'; id: string; name: string; count: number | null };
+type Entry = { kind: 'header'; id: string; name: string } | { kind: 'cat'; id: string; name: string; count: number | null };
 
 export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'series'; nav: Nav; extVersion: number }) {
   const { width: W, height: H } = Dimensions.get('window');
@@ -44,6 +45,21 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
 
   const [cats, setCats] = useState<Entry[]>([]);
   const [cat, setCat] = useState<string>(CONT);
+  // Una sola lista abierta a la vez (como un spoiler): OK en su nombre la abre y cierra la otra.
+  const [openSrc, setOpenSrc] = useState<string | null>(null);
+  const shownCats = useMemo(() => {
+    const firstSrc = cats.find((e) => e.kind === 'header')?.id ?? null;
+    const curSrc = cats.find((e) => e.kind === 'header' && cat.startsWith(`${e.id}:`))?.id ?? null;
+    const open = openSrc === '' ? null : openSrc ?? curSrc ?? firstSrc;
+    let src: string | null = null;
+    return cats.filter((e) => {
+      if (e.kind === 'header') {
+        src = e.id;
+        return true;
+      }
+      return src === null || src === open;
+    }).map((e) => (e.kind === 'header' ? { ...e, open: e.id === open } : e));
+  }, [cats, cat, openSrc]);
   // Inicio nuevo (destacado y filas) o el clásico (categorías y cuadrícula).
   const [home, setHome] = useState<boolean | null>(null);
   // En el inicio la columna de grupos se esconde para dar espacio; con ← se vuelve a mostrar.
@@ -122,7 +138,7 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
       for (const s of srcs) {
         const mine = (await applyCats(s.id, kind, list.filter((x) => x.id.startsWith(`${s.id}:`)))).filter((x) => !x.hidden && !(locksActive() && isLocked('vodcat', x.id)));
         if (mine.length === 0) continue;
-        out.push({ kind: 'header', name: s.name });
+        out.push({ kind: 'header', id: s.id, name: s.name });
         for (const x of mine) out.push({ kind: 'cat', id: x.id, name: x.name, count: x.count ?? null });
       }
       setCats(out);
@@ -130,7 +146,7 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
       for (const s of (await stalkerVodSources()).filter((x) => !off.has(x.id))) {
         const sc = (await applyCats(s.id, kind, await stalkerCategories(s.id, kind).catch(() => []))).filter((x) => !x.hidden && !(locksActive() && isLocked('vodcat', x.id)));
         if (sc.length === 0) continue;
-        out.push({ kind: 'header', name: s.name });
+        out.push({ kind: 'header', id: s.id, name: s.name });
         for (const x of sc) out.push({ kind: 'cat', id: x.id, name: x.name, count: null });
         setCats([...out]);
       }
@@ -299,11 +315,20 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
         ) : (
         <TrapV style={[styles.panel, { width: CAT_W }]}>
           <FlatList
-            data={cats}
-            keyExtractor={(e, i) => (e.kind === 'cat' ? e.id : `h${i}`)}
+            data={shownCats}
+            keyExtractor={(e) => (e.kind === 'cat' ? e.id : `h:${e.id}`)}
             renderItem={({ item: e }) =>
               e.kind === 'header' ? (
-                <T kind="caption" weight="bold" color={colors.textTertiary} lines={1} style={{ marginTop: 10, marginBottom: 2, marginLeft: 10 }}>{e.name.toUpperCase()}</T>
+                // Nombre de la lista: OK la abre (y cierra la otra) o la cierra.
+                <Pressable onPress={() => setOpenSrc('open' in e && e.open ? '' : e.id)}
+                  style={({ focused }) => [styles.cRow, { marginTop: 8 }, focused && styles.focus]}>
+                  {({ focused }) => (
+                    <>
+                      <T kind="caption" weight="bold" lines={1} style={{ flex: 1 }} color={focused ? colors.onAccent : colors.textSecondary}>{e.name.toUpperCase()}</T>
+                      <T kind="caption" weight="bold" color={focused ? colors.onAccent : colors.textTertiary}>{'open' in e && e.open ? '▾' : '▸'}</T>
+                    </>
+                  )}
+                </Pressable>
               ) : (
                 <Pressable hasTVPreferredFocus={catFocus.armed && e.id === cat} onFocus={() => { catFocus.disarm(); focusCat(e.id); }} onPress={() => setCat(e.id)}
                   style={({ focused }) => [styles.cRow, focused && styles.focus, !focused && cat === e.id && styles.on]}>
@@ -340,19 +365,16 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
             <T kind="title" weight="semibold">{hhmm(now)}</T>
           </View>
           <TrapV>
-          <FlatList
-            key={`${cols}`}
+          {/* FlashList (MIT, de Shopify): reutiliza los pósters que salen de la vista en lugar de crear nuevos. */}
+          <FlashList
+            key={`${cols}|${cat}`}
             style={{ height: H - TV.pad * 2 - TV.headerH - TV.gap, marginTop: TV.gap }} // altura fija (con flex no se dibujaba)
             data={data}
             numColumns={cols}
-            removeClippedSubviews={false} // si no, al subir la fila de arriba no estaba lista para la selección
-            columnWrapperStyle={{ gap: 12 }}
             keyExtractor={(x) => x.key}
             renderItem={renderPoster}
             onEndReached={loadMore}
             onEndReachedThreshold={0.6}
-            windowSize={5}
-            initialNumToRender={18}
             ListEmptyComponent={
               <T kind="label" color={colors.textSecondary} style={{ padding: 12 }}>
                 {loading ? 'Cargando del portal…' : loadErr ? `El portal no respondió: ${loadErr}` : cat === CONT ? `Aquí aparecen las ${kind === 'movie' ? 'películas' : 'series'} que dejes a medias.` : cats.length <= 3 ? `Todavía no hay ${label.toLowerCase()}. Las listas Xtream traen películas y series al actualizarlas.` : 'Esta categoría está vacía.'}

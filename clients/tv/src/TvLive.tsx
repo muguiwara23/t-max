@@ -130,7 +130,8 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   const [hint, setHint] = useState<string | null>(null);
   const [pinned, setPinned] = useState<GroupItem[]>([]);
   const [sections, setSections] = useState<SourceSection[]>([]);
-  const [openSrc, setOpenSrc] = useState<Record<string, boolean>>({});
+  // Una sola lista abierta a la vez (como un spoiler): abrir una cierra la otra y sus grupos no se dibujan.
+  const [openSrc, setOpenSrc] = useState<string | null>(null);
   const [group, setGroup] = useState<GroupItem | null>(null);
   const [channels, setChannels] = useState<ChannelItem[]>([]);
   const [sortV, setSortV] = useState(0); // cambia al elegir el orden de un grupo
@@ -333,7 +334,8 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
       const g0 = await listGroups(null);
       // Control parental: los grupos bloqueados no aparecen (salvo que se haya escrito el PIN).
       const g = { ...g0, sections: g0.sections.map((x) => ({ ...x, groups: visibleGroups(x.groups) })) };
-      const pin = [...g.pinned, g.all].filter((x) => x.count > 0 || x.special);
+      // Sin "Todos los canales": con listas grandes no servía (se cortaba en 5 000) y nadie lo recorría.
+      const pin = g.pinned.filter((x) => x.count > 0 || x.special);
       setPinned(pin);
       setSections(g.sections);
       const flat = [...pin, ...g.sections.flatMap((s) => s.groups)];
@@ -345,7 +347,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
       }
       // Se abre la fuente del grupo actual; las demás quedan cerradas.
       const sid = cur?.source_id;
-      if (sid) setOpenSrc((o) => (sid in o ? o : { ...o, [sid]: true }));
+      if (sid) setOpenSrc((o) => o ?? sid);
     })().catch(() => setSources([]));
   }, [version]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -1113,10 +1115,16 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     [progs, extra, playingKey, favs, focusKey, armed, now, winStart, lineW, onFocusRow, onPressRow, homeKey, prefs?.numbering, cursorT, focused?.key],
   );
 
+  // Si el grupo actual cambia a otra lista (búsqueda, número de canal…), esa lista es la que queda abierta.
+  const curSrc = group?.special ? null : group?.source_id ?? null;
+  useEffect(() => {
+    if (curSrc) setOpenSrc(curSrc);
+  }, [curSrc]);
+
   const groupEntries = useMemo<GroupEntry[]>(() => {
     const out: GroupEntry[] = pinned.map((g) => ({ kind: 'group', g, indent: false }));
     for (const s of sections) {
-      const open = !!openSrc[s.sourceId];
+      const open = openSrc === s.sourceId;
       out.push({ kind: 'source', id: s.sourceId, name: s.sourceName, open });
       if (open) for (const g of s.groups) out.push({ kind: 'group', g, indent: true });
     }
@@ -1129,7 +1137,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     ({ item: e }: { item: GroupEntry }) =>
               e.kind === 'source' ? (
                 <Pressable onFocus={() => railFocus(e.open ? 'OK = cerrar esta lista' : 'OK = ver los grupos de esta lista')}
-                  onPress={() => setOpenSrc((o) => ({ ...o, [e.id]: !o[e.id] }))}
+                  onPress={() => setOpenSrc((o) => (o === e.id ? null : e.id))}
                   style={({ focused: f }) => [styles.gRow, { marginTop: 6 }, f && styles.focus]}>
                   {({ focused: f }) => (
                     <>
