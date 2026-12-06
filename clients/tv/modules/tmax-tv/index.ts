@@ -1,5 +1,7 @@
 // Puente JS del módulo nativo de T-Max TV (opcional: sin él, la app sigue funcionando).
-import { requireOptionalNativeModule } from 'expo-modules-core';
+import type { ComponentType } from 'react';
+import type { StyleProp, ViewStyle } from 'react-native';
+import { requireNativeViewManager, requireOptionalNativeModule } from 'expo-modules-core';
 
 type Sub = { remove(): void };
 export interface KeyEventNative { key: string; action: 'down' | 'up'; repeat: number }
@@ -25,6 +27,11 @@ interface TmaxTvNative {
   setBackup?(json: string): void;
   /** 1.5.0 o más nuevo: audio por software en los reproductores nuevos. */
   setAudioSoftware?(on: boolean): void;
+  /** 1.10.0 o más nuevo: subtítulos con estilo propio (ver TmaxSubs.kt). */
+  setSubStyle?(json: string): void;
+  subsAttach?(): boolean;
+  subFonts?(): string[];
+  deleteSubFont?(name: string): boolean;
   stopServer(): void;
   setCapture(mode: number): void;
   epgDownload(url: string, headers: Record<string, string>, timeoutMs: number): Promise<string>;
@@ -36,3 +43,12 @@ interface TmaxTvNative {
 }
 
 export const TmaxTv = requireOptionalNativeModule<TmaxTvNative>('TmaxTv');
+
+/** Vista previa nativa de los subtítulos (mismo pintor que el reproductor). null si la app nativa es más vieja. */
+export const SubPreviewView: ComponentType<{ styleJson: string; text?: string; style?: StyleProp<ViewStyle> }> | null = (() => {
+  try {
+    return TmaxTv?.setSubStyle ? requireNativeViewManager('TmaxTv') : null;
+  } catch {
+    return null;
+  }
+})();

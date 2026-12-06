@@ -80,6 +80,8 @@ b:active,button:active{background:#3A3F48}.ok{background:#D7F36A;color:#0A0B0D;b
 <button id="bk" style="width:100%;font-size:17px">Descargar respaldo</button><br>
 <small>Restaurar (reemplaza lo de la TV y la app se reinicia):</small><br><br>
 <input id="rf" type="file" accept=".json,application/json" style="padding:8px"></div>
+<div class="card"><small>Fuente para los subtítulos (archivo .ttf u .otf). Llega a la TV y queda elegida en Ajustes → Películas y series → Subtítulos.</small><br><br>
+<input id="ff" type="file" accept=".ttf,.otf,font/ttf,font/otf" style="padding:8px"></div>
 <small><a href="/">← Agregar fuentes</a></small>
 <script>
 var pin=document.getElementById('pin'),st=document.getElementById('st'),box=document.getElementById('pinbox'),tok='';
@@ -135,6 +137,18 @@ document.getElementById('rf').onchange=function(e){
   .then(function(x){return x.text()}).then(function(t){say(t==='ok'?'Respaldo enviado; la TV se reinicia ✓':t==='pair'?'Vuelve a vincular el celular':'No se pudo')})
   .catch(function(){say('Sin conexión con la TV')});
  };r.readAsText(f);
+};
+document.getElementById('ff').onchange=function(e){
+ var f=e.target.files&&e.target.files[0];if(!f)return;
+ if(!tok){say('Primero vincula el celular con el PIN');return}
+ if(!/\\.(ttf|otf)$/i.test(f.name)){say('Elige un archivo .ttf u .otf');return}
+ if(f.size>15000000){say('La fuente es demasiado grande (máximo 15 MB)');return}
+ var r=new FileReader();r.onload=function(){
+  say('Enviando fuente…');
+  fetch('/font?t='+tok+'&name='+encodeURIComponent(f.name),{method:'POST',headers:{'Content-Type':'text/plain'},body:r.result})
+  .then(function(x){return x.text()}).then(function(t){say(t==='ok'?'Fuente enviada a la TV ✓':t==='pair'?'Vuelve a vincular el celular':'Ese archivo no es una fuente válida')})
+  .catch(function(){say('Sin conexión con la TV')});
+ };r.readAsDataURL(f);
 };
 document.getElementById('send').onclick=function(){var v=document.getElementById('txt').value.trim();if(v)post('/text','text='+encodeURIComponent(v))};
 </script></main></body></html>`;

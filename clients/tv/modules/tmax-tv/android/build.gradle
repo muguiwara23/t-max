@@ -17,4 +17,7 @@ android {
 dependencies {
   // Guías XMLTV comprimidas en .xz. XZ for Java (dominio público / 0BSD): https://tukaani.org/xz/java.html
   implementation 'org.tukaani:xz:1.10'
+  // Subtítulos con estilo propio: la misma versión de Media3 que ya trae expo-video (no es una dependencia nueva para la app).
+  compileOnly 'androidx.media3:media3-ui:1.9.0'
+  compileOnly 'androidx.media3:media3-common:1.9.0'
 }

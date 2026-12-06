@@ -12,6 +12,7 @@ import { colors } from '@shared/theme';
 import { TmaxTv } from './modules/tmax-tv';
 import { applyBackup, buildBackup } from './src/backup';
 import { addRemoteToken, handlePhoneForm, makePin, startPhoneServer } from './src/phone';
+import { applySubStyle, fontLabel, subFontArrived } from './src/subStyle';
 import TvAddSource from './src/TvAddSource';
 import TvLive from './src/TvLive';
 import TvVod from './src/TvVod';
@@ -206,6 +207,13 @@ export default function App() {
         setTimeout(() => setNotice(null), 4000);
         return;
       }
+      // Fuente para los subtítulos enviada desde el celular (ya quedó guardada en la TV).
+      if (form.action === 'font') {
+        subFontArrived(form.name ?? '');
+        setNotice(`Fuente agregada para los subtítulos: ${fontLabel(form.name ?? '')}`);
+        setTimeout(() => setNotice(null), 5000);
+        return;
+      }
       // Texto escrito en el control del celular → se abre el buscador con ese texto.
       if (form.action === 'text') {
         setSearchText({ text: (form.text ?? '').slice(0, 80), n: Date.now() });
@@ -272,6 +280,11 @@ export default function App() {
   useEffect(() => {
     if (update) setCapture('none'); // que OK llegue a los botones del aviso
   }, [update]);
+
+  // Estilo de los subtítulos (por perfil): se manda a la parte nativa al abrir la app.
+  useEffect(() => {
+    if (dbReady) void applySubStyle().catch(() => {});
+  }, [dbReady]);
 
   // Horas de guía a guardar (Ajustes → Guía): se le dicen a la parte compartida que lee la guía.
   useEffect(() => {

@@ -1,5 +1,5 @@
 // Ajustes → Películas y series: inicio nuevo o clásico, y de dónde salen el Top 10 y los fondos
-// (Cinemeta sin llave, TMDB con la llave de la persona, o un servidor de metadatos propio).
+// (Cinemeta sin llave, TMDB con la llave de la persona, o un servidor de metadatos propio) y el estilo de los subtítulos.
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 
@@ -7,6 +7,8 @@ import { getSetting, setSetting } from '@shared/data/db';
 import { META_LABEL, getMetaPrefs, setMetaPrefs, testAddon, testTmdbKey, type MetaPrefs, type MetaSource } from '@shared/data/meta';
 import { colors, font, radius } from '@shared/theme';
 import { T } from '@shared/ui/kit';
+
+import TvSubSettings from './TvSubSettings';
 
 function Opt({ label, on, onPress }: { label: string; on?: boolean; onPress: () => void }) {
   return (
@@ -104,6 +106,8 @@ export default function TvVodSettings({ onChanged }: { onChanged: () => void }) 
         ) : null}
         {msg ? <T kind="label" weight="bold" color={colors.accent}>{msg}</T> : null}
       </View>
+
+      <TvSubSettings />
     </>
   );
 }

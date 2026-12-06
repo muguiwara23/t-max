@@ -7,6 +7,19 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (1.10.0)
+
+- **Subtítulos con estilo propio** (Ajustes → Películas y series → Subtítulos), guardado por perfil:
+  tamaño (Chico/Normal/Grande/Muy grande), fuente (Noto Sans Medium o SemiBold, la del sistema o una agregada),
+  color (blanco, amarillo, cian, verde), fondo (contorno, caja o sombra suave), opacidad del fondo y posición, con
+  vista previa. Todo en proporción a la altura del video (Normal ≈ 8 % de alto de línea).
+- Cómo funciona: ExoPlayer no permite ese estilo, así que T-Max dibuja los subtítulos con una capa propia encima del
+  video (`modules/tmax-tv/…/TmaxSubs.kt`), que lee las frases del reproductor con la API pública de Media3 y esconde
+  la capa original. Los subtítulos de imagen (PGS/DVB) se pintan como imagen. Por ahora solo en Películas/Series.
+- **Agregar fuente**: desde la página del control en el celular («Enviar fuente para subtítulos», .ttf/.otf, máx.
+  15 MB). Viaja solo por la red de la casa y se guarda en la TV; se puede quitar desde Ajustes.
+- Falta confirmar en la TV (código nativo nuevo).
+
 ## Estado (1.9.1)
 
 - Regreso a como estaba en 1.8.8 (lo de 1.9.0 falló en la TV): sin FlashList (no trae los ajustes de selección

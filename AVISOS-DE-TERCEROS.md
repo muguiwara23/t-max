@@ -73,3 +73,11 @@ specific language governing permissions and limitations under the License.
 - **Origen:** https://tukaani.org/xz/java.html · https://github.com/tukaani-project/xz-java (sin restricciones de licencia).
 - **Para qué:** abrir guías XMLTV comprimidas en `.xz` en T-Max TV (las `.gz` usan el descompresor que trae Android).
 - **Dónde:** dependencia de `clients/tv/modules/tmax-tv/android/build.gradle`. Sin cambios en su código.
+
+## Noto Sans Medium y Noto Sans SemiBold — SIL Open Font License 1.1
+
+- **Origen:** fuentes Noto de Google (versión 2.000; "Copyright 2015 Google Inc. All Rights Reserved."). La licencia
+  OFL 1.1 viene declarada dentro de los propios archivos (tabla `name`) y se verificó el 2026-12-06.
+- **Para qué:** letra de los subtítulos en T-Max TV (elegible en Ajustes → Películas y series → Subtítulos).
+- **Dónde:** `clients/tv/modules/tmax-tv/android/src/main/assets/fonts/` (`NotoSans-Medium.ttf`, `NotoSans-SemiBold.ttf`),
+  con la licencia completa en `OFL.txt` junto a ellas. Sin cambios en las fuentes.

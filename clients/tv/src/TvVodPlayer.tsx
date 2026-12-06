@@ -122,6 +122,8 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
     const s1 = player.addListener('statusChange', ({ status, error }) => {
       if (status === 'readyToPlay') {
         setMsg(null);
+        // Subtítulos con el estilo de Ajustes: la capa de T-Max reemplaza a la de ExoPlayer (ver TmaxSubs.kt).
+        TmaxTv?.subsAttach?.();
       } else if (status === 'loading') setMsg('Cargando…');
       else if (status === 'error') {
         const why = error?.message ?? 'error desconocido';
@@ -350,6 +352,12 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
   const hasNext = index + 1 < req.queue.length;
   const badges = qualityBadges(player);
   const fit = fitFor('vod');
+
+  // Al cambiar el formato de imagen el video se vuelve a montar: se le pone otra vez la capa de subtítulos.
+  useEffect(() => {
+    const t = setTimeout(() => TmaxTv?.subsAttach?.(), 400);
+    return () => clearTimeout(t);
+  }, [fit]);
 
   return (
     <View style={[StyleSheet.absoluteFill, { backgroundColor: '#000' }]}>

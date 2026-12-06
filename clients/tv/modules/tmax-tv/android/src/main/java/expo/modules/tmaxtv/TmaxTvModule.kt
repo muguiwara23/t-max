@@ -31,6 +31,8 @@ import java.net.URLDecoder
 import kotlin.concurrent.thread
 import java.io.BufferedInputStream
 import java.io.BufferedReader
+import android.os.Handler
+import android.os.Looper
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -242,6 +244,57 @@ class TmaxTvModule : Module() {
       val ok = ctx.getExternalFilesDirs("grabaciones").filterNotNull().any { f.path.startsWith(it.canonicalPath + File.separator) }
       ok && f.delete()
     }
+
+    // ---- Subtítulos con estilo propio (1.10.0 o más nuevo; ver TmaxSubs.kt) ----
+    Function("setSubStyle") { json: String -> TmaxSubs.setStyle(SubStyle.parse(json)) }
+
+    /** Pone la capa de subtítulos de T-Max sobre los reproductores que haya en pantalla. */
+    Function("subsAttach") {
+      val act = appContext.currentActivity ?: return@Function false
+      act.runOnUiThread { TmaxSubs.attach(act.window?.decorView) }
+      true
+    }
+
+    /** Fuentes que agregó la persona (nombres de archivo). */
+    Function("subFonts") {
+      val ctx = appContext.reactContext ?: return@Function emptyList<String>()
+      TmaxSubs.fontsDir(ctx).listFiles()?.filter { it.isFile }?.map { it.name }?.sorted() ?: emptyList()
+    }
+
+    Function("deleteSubFont") { name: String ->
+      val ctx = appContext.reactContext ?: return@Function false
+      val f = File(TmaxSubs.fontsDir(ctx), File(name).name)
+      Handler(Looper.getMainLooper()).post { TmaxSubs.forgetFont(f.name) }
+      f.isFile && f.delete()
+    }
+
+    /** Vista previa de Ajustes → Subtítulos (dibuja con el mismo pintor que el reproductor). */
+    View(TmaxSubPreview::class) {
+      Prop("styleJson") { view: TmaxSubPreview, json: String -> view.style = SubStyle.parse(json) }
+      Prop("text") { view: TmaxSubPreview, text: String -> view.text = text }
+    }
+  }
+
+  /** Guarda una fuente que llegó desde el celular (en base64). Devuelve el nombre o null si no es una fuente. */
+  private fun saveFont(rawName: String, b64: String): String? {
+    val ctx = appContext.reactContext ?: return null
+    val base = File(rawName).name.replace(Regex("[^A-Za-z0-9 ._-]"), "_").take(60)
+    val ext = base.substringAfterLast('.', "").lowercase()
+    if (ext != "ttf" && ext != "otf") return null
+    val bytes = try {
+      android.util.Base64.decode(b64.substringAfter("base64,"), android.util.Base64.DEFAULT)
+    } catch (_: Exception) {
+      return null
+    }
+    // Solo fuentes de verdad: TrueType (00 01 00 00 / "true") u OpenType ("OTTO").
+    if (bytes.size < 12) return null
+    val magic = String(bytes, 0, 4, Charsets.ISO_8859_1)
+    val tt = bytes[0].toInt() == 0 && bytes[1].toInt() == 1 && bytes[2].toInt() == 0 && bytes[3].toInt() == 0
+    if (!tt && magic != "OTTO" && magic != "true") return null
+    val f = File(TmaxSubs.fontsDir(ctx), base)
+    f.writeBytes(bytes)
+    Handler(Looper.getMainLooper()).post { TmaxSubs.forgetFont(f.name) }
+    return f.name
   }
 
   private val readers = ConcurrentHashMap<Int, Reader>()
@@ -420,6 +473,16 @@ class TmaxTvModule : Module() {
         val body = readBody(input, length, 20_000_000)
         sendEvent("onPhoneForm", mapOf("action" to "restore", "data" to body))
         respond(sock, 200, "ok", "text/plain")
+      }
+    } else if (method == "POST" && path == "/font") {
+      // Fuente para los subtítulos, elegida en el celular (llega en base64, hasta ~15 MB de fuente).
+      if ((query["t"] ?: "") !in remoteTokens) {
+        respond(sock, 200, "pair", "text/plain")
+      } else {
+        sock.soTimeout = 30000
+        val name = saveFont(query["name"] ?: "", readBody(input, length, 20_000_000))
+        if (name != null) sendEvent("onPhoneForm", mapOf("action" to "font", "name" to name))
+        respond(sock, 200, if (name != null) "ok" else "bad", "text/plain")
       }
     } else if (method == "POST" && path == "/add") {
       respond(sock, 200, render(accept(parseForm(readBody(input, length)))))

@@ -128,3 +128,12 @@ Ver ADR-0005. Antes de cada commit se revisa que no haya credenciales, dominios 
   ese historial nunca sale del equipo.
 - Atribución que pide TMDB, visible en Ajustes y bajo el Top 10: "This product uses the TMDB API but is not
   endorsed or certified by TMDB."
+
+## T-Max TV: fuentes para subtítulos (TV 1.10)
+
+- La página del control en el celular puede mandar una fuente (.ttf/.otf, máx. 15 MB) a la TV (`POST /font`). Igual que
+  el respaldo, solo la acepta de un celular ya vinculado con el PIN (su clave va en la dirección) y viaja solo por la
+  red de la casa; no pasa por ningún servidor.
+- La TV revisa que el archivo sea de verdad una fuente (cabecera TrueType u OpenType) y lo guarda en su carpeta
+  privada (`files/fonts`), con un nombre limpio (sin rutas). Se borra desde Ajustes → Películas y series → Subtítulos.
+- Las fuentes agregadas no entran al respaldo.
