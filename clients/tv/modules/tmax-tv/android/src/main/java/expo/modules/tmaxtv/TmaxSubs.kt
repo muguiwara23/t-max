@@ -103,7 +103,7 @@ object TmaxSubs {
     faces.remove(name)
   }
 
-  fun setStyle(s: SubStyle) {
+  fun applyStyle(s: SubStyle) {
     style = s
     Handler(Looper.getMainLooper()).post {
       overlays.removeAll { it.get() == null }

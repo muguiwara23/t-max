@@ -246,7 +246,7 @@ class TmaxTvModule : Module() {
     }
 
     // ---- Subtítulos con estilo propio (1.10.0 o más nuevo; ver TmaxSubs.kt) ----
-    Function("setSubStyle") { json: String -> TmaxSubs.setStyle(SubStyle.parse(json)) }
+    Function("setSubStyle") { json: String -> TmaxSubs.applyStyle(SubStyle.parse(json)) }
 
     /** Pone la capa de subtítulos de T-Max sobre los reproductores que haya en pantalla. */
     Function("subsAttach") {

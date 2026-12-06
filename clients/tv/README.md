@@ -7,7 +7,7 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
-## Estado (1.10.0, corrección de compilación en 1.10.1)
+## Estado (1.10.0, correcciones de compilación en 1.10.1 y 1.10.2)
 
 - **Subtítulos con estilo propio** (Ajustes → Películas y series → Subtítulos), guardado por perfil:
   tamaño (Chico/Normal/Grande/Muy grande), fuente (Noto Sans Medium o SemiBold, la del sistema o una agregada),
