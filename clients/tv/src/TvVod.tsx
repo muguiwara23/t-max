@@ -270,20 +270,6 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
       <View style={[StyleSheet.absoluteFill, { padding: TV.pad, flexDirection: 'row', gap: TV.gap }, (open || play) && { display: 'none' }]}>
         <TvRail active={kind === 'movie' ? 'movies' : 'series'} nav={nav} />
 
-        {cat === HOME ? (
-          <View style={{ flex: 1 }}>
-            <TvVodHome kind={kind} version={version + extVersion}
-              onOpen={(it) => { if (isStalkerItem(it)) void rememberStalkerItem(it); setOpen(it); }}
-              onPlay={(it) => {
-                if (it.kind !== 'movie') return setOpen(it);
-                if (!it.completed && it.position >= 30) return askMovie(it, it.position, it.duration);
-                setPlay(movieRequest(it, null, null));
-              }}
-              onCont={(u) => void openCont(u)}
-              onBrowse={() => setCat(cont.length ? CONT : VOD_ALL)} />
-          </View>
-        ) : (
-        <>
         <TrapV style={[styles.panel, { width: CAT_W }]}>
           <FlatList
             data={cats}
@@ -306,6 +292,20 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
           />
         </TrapV>
 
+        {cat === HOME ? (
+          <View style={{ width: areaW }}>
+            <TvVodHome kind={kind} version={version + extVersion}
+              groups={cats.filter((e): e is Extract<Entry, { kind: 'cat' }> => e.kind === 'cat' && ![HOME, CONT, VOD_FAV, VOD_ALL].includes(e.id))}
+              onOpen={(it) => { if (isStalkerItem(it)) void rememberStalkerItem(it); setOpen(it); }}
+              onPlay={(it) => {
+                if (it.kind !== 'movie') return setOpen(it);
+                if (!it.completed && it.position >= 30) return askMovie(it, it.position, it.duration);
+                setPlay(movieRequest(it, null, null));
+              }}
+              onCont={(u) => void openCont(u)}
+              onBrowse={(id) => { setCat(id); catFocus.arm(); }} />
+          </View>
+        ) : (
         <View style={{ width: areaW }}>
           <View style={[styles.header, { height: TV.headerH }]}>
             <T kind="label" weight="semibold" color={colors.accent} lines={1} style={{ flex: 1 }}>{label}{catName ? ` · ${catName}` : ''}</T>
@@ -332,7 +332,6 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
           />
           </TrapV>
         </View>
-        </>
         )}
       </View>
 

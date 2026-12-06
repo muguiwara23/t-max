@@ -1489,7 +1489,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
               <T kind="caption" weight="bold" color={colors.textSecondary} style={styles.colHead}>GRUPOS · → canales · Atrás = cerrar</T>
               <FlatList
                 ref={sideList as never}
-                style={{ height: H - 44 }} // altura fija: con flex la lista no se dibujaba en la TV
+                style={{ height: H - 44 - 48 }} // altura fija: con flex la lista no se dibujaba en la TV
                 data={allGroups}
                 keyExtractor={(g) => g.id}
                 renderItem={({ item, index: i }) => (
@@ -1512,7 +1512,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
             </T>
             <FlatList
               ref={sideList as never}
-              style={{ height: H - 44 }} // altura fija: con flex la lista no se dibujaba en la TV
+              style={{ height: H - 44 - 48 }} // altura fija: con flex la lista no se dibujaba en la TV
               data={listChannels}
               keyExtractor={chKey}
               initialScrollIndex={listIdx > 3 ? listIdx - 3 : undefined}
@@ -1558,7 +1558,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
             <T kind="caption" color={colors.textSecondary}>Este canal no tiene guía.</T>
           ) : (
             <FlatList
-              style={{ height: H - 100 }}
+              style={{ height: H - 100 - 40 }}
               data={progList}
               keyExtractor={(p) => String(p.start)}
               initialScrollIndex={Math.max(0, progList.findIndex((p) => p.end > now) - 2)}
@@ -1660,7 +1660,7 @@ const styles = StyleSheet.create({
   // Paneles flotantes (como antes): separados de las orillas y redondeados.
   sheet: { position: 'absolute', right: 16, top: 16, bottom: 16, width: 380, borderRadius: radius.xl, backgroundColor: '#14171CF2', paddingHorizontal: 16, paddingVertical: 14, gap: 2 },
   // Pantalla completa: una sola columna a la izquierda (grupos o canales, nunca las dos encimadas).
-  side: { position: 'absolute', left: 16, top: 16, bottom: 16, width: 380, borderRadius: radius.xl, backgroundColor: '#0B0D10F2', paddingTop: 12, paddingHorizontal: 10 },
+  side: { position: 'absolute', left: 16, top: 16, bottom: 16, width: 380, borderRadius: radius.xl, backgroundColor: '#0B0D10F2', paddingTop: 12, paddingBottom: 12, paddingHorizontal: 10 },
   col: { flex: 1 },
   colHead: { marginLeft: 8, marginBottom: 4 },
   live: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 8, height: 20, borderRadius: radius.pill, backgroundColor: '#FF5A4E33' },

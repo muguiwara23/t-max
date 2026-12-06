@@ -1,14 +1,17 @@
-// Inicio de Películas/Series en T-Max TV: un título destacado arriba (fondo grande, sinopsis, Ver · Más
-// info · Mi lista · Categorías) y filas: Continuar viendo, Top 10 de la semana, Agregadas recientemente,
-// Mejor calificadas y Mi lista. El destacado cambia al título que tenga la selección.
-// El Top 10 sale de la fuente de fichas elegida (Cinemeta, TMDB o un servidor propio) cruzada con el catálogo:
-// solo aparece lo que SÍ está en la lista. Si algo falla, el resto del inicio funciona igual.
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, Image, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+// Inicio de Películas/Series en T-Max TV (a la derecha de la columna de grupos):
+//  · Arriba, un carrusel con el Top 10 de la semana que está en tu lista: número grande, fondo, sinopsis y
+//    Ver · Más info · Mi lista. Cambia solo cada 8 s; con la selección encima se detiene y ← → pasan de uno a otro.
+//  · Debajo, filas: Continuar viendo, Mi lista, Agregadas recientemente, Mejor calificadas y luego TODOS los
+//    grupos del proveedor en su orden, cada uno con su número de títulos y "Ver todo ›" al final.
+// La sinopsis y el fondo salen primero del proveedor; de TMDB/Cinemeta solo si el proveedor no los trae.
+// Las filas se cargan al acercarse (la lista vertical solo dibuja las cercanas).
+import { useEffect, useRef, useState } from 'react';
+import { FlatList, Image, Pressable, StyleSheet, View } from 'react-native';
 
 import { catalogRefs, getMetaPrefs, matchTrending, trending, type MetaItem } from '@shared/data/meta';
 import {
-  VOD_FAV, continueWatching, getVodItems, listVodItems, toggleVodFavorite, vodRow, type UserVod, type VodItem,
+  VOD_FAV, continueWatching, getVodItems, listVodItems, movieDetail, seriesDetail, toggleVodFavorite, vodRow,
+  type UserVod, type VodItem,
 } from '@shared/data/vod';
 import { colors, radius } from '@shared/theme';
 import Icon from '@shared/ui/Icon';
@@ -17,205 +20,294 @@ import Poster, { TONES } from '@shared/ui/Poster';
 
 import { vodHiddenSources } from './listPrefs';
 import { visibleVod } from './parental';
+import { setCapture, useRemote } from './remote';
+import { isStalkerCat, stalkerItems } from './stalkerVod';
 
-const CARD_W = 104;
+const CARD_W = 96;
 const CARD_H = CARD_W * 1.5;
-const ROW_H = CARD_H + 34;
-const HERO_H = 262;
+const ROW_H = 30 + CARD_H + 26; // título + póster + nombre
+const ROW_GAP = 12;
+const HERO_H = 250;
+const HEAD_H = HERO_H + 16;
+const AUTO_MS = 8000;
 
-/** Lo que muestra el destacado: un título del catálogo (con su ficha de tendencias si la hay) o algo a medias. */
-type Feat = { item: VodItem | null; cont: UserVod | null; meta: MetaItem | null; rank: number | null };
-type Card = { key: string; feat: Feat; title: string; poster: string | null; pct: number };
-type Row = { id: string; title: string; cards: Card[]; numbered?: boolean; note?: string };
+type Slide = { item: VodItem; meta: MetaItem | null; rank: number | null };
+type RowDef = { id: string; title: string; count: number | null; type: 'cont' | 'fav' | 'recent' | 'best' | 'cat' };
+type Card = { key: string; title: string; poster: string | null; rating: string | null; pct: number; item: VodItem | null; cont: UserVod | null };
 
-export default function TvVodHome({ kind, version, onOpen, onPlay, onCont, onBrowse }: {
+export default function TvVodHome({ kind, version, groups, onOpen, onPlay, onCont, onBrowse }: {
   kind: 'movie' | 'series';
   version: number;
-  /** Más info: abrir la ficha. */
+  /** Grupos del proveedor, en su orden (ya sin ocultos ni bloqueados). */
+  groups: { id: string; name: string; count: number | null }[];
   onOpen: (it: VodItem) => void;
-  /** Ver: película (pregunta si ya está empezada) o serie (abre su ficha). */
   onPlay: (it: VodItem) => void;
-  /** Algo de "Continuar viendo". */
   onCont: (u: UserVod) => void;
-  /** Ir a las categorías (la vista de antes). */
-  onBrowse: () => void;
+  /** "Ver todo ›" de un grupo: abrirlo en la cuadrícula. */
+  onBrowse: (id: string) => void;
 }) {
-  const [rows, setRows] = useState<Row[] | null>(null);
-  const [feat, setFeat] = useState<Feat | null>(null);
-  const [favV, setFavV] = useState(0);
+  const [slides, setSlides] = useState<Slide[]>([]);
+  const [idx, setIdx] = useState(0);
+  const [heroOn, setHeroOn] = useState(false);
   const [credit, setCredit] = useState<string | null>(null);
-  const scroll = useRef<ScrollView>(null);
-  const rowY = useRef<Record<string, number>>({});
+  const [topNote, setTopNote] = useState<string | null>(null);
+  const [fixed, setFixed] = useState<{ cont: UserVod[]; fav: number }>({ cont: [], fav: 0 });
+  const [favV, setFavV] = useState(0);
+  // Ficha del proveedor del título a la vista (sinopsis y fondo), pedida una sola vez por título.
+  const prov = useRef(new Map<string, { synopsis: string | null; backdrop: string | null }>());
+  const [, setProvV] = useState(0);
+  const list = useRef<FlatList<RowDef>>(null);
 
+  // Carrusel: Top 10 de la semana (si no se puede, lo más reciente o lo mejor calificado).
   useEffect(() => {
     let alive = true;
     (async () => {
       const off = await vodHiddenSources(kind).catch(() => new Set<string>());
       const keep = (l: VodItem[]) => visibleVod(off.size ? l.filter((x) => !off.has(x.source_id)) : l);
-      const card = (it: VodItem, meta: MetaItem | null = null, rank: number | null = null): Card => ({
-        key: it.key, title: it.title, poster: it.poster,
-        pct: it.duration > 0 && !it.completed ? Math.min(100, (it.position / it.duration) * 100) : 0,
-        feat: { item: it, cont: null, meta, rank },
-      });
-      const [cont, recent, best, favs, prefs] = await Promise.all([
+      const [cont, favs, prefs] = await Promise.all([
         continueWatching(kind, null, 20).catch(() => [] as UserVod[]),
-        vodRow(kind, 'added', 30).catch(() => [] as VodItem[]),
-        vodRow(kind, 'rating', 30).catch(() => [] as VodItem[]),
-        listVodItems(kind, null, VOD_FAV, 30, 0).catch(() => [] as VodItem[]),
+        listVodItems(kind, null, VOD_FAV, 1, 0).catch(() => [] as VodItem[]),
         getMetaPrefs(),
       ]);
       if (!alive) return;
-      setCredit(prefs.source === 'tmdb' ? 'Top 10 y fondos: TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.' : prefs.source === 'cinemeta' ? 'Top 10: Cinemeta.' : 'Top 10: tu servidor.');
-      const out: Row[] = [];
-      if (cont.length) {
-        out.push({
-          id: 'cont', title: 'Continuar viendo',
-          cards: cont.map((u) => ({
-            key: u.key, title: u.title ?? '', poster: u.poster,
-            pct: u.duration > 0 ? Math.min(100, (u.position / u.duration) * 100) : 0,
-            feat: { item: null, cont: u, meta: null, rank: null },
-          })),
-        });
-      }
-      // Lugar del Top 10 (se llena cuando responde el servicio, para no frenar lo demás).
-      out.push({ id: 'top', title: 'Top 10 de la semana', cards: [], numbered: true, note: 'Cargando…' });
-      if (recent.length) out.push({ id: 'recent', title: 'Agregadas recientemente', cards: keep(recent).map((x) => card(x)) });
-      if (best.length) out.push({ id: 'best', title: 'Mejor calificadas', cards: keep(best).map((x) => card(x)) });
-      if (favs.length) out.push({ id: 'fav', title: 'Mi lista', cards: keep(favs).map((x) => card(x)) });
-      setRows(out);
-      const first = out.find((r) => r.cards.length)?.cards[0];
-      setFeat((f) => f ?? first?.feat ?? null);
-
-      // Top 10: tendencias de la semana que estén en el catálogo.
-      let top: Card[] = [];
-      let note: string | undefined;
+      setFixed({ cont, fav: favs.length });
+      setCredit(prefs.source === 'tmdb' ? 'This product uses the TMDB API but is not endorsed or certified by TMDB.' : null);
+      let s: Slide[] = [];
       try {
         const [metas, refs] = await Promise.all([trending(kind), catalogRefs(kind)]);
         const pairs = matchTrending(metas, refs, 10);
-        const items = keep(await getVodItems(pairs.map((p) => p[0])));
-        const metaOf = new Map(pairs.map((p) => [p[0], p[1]]));
-        top = items.map((it, i) => card(it, metaOf.get(it.key) ?? null, i + 1));
-        if (top.length === 0) note = 'Ninguno de los títulos de moda esta semana está en tu lista.';
+        const meta = new Map(pairs.map((p) => [p[0], p[1]]));
+        s = keep(await getVodItems(pairs.map((p) => p[0]))).map((it, i) => ({ item: it, meta: meta.get(it.key) ?? null, rank: i + 1 }));
+        setTopNote(s.length ? null : 'Nada del Top 10 de esta semana está en tu lista.');
       } catch (e) {
-        note = `No se pudo cargar: ${e instanceof Error ? e.message : String(e)}`;
+        setTopNote(`Top 10: ${e instanceof Error ? e.message : String(e)}`);
+      }
+      if (s.length === 0) {
+        const r = keep(await vodRow(kind, 'added', 5).catch(() => []));
+        s = (r.length ? r : keep(await vodRow(kind, 'rating', 5).catch(() => []))).map((it) => ({ item: it, meta: null, rank: null }));
       }
       if (!alive) return;
-      setRows((rs) => (rs ?? []).map((r) => (r.id === 'top' ? { ...r, cards: top, note } : r)).filter((r) => r.id !== 'top' || r.cards.length || r.note));
-      // El N.º 1 de la semana es el destacado al entrar.
-      if (top[0]) setFeat(top[0].feat);
+      setSlides(s);
+      setIdx(0);
     })();
     return () => {
       alive = false;
     };
   }, [kind, version]);
 
-  // Datos del destacado.
-  const f = feat;
-  const title = f?.item?.title ?? f?.cont?.title ?? f?.meta?.title ?? '';
-  const backdrop = f?.meta?.backdrop ?? null;
-  const poster = f?.item?.poster ?? f?.cont?.poster ?? f?.meta?.poster ?? null;
-  const year = f?.item?.year ?? f?.meta?.year ?? null;
-  const rating = f?.item?.rating ?? (f?.meta?.rating ? String(f.meta.rating) : null);
-  const metaLine = [year, rating ? `★ ${rating}` : null, f?.cont?.subtitle ?? null].filter(Boolean).join('  ·  ');
-  const fav = !!f?.item?.favorite;
+  // Cambia solo, salvo con la selección encima.
+  useEffect(() => {
+    if (heroOn || slides.length < 2) return;
+    const t = setInterval(() => setIdx((i) => (i + 1) % slides.length), AUTO_MS);
+    return () => clearInterval(t);
+  }, [heroOn, slides.length]);
 
-  const play = () => {
-    if (f?.cont) onCont(f.cont);
-    else if (f?.item) onPlay(f.item);
+  // Con la selección en el carrusel: ← → pasan de título y OK abre la ficha.
+  useEffect(() => {
+    setCapture(heroOn ? 'selectH' : 'none');
+  }, [heroOn]);
+  useEffect(() => () => setCapture('none'), []);
+  const slide = slides[idx] ?? null;
+  /** Al abrir una ficha o el reproductor, las flechas y OK vuelven a ser de Android. */
+  const leave = (fn: () => void) => {
+    setHeroOn(false);
+    setCapture('none');
+    fn();
   };
-  const info = () => {
-    if (f?.cont) onCont(f.cont);
-    else if (f?.item) onOpen(f.item);
-  };
+  useRemote((e) => {
+    if (!heroOn || e.action !== 'down' || slides.length === 0) return;
+    if (e.key === 'left') setIdx((i) => (i - 1 + slides.length) % slides.length);
+    else if (e.key === 'right') setIdx((i) => (i + 1) % slides.length);
+    else if (e.key === 'select' && e.repeat === 0 && slide) leave(() => onOpen(slide.item));
+  });
+
+  // Ficha del proveedor del título a la vista (con una pausa, para no pedir al pasar rápido).
+  useEffect(() => {
+    if (!slide || prov.current.has(slide.item.key)) return;
+    const it = slide.item;
+    const t = setTimeout(() => {
+      const p = it.kind === 'movie'
+        ? movieDetail(it).then((d) => ({ synopsis: d.synopsis, backdrop: d.backdrop }))
+        : seriesDetail(it).then((d) => ({ synopsis: d.summary.synopsis, backdrop: null as string | null }));
+      void p.catch(() => ({ synopsis: null, backdrop: null })).then((v) => {
+        prov.current.set(it.key, v);
+        setProvV((x) => x + 1);
+      });
+    }, 600);
+    return () => clearTimeout(t);
+  }, [slide?.item.key]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const pv = slide ? prov.current.get(slide.item.key) : undefined;
+  const synopsis = pv?.synopsis || slide?.meta?.description || null;
+  const backdrop = pv?.backdrop || slide?.meta?.backdrop || null;
+  const fav = !!slide?.item.favorite;
+  const metaLine = slide ? [slide.item.year ?? slide.meta?.year, slide.item.rating ? `★ ${slide.item.rating}` : slide.meta?.rating ? `★ ${slide.meta.rating}` : null].filter(Boolean).join('  ·  ') : '';
+
   const toggleFav = async () => {
-    if (!f?.item) return;
-    await toggleVodFavorite({ key: f.item.key, kind: f.item.kind, title: f.item.title, poster: f.item.poster }, !fav).catch(() => {});
-    f.item.favorite = !fav;
+    if (!slide) return;
+    const it = slide.item;
+    await toggleVodFavorite({ key: it.key, kind: it.kind, title: it.title, poster: it.poster }, !fav).catch(() => {});
+    it.favorite = !fav;
     setFavV((v) => v + 1);
   };
 
-  const shown = useMemo(() => rows ?? [], [rows]);
+  const rows: RowDef[] = [
+    ...(fixed.cont.length ? [{ id: 'cont', title: 'Continuar viendo', count: null, type: 'cont' as const }] : []),
+    ...(fixed.fav ? [{ id: 'fav', title: 'Mi lista', count: null, type: 'fav' as const }] : []),
+    { id: 'recent', title: 'Agregadas recientemente', count: null, type: 'recent' },
+    { id: 'best', title: 'Mejor calificadas', count: null, type: 'best' },
+    ...groups.map((g) => ({ id: g.id, title: g.name, count: g.count, type: 'cat' as const })),
+  ];
+  const toRow = (i: number) => list.current?.scrollToOffset({ offset: HEAD_H + i * (ROW_H + ROW_GAP) - 6, animated: true });
 
-  return (
-    <View style={{ flex: 1 }}>
-      {/* Destacado: fondo grande a la derecha, texto y botones a la izquierda. */}
-      <View style={styles.hero}>
+  const header = (
+    <View style={{ height: HEAD_H }}>
+      <Pressable
+        onFocus={() => { setHeroOn(true); list.current?.scrollToOffset({ offset: 0, animated: true }); }}
+        onBlur={() => setHeroOn(false)}
+        style={({ focused }) => [styles.hero, focused && styles.heroFocus]}>
         {backdrop ? (
           <Image source={{ uri: backdrop }} resizeMode="cover" style={styles.heroImg} />
-        ) : poster ? (
-          <Image source={{ uri: poster }} blurRadius={16} resizeMode="cover" style={[styles.heroImg, { opacity: 0.45 }]} />
+        ) : slide?.item.poster ? (
+          <Image source={{ uri: slide.item.poster }} blurRadius={16} resizeMode="cover" style={[styles.heroImg, { opacity: 0.45 }]} />
         ) : null}
-        <View style={styles.heroShadeL} pointerEvents="none" />
-        <View style={styles.heroShadeB} pointerEvents="none" />
-        <View style={styles.heroText}>
-          {f?.rank ? <T kind="caption" weight="bold" color={colors.accent}>N.º {f.rank} ESTA SEMANA EN TU CATÁLOGO</T> : null}
-          <T kind="display" weight="bold" lines={2}>{title || (rows ? 'Películas y series' : 'Cargando…')}</T>
-          {metaLine ? <T kind="label" color={colors.textSecondary}>{metaLine}</T> : null}
-          {f?.meta?.description ? <T kind="label" color={colors.text} lines={3} style={{ maxWidth: 460 }}>{f.meta.description}</T> : null}
-          <View style={styles.heroBtns}>
-            <HeroBtn primary icon="play" label={f?.cont ? 'Continuar' : 'Ver'} onPress={play} />
-            <HeroBtn icon="list" label="Más info" onPress={info} />
-            {f?.item ? <HeroBtn icon={fav ? 'check' : 'plus'} label={fav ? 'En mi lista' : 'Mi lista'} onPress={() => void toggleFav()} key={`fav-${favV}`} /> : null}
-            <HeroBtn icon="movies" label="Categorías" onPress={onBrowse} />
+        <View style={styles.shadeL} pointerEvents="none" />
+        {slide?.rank ? <T weight="bold" style={styles.rank} color={colors.text}>{slide.rank}</T> : null}
+        <View style={[styles.heroText, slide?.rank ? { left: 92 } : null]}>
+          {slide?.rank ? <T kind="caption" weight="bold" color={colors.accent}>TOP 10 DE LA SEMANA EN TU LISTA</T> : null}
+          <T kind="title" weight="bold" lines={2}>{slide?.item.title ?? (topNote ? 'Películas y series' : 'Cargando…')}</T>
+          {metaLine ? <T kind="caption" color={colors.textSecondary}>{metaLine}</T> : null}
+          {synopsis ? <T kind="caption" color={colors.text} lines={3} style={{ maxWidth: 380 }}>{synopsis}</T> : null}
+          <View style={styles.dots}>
+            {slides.map((_, i) => <View key={i} style={[styles.dot, i === idx && styles.dotOn]} />)}
           </View>
+          {heroOn ? <T kind="caption" color={colors.textTertiary}>← → cambiar · OK = ficha · ↓ botones</T> : null}
         </View>
+      </Pressable>
+      <View style={styles.heroBtns}>
+        <HeroBtn primary icon="play" label="Ver" onPress={() => slide && leave(() => onPlay(slide.item))} />
+        <HeroBtn icon="list" label="Más info" onPress={() => slide && leave(() => onOpen(slide.item))} />
+        <HeroBtn icon={fav ? 'check' : 'plus'} label={fav ? 'En mi lista' : 'Mi lista'} onPress={() => void toggleFav()} key={`fav-${favV}`} />
+        {credit ? <T kind="caption" color={colors.textTertiary} lines={2} style={{ flex: 1, marginLeft: 8 }}>{credit}</T> : null}
+        {topNote && !credit ? <T kind="caption" color={colors.textTertiary} lines={1} style={{ flex: 1, marginLeft: 8 }}>{topNote}</T> : null}
       </View>
+    </View>
+  );
 
-      <ScrollView ref={scroll} style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 40 }} showsVerticalScrollIndicator={false}>
-        {shown.map((r, ri) => (
-          <View key={r.id} onLayout={(e) => { rowY.current[r.id] = e.nativeEvent.layout.y; }} style={{ marginTop: ri === 0 ? 4 : 14 }}>
-            <T kind="title" weight="bold" style={{ marginBottom: 6 }}>{r.title}</T>
-            {r.cards.length === 0 ? (
-              <T kind="caption" color={colors.textTertiary} style={{ height: 24 }}>{r.note ?? ''}</T>
-            ) : (
-              <FlatList
-                horizontal
-                data={r.cards}
-                keyExtractor={(c) => c.key}
-                style={{ height: ROW_H }}
-                showsHorizontalScrollIndicator={false}
-                initialNumToRender={8}
-                windowSize={5}
-                getItemLayout={(_d, i) => ({ length: (r.numbered ? CARD_W + 46 : CARD_W) + 14, offset: ((r.numbered ? CARD_W + 46 : CARD_W) + 14) * i, index: i })}
-                renderItem={({ item: c, index }) => (
-                  <Pressable
-                    hasTVPreferredFocus={ri === 0 && index === 0}
-                    onFocus={() => {
-                      setFeat(c.feat);
-                      scroll.current?.scrollTo({ y: Math.max(0, (rowY.current[r.id] ?? 0) - 4), animated: true });
-                    }}
-                    onPress={() => (c.feat.cont ? onCont(c.feat.cont) : c.feat.item && onOpen(c.feat.item))}
-                    style={{ flexDirection: 'row', alignItems: 'flex-end', marginRight: 14 }}>
-                    {({ focused }) => (
-                      <>
-                        {r.numbered ? <T weight="bold" style={styles.rank} color={focused ? colors.accent : colors.textTertiary}>{index + 1}</T> : null}
-                        <View style={{ width: CARD_W }}>
-                          <View style={[styles.card, focused && styles.cardFocus]}>
-                            <Poster uri={c.poster} title={c.title} width={CARD_W - 4} tone={TONES[index % TONES.length]!} radiusPx={radius.sm - 2} />
-                            {c.pct > 0 ? <View style={styles.pbar}><View style={[styles.pfill, { width: `${c.pct}%` }]} /></View> : null}
-                          </View>
-                          <T kind="caption" weight={focused ? 'bold' : 'medium'} lines={1} color={focused ? colors.text : colors.textSecondary} style={{ marginTop: 4 }}>{c.title}</T>
-                        </View>
-                      </>
-                    )}
-                  </Pressable>
+  return (
+    <FlatList
+      ref={list}
+      data={rows}
+      keyExtractor={(r) => r.id}
+      ListHeaderComponent={header}
+      style={{ flex: 1 }}
+      contentContainerStyle={{ paddingBottom: 220 }}
+      showsVerticalScrollIndicator={false}
+      initialNumToRender={4}
+      windowSize={5}
+      getItemLayout={(_d, i) => ({ length: ROW_H + ROW_GAP, offset: HEAD_H + i * (ROW_H + ROW_GAP), index: i })}
+      renderItem={({ item: r, index }) => (
+        <HomeRow def={r} kind={kind} version={version} cont={fixed.cont} onFocusRow={() => toRow(index)}
+          onOpen={onOpen} onCont={onCont} onBrowse={onBrowse} />
+      )}
+    />
+  );
+}
+
+/** Una fila: carga sus títulos al dibujarse (solo las cercanas a la vista). */
+function HomeRow({ def, kind, version, cont, onFocusRow, onOpen, onCont, onBrowse }: {
+  def: RowDef;
+  kind: 'movie' | 'series';
+  version: number;
+  cont: UserVod[];
+  onFocusRow: () => void;
+  onOpen: (it: VodItem) => void;
+  onCont: (u: UserVod) => void;
+  onBrowse: (id: string) => void;
+}) {
+  const [cards, setCards] = useState<Card[] | null>(null);
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      const off = await vodHiddenSources(kind).catch(() => new Set<string>());
+      const keep = (l: VodItem[]) => visibleVod(off.size ? l.filter((x) => !off.has(x.source_id)) : l);
+      const fromItem = (it: VodItem): Card => ({
+        key: it.key, title: it.title, poster: it.poster, rating: it.rating, item: it, cont: null,
+        pct: it.duration > 0 && !it.completed ? Math.min(100, (it.position / it.duration) * 100) : 0,
+      });
+      let out: Card[] = [];
+      if (def.type === 'cont') {
+        out = cont.map((u) => ({ key: u.key, title: u.title ?? '', poster: u.poster, rating: null, item: null, cont: u, pct: u.duration > 0 ? Math.min(100, (u.position / u.duration) * 100) : 0 }));
+      } else if (def.type === 'fav') out = keep(await listVodItems(kind, null, VOD_FAV, 20, 0).catch(() => [])).map(fromItem);
+      else if (def.type === 'recent' || def.type === 'best') out = keep(await vodRow(kind, def.type === 'recent' ? 'added' : 'rating', 20).catch(() => [])).map(fromItem);
+      else if (isStalkerCat(def.id)) out = visibleVod((await stalkerItems(def.id, 1).catch(() => ({ items: [] as VodItem[], more: false }))).items).map(fromItem);
+      else out = keep(await listVodItems(kind, null, def.id, 20, 0).catch(() => [])).map(fromItem);
+      if (alive) setCards(out);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [def.id, kind, version]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const seeAll = def.type === 'cat';
+  const data: (Card | 'all')[] = cards ? (seeAll && cards.length ? [...cards, 'all'] : cards) : [];
+  return (
+    <View style={{ height: ROW_H, marginBottom: ROW_GAP }}>
+      <View style={styles.rowHead}>
+        <T kind="label" weight="bold" lines={1} style={{ flexShrink: 1 }}>{def.title}</T>
+        {def.count ? <T kind="caption" color={colors.textTertiary}>{def.count.toLocaleString('es-MX')}</T> : null}
+      </View>
+      {cards === null ? (
+        <T kind="caption" color={colors.textTertiary}>Cargando…</T>
+      ) : cards.length === 0 ? (
+        <T kind="caption" color={colors.textTertiary}>{def.type === 'recent' ? 'Actualiza tu lista una vez para ver lo más nuevo.' : 'Sin títulos.'}</T>
+      ) : (
+        <FlatList
+          horizontal
+          data={data}
+          keyExtractor={(c) => (c === 'all' ? '__all' : c.key)}
+          style={{ height: CARD_H + 26 }}
+          showsHorizontalScrollIndicator={false}
+          initialNumToRender={8}
+          windowSize={5}
+          getItemLayout={(_d, i) => ({ length: CARD_W + 12, offset: (CARD_W + 12) * i, index: i })}
+          renderItem={({ item: c, index }) => (
+            c === 'all' ? (
+              <Pressable onFocus={onFocusRow} onPress={() => onBrowse(def.id)} style={({ focused }) => [styles.all, focused && styles.allFocus]}>
+                {({ focused }) => (
+                  <>
+                    <T kind="label" weight="bold" color={focused ? colors.onAccent : colors.text}>Ver todo ›</T>
+                    {def.count ? <T kind="caption" color={focused ? colors.onAccent : colors.textSecondary}>{def.count.toLocaleString('es-MX')} títulos</T> : null}
+                  </>
                 )}
-              />
-            )}
-            {r.id === 'top' && r.cards.length > 0 && credit ? <T kind="caption" color={colors.textTertiary} lines={1}>{credit}</T> : null}
-          </View>
-        ))}
-      </ScrollView>
+              </Pressable>
+            ) : (
+              <Pressable onFocus={onFocusRow} onPress={() => (c.cont ? onCont(c.cont) : c.item && onOpen(c.item))} style={{ width: CARD_W, marginRight: 12 }}>
+                {({ focused }) => (
+                  <>
+                    <View style={[styles.card, focused && styles.cardFocus]}>
+                      <Poster uri={c.poster} title={c.title} width={CARD_W - 4} tone={TONES[index % TONES.length]!} radiusPx={radius.sm - 2} />
+                      {c.rating && Number(c.rating) > 0 ? <View style={styles.rate}><T kind="caption" weight="bold" color={colors.onAccent}>{c.rating}</T></View> : null}
+                      {c.pct > 0 ? <View style={styles.pbar}><View style={[styles.pfill, { width: `${c.pct}%` }]} /></View> : null}
+                    </View>
+                    <T kind="caption" weight={focused ? 'bold' : 'medium'} lines={1} color={focused ? colors.text : colors.textSecondary} style={{ marginTop: 4 }}>{c.title}</T>
+                  </>
+                )}
+              </Pressable>
+            )
+          )}
+        />
+      )}
     </View>
   );
 }
 
-function HeroBtn({ icon, label, onPress, primary }: { icon: 'play' | 'list' | 'plus' | 'check' | 'movies'; label: string; onPress: () => void; primary?: boolean }) {
+function HeroBtn({ icon, label, onPress, primary }: { icon: 'play' | 'list' | 'plus' | 'check'; label: string; onPress: () => void; primary?: boolean }) {
   return (
     <Pressable onPress={onPress} style={({ focused }) => [styles.hBtn, primary && styles.hBtnPrimary, focused && styles.hBtnFocus]}>
       {({ focused }) => (
         <>
-          <Icon name={icon} size={16} color={focused || primary ? colors.onAccent : colors.text} />
+          <Icon name={icon} size={15} color={focused || primary ? colors.onAccent : colors.text} />
           <T kind="label" weight="bold" color={focused || primary ? colors.onAccent : colors.text}>{label}</T>
         </>
       )}
@@ -224,18 +316,25 @@ function HeroBtn({ icon, label, onPress, primary }: { icon: 'play' | 'list' | 'p
 }
 
 const styles = StyleSheet.create({
-  hero: { height: HERO_H, borderRadius: radius.lg, backgroundColor: colors.panel, marginBottom: 6 },
-  heroImg: { position: 'absolute', right: 0, top: 0, bottom: 0, width: '72%', borderRadius: radius.lg },
-  heroShadeL: { position: 'absolute', left: 0, top: 0, bottom: 0, width: '62%', borderRadius: radius.lg, backgroundColor: 'rgba(10,11,13,0.78)' },
-  heroShadeB: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 60, borderBottomLeftRadius: radius.lg, borderBottomRightRadius: radius.lg, backgroundColor: 'rgba(10,11,13,0.45)' },
-  heroText: { position: 'absolute', left: 22, top: 18, bottom: 16, width: 500, gap: 5, justifyContent: 'flex-end' },
-  heroBtns: { flexDirection: 'row', gap: 8, marginTop: 8 },
-  hBtn: { height: 36, paddingHorizontal: 14, borderRadius: radius.pill, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: 'rgba(255,255,255,0.16)' },
+  hero: { height: HERO_H - 46, borderRadius: radius.lg, backgroundColor: colors.panel, borderWidth: 2, borderColor: 'transparent' },
+  heroFocus: { borderColor: colors.accent },
+  heroImg: { position: 'absolute', right: 0, top: 0, bottom: 0, width: '74%', borderRadius: radius.lg },
+  shadeL: { position: 'absolute', left: 0, top: 0, bottom: 0, width: '64%', borderRadius: radius.lg, backgroundColor: 'rgba(10,11,13,0.8)' },
+  rank: { position: 'absolute', left: 14, bottom: 6, fontSize: 96, lineHeight: 104, opacity: 0.9 },
+  heroText: { position: 'absolute', left: 18, top: 12, bottom: 12, width: 420, gap: 3, justifyContent: 'flex-end' },
+  dots: { flexDirection: 'row', gap: 4, marginTop: 4 },
+  dot: { width: 8, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.3)' },
+  dotOn: { width: 22, backgroundColor: colors.accent },
+  heroBtns: { height: 46, flexDirection: 'row', alignItems: 'center', gap: 8, paddingTop: 8 },
+  hBtn: { height: 34, paddingHorizontal: 14, borderRadius: radius.pill, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: 'rgba(255,255,255,0.14)' },
   hBtnPrimary: { backgroundColor: colors.text },
   hBtnFocus: { backgroundColor: colors.accent, transform: [{ scale: 1.05 }] },
+  rowHead: { height: 30, flexDirection: 'row', alignItems: 'center', gap: 8 },
   card: { borderRadius: radius.sm, borderWidth: 2, borderColor: 'transparent' },
   cardFocus: { borderColor: colors.accent, transform: [{ scale: 1.05 }] },
-  rank: { fontSize: 64, lineHeight: 70, width: 46, textAlign: 'right', marginRight: -4 },
+  rate: { position: 'absolute', left: 4, top: 4, paddingHorizontal: 5, borderRadius: 5, backgroundColor: colors.accent },
   pbar: { position: 'absolute', left: 6, right: 6, bottom: 6, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.25)' },
   pfill: { height: 4, borderRadius: 2, backgroundColor: colors.accent },
+  all: { width: CARD_W, height: CARD_H, borderRadius: radius.sm, borderWidth: 2, borderStyle: 'dashed', borderColor: colors.textTertiary, alignItems: 'center', justifyContent: 'center', gap: 4 },
+  allFocus: { backgroundColor: colors.accent, borderColor: colors.accent, borderStyle: 'solid' },
 });
