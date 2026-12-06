@@ -7,6 +7,18 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (1.8.3)
+
+- Inicio de Películas/Series: al entrar al contenido **se esconde la columna de grupos** (queda una orilla con ›);
+  con ← se vuelve a abrir.
+- Carrusel: ya no da la vuelta (en el N.º 1, ← abre la columna); el **10** ya no se encima con el texto.
+- Filas nuevas en lugar de los grupos del proveedor (que siguen en la columna):
+  - **Recomendadas para ti**: se calculan en la TV con lo que más ve el perfil (sus grupos favoritos, lo mejor
+    calificado que aún no empieza). No se manda nada a ningún servicio.
+  - **Por plataforma** ("En …"): solo con llave de TMDB; los nombres los da TMDB (región MX), sin logos.
+  - **Por género** (Acción, Suspenso, Documentales, Series cortas…), con TMDB o Cinemeta.
+  - Cada fila muestra solo lo que **sí está en tu lista**; si hay menos de 3 títulos, no aparece.
+
 ## Estado (1.8.2)
 
 - Arreglo: el inicio de Películas/Series salía vacío en la TV (su lista usaba `flex: 1`; aquí necesita altura fija).

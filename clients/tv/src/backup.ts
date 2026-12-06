@@ -20,6 +20,8 @@ const TABLES: Record<string, string> = {
 };
 /** Ajustes que no se respaldan (son de este aparato o de esta sesión). */
 const SKIP_SETTINGS = new Set(['tvRemoteTokens', 'tvRecPath', 'metaTrend:movie', 'metaTrend:series']);
+/** Cachés de listas públicas (tendencias, plataformas, géneros): no se respaldan, se vuelven a pedir. */
+const skip = (k: string) => SKIP_SETTINGS.has(k) || k.startsWith('metaProv:') || k.startsWith('metaRow:');
 
 type Row = Record<string, string | number | null>;
 
@@ -44,7 +46,7 @@ export async function buildBackup(): Promise<string> {
     if (ddl) await db.execAsync(ddl);
     tables[t] = await db.getAllAsync<Row>(`SELECT * FROM ${t}`).catch(() => []);
   }
-  const settings = (await db.getAllAsync<Row>('SELECT key, value FROM settings')).filter((r) => !SKIP_SETTINGS.has(String(r.key)));
+  const settings = (await db.getAllAsync<Row>('SELECT key, value FROM settings')).filter((r) => !skip(String(r.key)));
   const b: Backup = { app: 'T-Max TV', format: 1, version: TV_VERSION, at: Date.now(), sources, tables, settings };
   return JSON.stringify(b);
 }
@@ -76,7 +78,7 @@ export async function applyBackup(text: string): Promise<{ sources: number }> {
       }
     }
     for (const r of b.settings ?? []) {
-      if (typeof r.key !== 'string' || SKIP_SETTINGS.has(r.key)) continue;
+      if (typeof r.key !== 'string' || skip(r.key)) continue;
       await db.runAsync('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', [r.key, r.value == null ? '' : String(r.value)]);
     }
   });

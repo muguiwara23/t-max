@@ -1,16 +1,17 @@
 // Inicio de Películas/Series en T-Max TV (a la derecha de la columna de grupos):
 //  · Arriba, un carrusel con el Top 10 de la semana que está en tu lista: número grande, fondo, sinopsis y
 //    Ver · Más info · Mi lista. Cambia solo cada 8 s; con la selección encima se detiene y ← → pasan de uno a otro.
-//  · Debajo, filas: Continuar viendo, Mi lista, Agregadas recientemente, Mejor calificadas y luego TODOS los
-//    grupos del proveedor en su orden, cada uno con su número de títulos y "Ver todo ›" al final.
+//  · Debajo, filas: Continuar viendo, Recomendadas para ti (calculadas en la TV), Mi lista, Agregadas
+//    recientemente, Mejor calificadas, y luego por plataforma ("En …", con TMDB) y por género (Acción,
+//    Documentales…). Los grupos del proveedor NO se repiten aquí: están en la columna de la izquierda.
 // La sinopsis y el fondo salen primero del proveedor; de TMDB/Cinemeta solo si el proveedor no los trae.
 // Las filas se cargan al acercarse (la lista vertical solo dibuja las cercanas).
 import { useEffect, useRef, useState } from 'react';
 import { Dimensions, FlatList, Image, Pressable, StyleSheet, View } from 'react-native';
 
-import { catalogRefs, getMetaPrefs, matchTrending, trending, type MetaItem } from '@shared/data/meta';
+import { catalogRefs, getMetaPrefs, homeRowItems, homeRows, matchTrending, trending, type CatalogRef, type MetaItem } from '@shared/data/meta';
 import {
-  VOD_FAV, continueWatching, getVodItems, listVodItems, movieDetail, seriesDetail, toggleVodFavorite, vodRow,
+  VOD_FAV, continueWatching, getVodItems, listVodItems, localRecommendations, movieDetail, seriesDetail, toggleVodFavorite, vodRow,
   type UserVod, type VodItem,
 } from '@shared/data/vod';
 import { colors, radius } from '@shared/theme';
@@ -21,7 +22,6 @@ import Poster, { TONES } from '@shared/ui/Poster';
 import { vodHiddenSources } from './listPrefs';
 import { visibleVod } from './parental';
 import { setCapture, useRemote } from './remote';
-import { isStalkerCat, stalkerItems } from './stalkerVod';
 import { TV } from './tvTheme';
 
 const CARD_W = 96;
@@ -33,26 +33,35 @@ const HEAD_H = HERO_H + 16;
 const AUTO_MS = 8000;
 
 type Slide = { item: VodItem; meta: MetaItem | null; rank: number | null };
-type RowDef = { id: string; title: string; count: number | null; type: 'cont' | 'fav' | 'recent' | 'best' | 'cat' };
+type RowDef = { id: string; title: string; type: 'cont' | 'recs' | 'fav' | 'recent' | 'best' | 'meta' };
 type Card = { key: string; title: string; poster: string | null; rating: string | null; pct: number; item: VodItem | null; cont: UserVod | null };
 
-export default function TvVodHome({ kind, version, groups, onOpen, onPlay, onCont, onBrowse }: {
+/** Títulos del catálogo para cruzar (uno por tipo y versión de datos; lo comparten todas las filas). */
+let refsCache: { k: string; p: Promise<CatalogRef[]> } | null = null;
+function refsFor(kind: 'movie' | 'series', version: number): Promise<CatalogRef[]> {
+  const k = `${kind}:${version}`;
+  if (refsCache?.k !== k) refsCache = { k, p: catalogRefs(kind).catch(() => []) };
+  return refsCache.p;
+}
+
+export default function TvVodHome({ kind, version, onOpen, onPlay, onCont, onFocusIn, onEdgeLeft }: {
   kind: 'movie' | 'series';
   version: number;
-  /** Grupos del proveedor, en su orden (ya sin ocultos ni bloqueados). */
-  groups: { id: string; name: string; count: number | null }[];
   onOpen: (it: VodItem) => void;
   onPlay: (it: VodItem) => void;
   onCont: (u: UserVod) => void;
-  /** "Ver todo ›" de un grupo: abrirlo en la cuadrícula. */
-  onBrowse: (id: string) => void;
+  /** La selección entró al inicio (la columna de grupos se esconde para dar espacio). */
+  onFocusIn: () => void;
+  /** ← en el primer título del carrusel: volver a mostrar la columna de grupos. */
+  onEdgeLeft: () => void;
 }) {
   const [slides, setSlides] = useState<Slide[]>([]);
   const [idx, setIdx] = useState(0);
   const [heroOn, setHeroOn] = useState(false);
   const [credit, setCredit] = useState<string | null>(null);
   const [topNote, setTopNote] = useState<string | null>(null);
-  const [fixed, setFixed] = useState<{ cont: UserVod[]; fav: number }>({ cont: [], fav: 0 });
+  const [fixed, setFixed] = useState<{ cont: UserVod[]; fav: number; recs: boolean }>({ cont: [], fav: 0, recs: false });
+  const [metaRows, setMetaRows] = useState<RowDef[]>([]);
   const [favV, setFavV] = useState(0);
   // Ficha del proveedor del título a la vista (sinopsis y fondo), pedida una sola vez por título.
   const prov = useRef(new Map<string, { synopsis: string | null; backdrop: string | null }>());
@@ -65,17 +74,19 @@ export default function TvVodHome({ kind, version, groups, onOpen, onPlay, onCon
     (async () => {
       const off = await vodHiddenSources(kind).catch(() => new Set<string>());
       const keep = (l: VodItem[]) => visibleVod(off.size ? l.filter((x) => !off.has(x.source_id)) : l);
-      const [cont, favs, prefs] = await Promise.all([
+      const [cont, favs, prefs, recs] = await Promise.all([
         continueWatching(kind, null, 20).catch(() => [] as UserVod[]),
         listVodItems(kind, null, VOD_FAV, 1, 0).catch(() => [] as VodItem[]),
         getMetaPrefs(),
+        localRecommendations(kind, 1).catch(() => [] as VodItem[]),
       ]);
       if (!alive) return;
-      setFixed({ cont, fav: favs.length });
+      setFixed({ cont, fav: favs.length, recs: recs.length > 0 });
+      void homeRows(kind).then((r) => alive && setMetaRows(r.map((x) => ({ id: x.id, title: x.title, type: 'meta' as const })))).catch(() => {});
       setCredit(prefs.source === 'tmdb' ? 'This product uses the TMDB API but is not endorsed or certified by TMDB.' : null);
       let s: Slide[] = [];
       try {
-        const [metas, refs] = await Promise.all([trending(kind), catalogRefs(kind)]);
+        const [metas, refs] = await Promise.all([trending(kind), refsFor(kind, version)]);
         const pairs = matchTrending(metas, refs, 10);
         const meta = new Map(pairs.map((p) => [p[0], p[1]]));
         s = keep(await getVodItems(pairs.map((p) => p[0]))).map((it, i) => ({ item: it, meta: meta.get(it.key) ?? null, rank: i + 1 }));
@@ -117,8 +128,11 @@ export default function TvVodHome({ kind, version, groups, onOpen, onPlay, onCon
   };
   useRemote((e) => {
     if (!heroOn || e.action !== 'down' || slides.length === 0) return;
-    if (e.key === 'left') setIdx((i) => (i - 1 + slides.length) % slides.length);
-    else if (e.key === 'right') setIdx((i) => (i + 1) % slides.length);
+    // Sin dar la vuelta: en el N.º 1, ← regresa a la columna de grupos; en el último, → no hace nada.
+    if (e.key === 'left') {
+      if (idx === 0) leave(onEdgeLeft);
+      else setIdx(idx - 1);
+    } else if (e.key === 'right') setIdx((i) => Math.min(slides.length - 1, i + 1));
     else if (e.key === 'select' && e.repeat === 0 && slide) leave(() => onOpen(slide.item));
   });
 
@@ -153,18 +167,20 @@ export default function TvVodHome({ kind, version, groups, onOpen, onPlay, onCon
   };
 
   const rows: RowDef[] = [
-    ...(fixed.cont.length ? [{ id: 'cont', title: 'Continuar viendo', count: null, type: 'cont' as const }] : []),
-    ...(fixed.fav ? [{ id: 'fav', title: 'Mi lista', count: null, type: 'fav' as const }] : []),
-    { id: 'recent', title: 'Agregadas recientemente', count: null, type: 'recent' },
-    { id: 'best', title: 'Mejor calificadas', count: null, type: 'best' },
-    ...groups.map((g) => ({ id: g.id, title: g.name, count: g.count, type: 'cat' as const })),
+    ...(fixed.cont.length ? [{ id: 'cont', title: 'Continuar viendo', type: 'cont' as const }] : []),
+    ...(fixed.recs ? [{ id: 'recs', title: 'Recomendadas para ti', type: 'recs' as const }] : []),
+    ...(fixed.fav ? [{ id: 'fav', title: 'Mi lista', type: 'fav' as const }] : []),
+    { id: 'recent', title: 'Agregadas recientemente', type: 'recent' },
+    { id: 'best', title: 'Mejor calificadas', type: 'best' },
+    ...metaRows,
   ];
-  const toRow = (i: number) => list.current?.scrollToOffset({ offset: HEAD_H + i * (ROW_H + ROW_GAP) - 6, animated: true });
+  // Las filas sin títulos en tu lista no ocupan lugar; por eso se salta a la fila por su índice.
+  const toRow = (i: number) => list.current?.scrollToIndex({ index: i, viewPosition: 0, viewOffset: 6, animated: true });
 
   const header = (
     <View style={{ height: HEAD_H }}>
       <Pressable
-        onFocus={() => { setHeroOn(true); list.current?.scrollToOffset({ offset: 0, animated: true }); }}
+        onFocus={() => { onFocusIn(); setHeroOn(true); list.current?.scrollToOffset({ offset: 0, animated: true }); }}
         onBlur={() => setHeroOn(false)}
         style={({ focused }) => [styles.hero, focused && styles.heroFocus]}>
         {backdrop ? (
@@ -173,8 +189,8 @@ export default function TvVodHome({ kind, version, groups, onOpen, onPlay, onCon
           <Image source={{ uri: slide.item.poster }} blurRadius={16} resizeMode="cover" style={[styles.heroImg, { opacity: 0.45 }]} />
         ) : null}
         <View style={styles.shadeL} pointerEvents="none" />
-        {slide?.rank ? <T weight="bold" style={styles.rank} color={colors.text}>{slide.rank}</T> : null}
-        <View style={[styles.heroText, slide?.rank ? { left: 92 } : null]}>
+        {slide?.rank ? <T weight="bold" style={[styles.rank, slide.rank >= 10 && { letterSpacing: -6 }]} color={colors.text}>{slide.rank}</T> : null}
+        <View style={[styles.heroText, slide?.rank ? { left: slide.rank >= 10 ? 150 : 92 } : null]}>
           {slide?.rank ? <T kind="caption" weight="bold" color={colors.accent}>TOP 10 DE LA SEMANA EN TU LISTA</T> : null}
           <T kind="title" weight="bold" lines={2}>{slide?.item.title ?? (topNote ? 'Películas y series' : 'Cargando…')}</T>
           {metaLine ? <T kind="caption" color={colors.textSecondary}>{metaLine}</T> : null}
@@ -207,17 +223,17 @@ export default function TvVodHome({ kind, version, groups, onOpen, onPlay, onCon
       showsVerticalScrollIndicator={false}
       initialNumToRender={4}
       windowSize={5}
-      getItemLayout={(_d, i) => ({ length: ROW_H + ROW_GAP, offset: HEAD_H + i * (ROW_H + ROW_GAP), index: i })}
+      onScrollToIndexFailed={(e) => list.current?.scrollToOffset({ offset: HEAD_H + e.index * (ROW_H + ROW_GAP), animated: true })}
       renderItem={({ item: r, index }) => (
-        <HomeRow def={r} kind={kind} version={version} cont={fixed.cont} onFocusRow={() => toRow(index)}
-          onOpen={onOpen} onCont={onCont} onBrowse={onBrowse} />
+        <HomeRow def={r} kind={kind} version={version} cont={fixed.cont} onFocusRow={() => { onFocusIn(); toRow(index); }}
+          onOpen={onOpen} onCont={onCont} />
       )}
     />
   );
 }
 
 /** Una fila: carga sus títulos al dibujarse (solo las cercanas a la vista). */
-function HomeRow({ def, kind, version, cont, onFocusRow, onOpen, onCont, onBrowse }: {
+function HomeRow({ def, kind, version, cont, onFocusRow, onOpen, onCont }: {
   def: RowDef;
   kind: 'movie' | 'series';
   version: number;
@@ -225,7 +241,6 @@ function HomeRow({ def, kind, version, cont, onFocusRow, onOpen, onCont, onBrows
   onFocusRow: () => void;
   onOpen: (it: VodItem) => void;
   onCont: (u: UserVod) => void;
-  onBrowse: (id: string) => void;
 }) {
   const [cards, setCards] = useState<Card[] | null>(null);
   useEffect(() => {
@@ -242,8 +257,17 @@ function HomeRow({ def, kind, version, cont, onFocusRow, onOpen, onCont, onBrows
         out = cont.map((u) => ({ key: u.key, title: u.title ?? '', poster: u.poster, rating: null, item: null, cont: u, pct: u.duration > 0 ? Math.min(100, (u.position / u.duration) * 100) : 0 }));
       } else if (def.type === 'fav') out = keep(await listVodItems(kind, null, VOD_FAV, 20, 0).catch(() => [])).map(fromItem);
       else if (def.type === 'recent' || def.type === 'best') out = keep(await vodRow(kind, def.type === 'recent' ? 'added' : 'rating', 20).catch(() => [])).map(fromItem);
-      else if (isStalkerCat(def.id)) out = visibleVod((await stalkerItems(def.id, 1).catch(() => ({ items: [] as VodItem[], more: false }))).items).map(fromItem);
-      else out = keep(await listVodItems(kind, null, def.id, 20, 0).catch(() => [])).map(fromItem);
+      else if (def.type === 'recs') out = keep(await localRecommendations(kind, 20).catch(() => [])).map(fromItem);
+      else {
+        // Plataforma o género: lo popular de ahí que SÍ está en tu lista.
+        try {
+          const [metas, refs] = await Promise.all([homeRowItems(kind, def.id), refsFor(kind, version)]);
+          const keys = matchTrending(metas, refs, 20).map((x) => x[0]);
+          out = keep(await getVodItems(keys)).map(fromItem);
+        } catch {
+          out = [];
+        }
+      }
       if (alive) setCards(out);
     })();
     return () => {
@@ -251,39 +275,26 @@ function HomeRow({ def, kind, version, cont, onFocusRow, onOpen, onCont, onBrows
     };
   }, [def.id, kind, version]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const seeAll = def.type === 'cat';
-  const data: (Card | 'all')[] = cards ? (seeAll && cards.length ? [...cards, 'all'] : cards) : [];
+  // Plataformas y géneros con muy pocos títulos en tu lista no se muestran.
+  if (cards && (cards.length === 0 || (def.type === 'meta' && cards.length < 3))) return <View style={{ height: 0 }} />;
   return (
     <View style={{ height: ROW_H, marginBottom: ROW_GAP }}>
       <View style={styles.rowHead}>
         <T kind="label" weight="bold" lines={1} style={{ flexShrink: 1 }}>{def.title}</T>
-        {def.count ? <T kind="caption" color={colors.textTertiary}>{def.count.toLocaleString('es-MX')}</T> : null}
       </View>
       {cards === null ? (
         <T kind="caption" color={colors.textTertiary}>Cargando…</T>
-      ) : cards.length === 0 ? (
-        <T kind="caption" color={colors.textTertiary}>{def.type === 'recent' ? 'Actualiza tu lista una vez para ver lo más nuevo.' : 'Sin títulos.'}</T>
       ) : (
         <FlatList
           horizontal
-          data={data}
-          keyExtractor={(c) => (c === 'all' ? '__all' : c.key)}
+          data={cards}
+          keyExtractor={(c) => c.key}
           style={{ height: CARD_H + 26 }}
           showsHorizontalScrollIndicator={false}
           initialNumToRender={8}
           windowSize={5}
           getItemLayout={(_d, i) => ({ length: CARD_W + 12, offset: (CARD_W + 12) * i, index: i })}
           renderItem={({ item: c, index }) => (
-            c === 'all' ? (
-              <Pressable onFocus={onFocusRow} onPress={() => onBrowse(def.id)} style={({ focused }) => [styles.all, focused && styles.allFocus]}>
-                {({ focused }) => (
-                  <>
-                    <T kind="label" weight="bold" color={focused ? colors.onAccent : colors.text}>Ver todo ›</T>
-                    {def.count ? <T kind="caption" color={focused ? colors.onAccent : colors.textSecondary}>{def.count.toLocaleString('es-MX')} títulos</T> : null}
-                  </>
-                )}
-              </Pressable>
-            ) : (
               <Pressable onFocus={onFocusRow} onPress={() => (c.cont ? onCont(c.cont) : c.item && onOpen(c.item))} style={{ width: CARD_W, marginRight: 12 }}>
                 {({ focused }) => (
                   <>
@@ -296,7 +307,6 @@ function HomeRow({ def, kind, version, cont, onFocusRow, onOpen, onCont, onBrows
                   </>
                 )}
               </Pressable>
-            )
           )}
         />
       )}
@@ -337,6 +347,4 @@ const styles = StyleSheet.create({
   rate: { position: 'absolute', left: 4, top: 4, paddingHorizontal: 5, borderRadius: 5, backgroundColor: colors.accent },
   pbar: { position: 'absolute', left: 6, right: 6, bottom: 6, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.25)' },
   pfill: { height: 4, borderRadius: 2, backgroundColor: colors.accent },
-  all: { width: CARD_W, height: CARD_H, borderRadius: radius.sm, borderWidth: 2, borderStyle: 'dashed', borderColor: colors.textTertiary, alignItems: 'center', justifyContent: 'center', gap: 4 },
-  allFocus: { backgroundColor: colors.accent, borderColor: colors.accent, borderStyle: 'solid' },
 });

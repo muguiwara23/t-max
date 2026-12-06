@@ -137,6 +137,117 @@ export async function testAddon(url: string): Promise<boolean> {
   }
 }
 
+// ---------- Filas del inicio: plataformas (solo TMDB) y géneros ----------
+/** Una fila temática del inicio. Los títulos salen de TMDB (o de Cinemeta) y se cruzan con el catálogo. */
+export interface MetaRow {
+  id: string;
+  title: string;
+}
+
+interface GenreDef {
+  id: string;
+  label: string;
+  tmdb: string; // with_genres=… (o with_type=2 para series cortas)
+  cinemeta: string | null;
+}
+
+const MOVIE_GENRES: GenreDef[] = [
+  { id: 'g-accion', label: 'Acción', tmdb: 'with_genres=28', cinemeta: 'Action' },
+  { id: 'g-comedia', label: 'Comedia', tmdb: 'with_genres=35', cinemeta: 'Comedy' },
+  { id: 'g-suspenso', label: 'Suspenso', tmdb: 'with_genres=53', cinemeta: 'Thriller' },
+  { id: 'g-drama', label: 'Drama', tmdb: 'with_genres=18', cinemeta: 'Drama' },
+  { id: 'g-terror', label: 'Terror', tmdb: 'with_genres=27', cinemeta: 'Horror' },
+  { id: 'g-scifi', label: 'Ciencia ficción', tmdb: 'with_genres=878', cinemeta: 'Sci-Fi' },
+  { id: 'g-animacion', label: 'Animación', tmdb: 'with_genres=16', cinemeta: 'Animation' },
+  { id: 'g-familia', label: 'Para toda la familia', tmdb: 'with_genres=10751', cinemeta: 'Family' },
+  { id: 'g-romance', label: 'Romance', tmdb: 'with_genres=10749', cinemeta: 'Romance' },
+  { id: 'g-docs', label: 'Documentales', tmdb: 'with_genres=99', cinemeta: 'Documentary' },
+];
+const SERIES_GENRES: GenreDef[] = [
+  { id: 'g-corta', label: 'Series cortas', tmdb: 'with_type=2', cinemeta: null },
+  { id: 'g-drama', label: 'Drama', tmdb: 'with_genres=18', cinemeta: 'Drama' },
+  { id: 'g-comedia', label: 'Comedia', tmdb: 'with_genres=35', cinemeta: 'Comedy' },
+  { id: 'g-suspenso', label: 'Misterio y suspenso', tmdb: 'with_genres=9648', cinemeta: 'Mystery' },
+  { id: 'g-accion', label: 'Acción y aventura', tmdb: 'with_genres=10759', cinemeta: 'Action' },
+  { id: 'g-scifi', label: 'Ciencia ficción y fantasía', tmdb: 'with_genres=10765', cinemeta: 'Sci-Fi' },
+  { id: 'g-animacion', label: 'Animación', tmdb: 'with_genres=16', cinemeta: 'Animation' },
+  { id: 'g-crimen', label: 'Crimen', tmdb: 'with_genres=80', cinemeta: 'Crime' },
+  { id: 'g-reality', label: 'Reality', tmdb: 'with_genres=10764', cinemeta: 'Reality-TV' },
+  { id: 'g-docs', label: 'Documentales', tmdb: 'with_genres=99', cinemeta: 'Documentary' },
+];
+const REGION = 'MX';
+
+async function cached<T>(key: string, ms: number, get: () => Promise<T>): Promise<T> {
+  try {
+    const c = JSON.parse((await getSetting(key)) || 'null') as { at: number; v: T } | null;
+    if (c && Date.now() - c.at < ms) return c.v;
+  } catch {
+    // se vuelve a pedir
+  }
+  const v = await get();
+  await setSetting(key, JSON.stringify({ at: Date.now(), v }));
+  return v;
+}
+
+function tmdbList(r: Record<string, unknown>[]): MetaItem[] {
+  return r.map((x) => ({
+    imdb: null,
+    tmdb: str(x.id),
+    title: str(x.title ?? x.name) ?? '',
+    originalTitle: str(x.original_title ?? x.original_name),
+    year: yearOf(x.release_date ?? x.first_air_date),
+    poster: str(x.poster_path) ? `${TMDB_IMG}/w342${x.poster_path as string}` : null,
+    backdrop: str(x.backdrop_path) ? `${TMDB_IMG}/w1280${x.backdrop_path as string}` : null,
+    description: str(x.overview),
+    rating: typeof x.vote_average === 'number' ? Math.round(x.vote_average * 10) / 10 : null,
+  })).filter((m) => m.title);
+}
+
+/** Filas temáticas para el inicio: plataformas (con TMDB) y géneros. Los nombres de plataforma los da TMDB. */
+export async function homeRows(kind: VodKind): Promise<MetaRow[]> {
+  const p = await getMetaPrefs();
+  const genres = (kind === 'movie' ? MOVIE_GENRES : SERIES_GENRES).filter((g) => p.source === 'tmdb' || g.cinemeta);
+  const out: MetaRow[] = [];
+  if (p.source === 'tmdb' && p.tmdbKey) {
+    try {
+      const provs = await cached(`metaProv:${kind}`, 7 * 86400_000, async () => {
+        const a = tmdbAuth(p.tmdbKey);
+        const j = (await getJson(`${TMDB}/watch/providers/${kind === 'movie' ? 'movie' : 'tv'}?${a.query}language=es-MX&watch_region=${REGION}`, a.headers)) as { results?: { provider_id: number; provider_name: string; display_priorities?: Record<string, number>; display_priority?: number }[] };
+        return (j.results ?? [])
+          .sort((x, y) => (x.display_priorities?.[REGION] ?? x.display_priority ?? 99) - (y.display_priorities?.[REGION] ?? y.display_priority ?? 99))
+          .slice(0, 7)
+          .map((x) => ({ id: x.provider_id, name: x.provider_name }));
+      });
+      for (const pr of provs) out.push({ id: `p-${pr.id}`, title: `En ${pr.name}` });
+    } catch {
+      // sin plataformas: solo géneros
+    }
+  }
+  for (const g of genres) out.push({ id: g.id, title: g.label });
+  return out;
+}
+
+/** Títulos de una fila temática (populares de esa plataforma o género), guardados 12 h. */
+export async function homeRowItems(kind: VodKind, rowId: string): Promise<MetaItem[]> {
+  const p = await getMetaPrefs();
+  return cached(`metaRow:${kind}:${p.source}:${rowId}`, CACHE_MS, async () => {
+    const g = (kind === 'movie' ? MOVIE_GENRES : SERIES_GENRES).find((x) => x.id === rowId);
+    if (p.source === 'tmdb' && p.tmdbKey) {
+      const a = tmdbAuth(p.tmdbKey);
+      const filter = rowId.startsWith('p-') ? `with_watch_providers=${rowId.slice(2)}&watch_region=${REGION}` : g?.tmdb ?? '';
+      const all: MetaItem[] = [];
+      for (const page of [1, 2, 3]) {
+        const j = (await getJson(`${TMDB}/discover/${kind === 'movie' ? 'movie' : 'tv'}?${a.query}language=es-MX&sort_by=popularity.desc&page=${page}&${filter}`, a.headers)) as { results?: Record<string, unknown>[] };
+        all.push(...tmdbList(j.results ?? []));
+      }
+      return all;
+    }
+    if (!g?.cinemeta) return [];
+    const j = (await getJson(`${CINEMETA}/catalog/${kind === 'movie' ? 'movie' : 'series'}/top/genre=${encodeURIComponent(g.cinemeta)}.json`)) as { metas?: Record<string, unknown>[] };
+    return (j.metas ?? []).map(addonMeta).filter((m) => m.title);
+  });
+}
+
 /** Tendencias de la semana según la fuente elegida (se guardan 12 h). */
 export async function trending(kind: VodKind): Promise<MetaItem[]> {
   const p = await getMetaPrefs();

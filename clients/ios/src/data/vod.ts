@@ -122,6 +122,27 @@ export async function vodRow(kind: VodKind, order: 'added' | 'rating', limit = 3
 }
 
 /**
+ * "Recomendadas para ti", calculado SOLO en el equipo: los grupos de lo que más ha visto este perfil y, dentro
+ * de ellos, lo mejor calificado que todavía no ha empezado. No se manda nada a ningún servicio.
+ */
+export async function localRecommendations(kind: VodKind, limit = 20): Promise<VodItem[]> {
+  const db = await getDb();
+  const rows = await db.getAllAsync<ItemDb>(
+    `WITH seen AS (
+       SELECT DISTINCT COALESCE(x.parent_key, x.key) AS k FROM user_vod x WHERE x.position > 0 OR x.completed = 1
+     ), top AS (
+       SELECT w.category_id AS c, COUNT(*) AS n FROM vod_items w JOIN seen ON seen.k = w.key
+       WHERE w.kind = ? AND w.category_id IS NOT NULL GROUP BY w.category_id ORDER BY n DESC LIMIT 4
+     )
+     ${ITEM_SELECT}
+     WHERE v.kind = ? AND v.category_id IN (SELECT c FROM top) AND v.key NOT IN (SELECT k FROM seen)
+     ORDER BY CAST(COALESCE(v.rating, '0') AS REAL) DESC, v.added DESC LIMIT ?`,
+    [kind, kind, limit],
+  );
+  return rows.map(fromItem);
+}
+
+/**
  * "Continuar viendo": películas a medias y, de cada serie, el último episodio tocado
  * (terminado o no; la ficha de la serie decide si ofrece ese o el siguiente).
  */

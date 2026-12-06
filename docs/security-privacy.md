@@ -120,5 +120,11 @@ Ver ADR-0005. Antes de cada commit se revisa que no haya credenciales, dominios 
 - La llave de TMDB y la dirección del servidor se guardan solo en la base de datos de la TV (tabla `settings`),
   nunca en el repositorio. Igual que las contraseñas de las fuentes, viajan en el respaldo al celular.
 - El servicio elegido ve la IP de la casa, como cualquier sitio que se visita.
+- Desde 1.8.3 también pide listas públicas **por plataforma** (TMDB `watch/providers` y `discover`, región MX) y
+  **por género** (TMDB `discover` o Cinemeta por género). Son las mismas listas para todo el mundo; las
+  peticiones no llevan nada de lo que ve la persona. Se guardan en la TV (7 días plataformas, 12 h filas) y no
+  entran al respaldo.
+- "Recomendadas para ti" se calcula **solo en la TV** con el historial local del perfil (grupos más vistos);
+  ese historial nunca sale del equipo.
 - Atribución que pide TMDB, visible en Ajustes y bajo el Top 10: "This product uses the TMDB API but is not
   endorsed or certified by TMDB."

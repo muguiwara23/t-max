@@ -31,6 +31,8 @@ const CONT = '__cont';
 const HOME = '__home';
 const PAGE = 120;
 const CAT_W = 180;
+/** Orilla que queda cuando la columna de grupos está escondida en el inicio. */
+const EDGE_W = 18;
 
 type Entry = { kind: 'header'; name: string } | { kind: 'cat'; id: string; name: string; count: number | null };
 
@@ -44,6 +46,12 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
   const [cat, setCat] = useState<string>(CONT);
   // Inicio nuevo (destacado y filas) o el clásico (categorías y cuadrícula).
   const [home, setHome] = useState<boolean | null>(null);
+  // En el inicio la columna de grupos se esconde para dar espacio; con ← se vuelve a mostrar.
+  const [colOpen, setColOpen] = useState(true);
+  const showCol = () => {
+    setColOpen(true);
+    catFocus.arm();
+  };
   useEffect(() => {
     getSetting('vodHome').then((v) => {
       const on = v !== 'classic';
@@ -270,6 +278,12 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
       <View style={[StyleSheet.absoluteFill, { padding: TV.pad, flexDirection: 'row', gap: TV.gap }, (open || play) && { display: 'none' }]}>
         <TvRail active={kind === 'movie' ? 'movies' : 'series'} nav={nav} />
 
+        {cat === HOME && !colOpen ? (
+          // Columna escondida: una orilla angosta que, al recibir la selección (←), la vuelve a abrir.
+          <Pressable onFocus={showCol} onPress={showCol} style={({ focused }) => [styles.edge, focused && styles.focus]}>
+            <T kind="title" weight="bold" color={colors.textTertiary}>›</T>
+          </Pressable>
+        ) : (
         <TrapV style={[styles.panel, { width: CAT_W }]}>
           <FlatList
             data={cats}
@@ -291,19 +305,20 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
             }
           />
         </TrapV>
+        )}
 
         {cat === HOME ? (
-          <View style={{ width: areaW }}>
+          <View style={{ width: colOpen ? areaW : areaW + CAT_W - EDGE_W }}>
             <TvVodHome kind={kind} version={version + extVersion}
-              groups={cats.filter((e): e is Extract<Entry, { kind: 'cat' }> => e.kind === 'cat' && ![HOME, CONT, VOD_FAV, VOD_ALL].includes(e.id))}
+              onFocusIn={() => setColOpen(false)}
+              onEdgeLeft={showCol}
               onOpen={(it) => { if (isStalkerItem(it)) void rememberStalkerItem(it); setOpen(it); }}
               onPlay={(it) => {
                 if (it.kind !== 'movie') return setOpen(it);
                 if (!it.completed && it.position >= 30) return askMovie(it, it.position, it.duration);
                 setPlay(movieRequest(it, null, null));
               }}
-              onCont={(u) => void openCont(u)}
-              onBrowse={(id) => { setCat(id); catFocus.arm(); }} />
+              onCont={(u) => void openCont(u)} />
           </View>
         ) : (
         <View style={{ width: areaW }}>
@@ -600,6 +615,7 @@ const styles = StyleSheet.create({
   on: { backgroundColor: colors.raised },
   pbar: { position: 'absolute', left: 6, right: 6, bottom: 6, height: 4, borderRadius: 2, backgroundColor: '#00000088', overflow: 'hidden' },
   pfill: { height: 4, backgroundColor: colors.accent },
+  edge: { width: EDGE_W, borderRadius: radius.md, backgroundColor: colors.panel, alignItems: 'center', justifyContent: 'center' },
   detail: { padding: 32, flexDirection: 'row', gap: 24, backgroundColor: colors.bg },
   askBack: { backgroundColor: '#000000A6', alignItems: 'center', justifyContent: 'center' },
   ask: { width: 440, padding: 22, borderRadius: radius.xl, backgroundColor: colors.panel, gap: 4 },
