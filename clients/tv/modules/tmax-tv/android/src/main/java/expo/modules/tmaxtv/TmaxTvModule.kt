@@ -258,7 +258,8 @@ class TmaxTvModule : Module() {
     /** Fuentes que agregó la persona (nombres de archivo). */
     Function("subFonts") {
       val ctx = appContext.reactContext ?: return@Function emptyList<String>()
-      TmaxSubs.fontsDir(ctx).listFiles()?.filter { it.isFile }?.map { it.name }?.sorted() ?: emptyList()
+      val names: List<String> = TmaxSubs.fontsDir(ctx).listFiles()?.filter { it.isFile }?.map { it.name }?.sorted() ?: emptyList<String>()
+      names
     }
 
     Function("deleteSubFont") { name: String ->
