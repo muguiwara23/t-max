@@ -7,8 +7,7 @@
 // La sinopsis y el fondo salen primero del proveedor; de TMDB/Cinemeta solo si el proveedor no los trae.
 // Las filas se cargan al acercarse (la lista vertical solo dibuja las cercanas).
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Dimensions, Image, Pressable, StyleSheet, View } from 'react-native';
-import { FlashList, type FlashListRef } from '@shopify/flash-list';
+import { Dimensions, FlatList, Image, Pressable, StyleSheet, View } from 'react-native';
 
 import { catalogRefs, getMetaPrefs, homeRowItems, homeRows, matchTrending, trending, type CatalogRef, type MetaItem } from '@shared/data/meta';
 import {
@@ -72,7 +71,7 @@ export default function TvVodHome({ kind, version, onOpen, onPlay, onCont, onFoc
   // Ficha del proveedor del título a la vista (sinopsis y fondo), pedida una sola vez por título.
   const prov = useRef(new Map<string, { synopsis: string | null; backdrop: string | null }>());
   const [, setProvV] = useState(0);
-  const list = useRef<FlashListRef<RowDef>>(null);
+  const list = useRef<FlatList<RowDef>>(null);
   // "Continuar viendo": OK abre, mantener OK muestra el menú para quitarlo.
   const holdOn = useRef<UserVod | null>(null);
   const [contMenu, setContMenu] = useState<UserVod | null>(null);
@@ -285,8 +284,7 @@ export default function TvVodHome({ kind, version, onOpen, onPlay, onCont, onFoc
   ), [kind, version, fixed.cont, contRow, rowBack, fixedCb]);
   return (
     <View>
-    {/* FlashList (MIT, de Shopify): reutiliza las filas y tarjetas que salen de la vista en lugar de crear nuevas. */}
-    <FlashList
+    <FlatList
       ref={list}
       data={rows}
       keyExtractor={(r) => r.id}
@@ -295,6 +293,9 @@ export default function TvVodHome({ kind, version, onOpen, onPlay, onCont, onFoc
       style={{ height: Dimensions.get('window').height - TV.pad * 2 }}
       contentContainerStyle={{ paddingBottom: 220 }}
       showsVerticalScrollIndicator={false}
+      initialNumToRender={4}
+      windowSize={5}
+      onScrollToIndexFailed={(e) => list.current?.scrollToOffset({ offset: Math.max(0, HEAD_H + e.index * (ROW_H + ROW_GAP) - PEEK), animated: true })}
       renderItem={renderRow}
     />
     {contMenu ? (
@@ -348,10 +349,7 @@ const HomeRow = memo(function HomeRow({ def, kind, version, cont, index: rowInde
   onOpen: (it: VodItem) => void;
   onCont: (u: UserVod) => void;
 }) {
-  // La fila se reutiliza para otra cuando sale de la vista: lo cargado se guarda con el id de su fila,
-  // así nunca se muestran por un instante los títulos de la fila anterior.
-  const [loaded, setLoaded] = useState<{ id: string; cards: Card[] } | null>(null);
-  const cards = loaded?.id === def.id ? loaded.cards : null;
+  const [cards, setCards] = useState<Card[] | null>(null);
   useEffect(() => {
     let alive = true;
     (async () => {
@@ -377,7 +375,7 @@ const HomeRow = memo(function HomeRow({ def, kind, version, cont, index: rowInde
           out = [];
         }
       }
-      if (alive) setLoaded({ id: def.id, cards: out });
+      if (alive) setCards(out);
     })();
     return () => {
       alive = false;
@@ -394,9 +392,7 @@ const HomeRow = memo(function HomeRow({ def, kind, version, cont, index: rowInde
       {cards === null ? (
         <T kind="caption" color={colors.textTertiary}>Cargando…</T>
       ) : (
-        <FlashList
-          // Otra fila en este lugar = lista nueva (si no, conservaría hasta dónde se recorrió la anterior).
-          key={def.id}
+        <FlatList
           horizontal
           data={cards}
           keyExtractor={(c) => c.key}
@@ -404,6 +400,9 @@ const HomeRow = memo(function HomeRow({ def, kind, version, cont, index: rowInde
           showsHorizontalScrollIndicator={false}
           // Sin esto la lista no se vuelve a dibujar y la tarjeta a la que debe regresar la selección no se entera.
           extraData={backTo}
+          initialNumToRender={8}
+          windowSize={5}
+          getItemLayout={(_d, i) => ({ length: CARD_W + 12, offset: (CARD_W + 12) * i, index: i })}
           renderItem={({ item: c, index }) => (
               <Pressable
                 hasTVPreferredFocus={!!backTo && (c.key === backTo || (index === 0 && !cards.some((x) => x.key === backTo)))}

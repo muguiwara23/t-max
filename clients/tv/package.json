@@ -1,6 +1,6 @@
 {
   "name": "t-max-tv",
-  "version": "1.9.0",
+  "version": "1.9.1",
   "private": true,
   "license": "GPL-3.0-only",
   "main": "index.ts",
@@ -11,7 +11,6 @@
   },
   "dependencies": {
     "@expo-google-fonts/manrope": "^0.4.3",
-    "@shopify/flash-list": "2.0.2",
     "@tmax/core": "file:../../packages/core",
     "expo": "~57.0.33",
     "expo-build-properties": "~57.0.23",

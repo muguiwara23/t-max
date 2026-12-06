@@ -7,6 +7,14 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (1.9.1)
+
+- Regreso a como estaba en 1.8.8 (lo de 1.9.0 falló en la TV): sin FlashList (no trae los ajustes de selección
+  de la lista para TV y el inicio de Películas/Series quedó en blanco) y sin "una lista abierta a la vez" (entrar a un
+  grupo con → dejó de funcionar bien). Se queda quitado "Todos los canales".
+- Siguiente: probar las alternativas en un "Laboratorio" aparte, con una lista inventada de 52 000 canales, antes de
+  tocar las pantallas de verdad.
+
 ## Estado (1.9.0)
 
 - Se quitó "Todos los canales" (con listas grandes se cortaba en 5 000 y nadie lo recorría).
