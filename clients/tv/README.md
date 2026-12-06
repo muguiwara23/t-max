@@ -7,6 +7,13 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (1.8.4)
+
+- "Continuar viendo" en el inicio: **mantener OK** sobre un título abre un menú (Seguir viendo · Quitar de
+  Continuar viendo · Cancelar). En series se quita la serie completa.
+- Sombreado de los reproductores (canales y películas/series): degradado continuo con SVG en lugar de franjas
+  (ya no se ven escalones).
+
 ## Estado (1.8.3)
 
 - Inicio de Películas/Series: al entrar al contenido **se esconde la columna de grupos** (queda una orilla con ›);

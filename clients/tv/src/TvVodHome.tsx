@@ -6,12 +6,12 @@
 //    Documentales…). Los grupos del proveedor NO se repiten aquí: están en la columna de la izquierda.
 // La sinopsis y el fondo salen primero del proveedor; de TMDB/Cinemeta solo si el proveedor no los trae.
 // Las filas se cargan al acercarse (la lista vertical solo dibuja las cercanas).
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Dimensions, FlatList, Image, Pressable, StyleSheet, View } from 'react-native';
 
 import { catalogRefs, getMetaPrefs, homeRowItems, homeRows, matchTrending, trending, type CatalogRef, type MetaItem } from '@shared/data/meta';
 import {
-  VOD_FAV, continueWatching, getVodItems, listVodItems, localRecommendations, movieDetail, seriesDetail, toggleVodFavorite, vodRow,
+  VOD_FAV, continueWatching, forgetProgress, forgetSeriesProgress, getVodItems, listVodItems, localRecommendations, movieDetail, seriesDetail, toggleVodFavorite, vodRow,
   type UserVod, type VodItem,
 } from '@shared/data/vod';
 import { colors, radius } from '@shared/theme';
@@ -21,7 +21,8 @@ import Poster, { TONES } from '@shared/ui/Poster';
 
 import { vodHiddenSources } from './listPrefs';
 import { visibleVod } from './parental';
-import { setCapture, useRemote } from './remote';
+import { makeHold, setCapture, useRemote } from './remote';
+import { FocusTrap } from './ui';
 import { TV } from './tvTheme';
 
 const CARD_W = 96;
@@ -67,6 +68,12 @@ export default function TvVodHome({ kind, version, onOpen, onPlay, onCont, onFoc
   const prov = useRef(new Map<string, { synopsis: string | null; backdrop: string | null }>());
   const [, setProvV] = useState(0);
   const list = useRef<FlatList<RowDef>>(null);
+  // "Continuar viendo": OK abre, mantener OK muestra el menú para quitarlo.
+  const holdOn = useRef<UserVod | null>(null);
+  const [contMenu, setContMenu] = useState<UserVod | null>(null);
+  /** Tras cerrar el menú, a qué tarjeta regresa la selección (si ya no existe, a la primera de la fila). */
+  const [backTo, setBackTo] = useState<string | null>(null);
+  const [contV, setContV] = useState(0);
 
   // Carrusel: Top 10 de la semana (si no se puede, lo más reciente o lo mejor calificado).
   useEffect(() => {
@@ -74,6 +81,12 @@ export default function TvVodHome({ kind, version, onOpen, onPlay, onCont, onFoc
     (async () => {
       const off = await vodHiddenSources(kind).catch(() => new Set<string>());
       const keep = (l: VodItem[]) => visibleVod(off.size ? l.filter((x) => !off.has(x.source_id)) : l);
+      if (contV) {
+        // Solo se quitó algo de "Continuar viendo": no hace falta recargar todo.
+        const cont = await continueWatching(kind, null, 20).catch(() => [] as UserVod[]);
+        if (alive) setFixed((f) => ({ ...f, cont }));
+        return;
+      }
       const [cont, favs, prefs, recs] = await Promise.all([
         continueWatching(kind, null, 20).catch(() => [] as UserVod[]),
         listVodItems(kind, null, VOD_FAV, 1, 0).catch(() => [] as VodItem[]),
@@ -105,7 +118,7 @@ export default function TvVodHome({ kind, version, onOpen, onPlay, onCont, onFoc
     return () => {
       alive = false;
     };
-  }, [kind, version]);
+  }, [kind, version, contV]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Cambia solo, salvo con la selección encima.
   useEffect(() => {
@@ -116,7 +129,8 @@ export default function TvVodHome({ kind, version, onOpen, onPlay, onCont, onFoc
 
   // Con la selección en el carrusel: ← → pasan de título y OK abre la ficha.
   useEffect(() => {
-    setCapture(heroOn ? 'selectH' : 'none');
+    if (heroOn) setCapture('selectH');
+    else if (!holdOn.current) setCapture('none');
   }, [heroOn]);
   useEffect(() => () => setCapture('none'), []);
   const slide = slides[idx] ?? null;
@@ -126,7 +140,38 @@ export default function TvVodHome({ kind, version, onOpen, onPlay, onCont, onFoc
     setCapture('none');
     fn();
   };
+  const holdCont = useMemo(
+    () => makeHold(
+      () => {
+        const u = holdOn.current;
+        if (!u) return;
+        // Antes de abrir, OK vuelve a ser de Android (la pregunta "continuar o empezar" lo necesita).
+        holdOn.current = null;
+        setCapture('none');
+        onCont(u);
+      },
+      () => {
+        const u = holdOn.current;
+        if (!u) return;
+        setBackTo(u.key);
+        setContMenu(u);
+      },
+    ),
+    [onCont],
+  );
+  const focusCont = (u: UserVod | null) => {
+    holdOn.current = u;
+    setCapture(u ? 'select' : heroOn ? 'selectH' : 'none');
+  };
+  const removeCont = async (u: UserVod) => {
+    await (kind === 'movie' ? forgetProgress([u.key]) : forgetSeriesProgress(u.parent_key ?? u.key)).catch(() => {});
+    setContV((v) => v + 1);
+  };
   useRemote((e) => {
+    if (holdOn.current && !contMenu) {
+      holdCont(e);
+      return;
+    }
     if (!heroOn || e.action !== 'down' || slides.length === 0) return;
     // Sin dar la vuelta: en el N.º 1, ← regresa a la columna de grupos; en el último, → no hace nada.
     if (e.key === 'left') {
@@ -211,7 +256,9 @@ export default function TvVodHome({ kind, version, onOpen, onPlay, onCont, onFoc
     </View>
   );
 
+  const contRow = rows.findIndex((r) => r.type === 'cont');
   return (
+    <View>
     <FlatList
       ref={list}
       data={rows}
@@ -226,14 +273,43 @@ export default function TvVodHome({ kind, version, onOpen, onPlay, onCont, onFoc
       onScrollToIndexFailed={(e) => list.current?.scrollToOffset({ offset: HEAD_H + e.index * (ROW_H + ROW_GAP), animated: true })}
       renderItem={({ item: r, index }) => (
         <HomeRow def={r} kind={kind} version={version} cont={fixed.cont} onFocusRow={() => { onFocusIn(); toRow(index); }}
-          onOpen={onOpen} onCont={onCont} />
+          onOpen={onOpen} onCont={onCont} onContFocus={focusCont}
+          backTo={index === contRow && !contMenu ? backTo : null} onBack={() => setBackTo(null)} />
       )}
     />
+    {contMenu ? (
+      <View style={[StyleSheet.absoluteFill, styles.menuBack]}>
+        <FocusTrap style={styles.menu}>
+          <T kind="caption" weight="bold" color={colors.textSecondary}>CONTINUAR VIENDO</T>
+          <T kind="title" weight="bold" lines={2}>{contMenu.title ?? ''}</T>
+          {contMenu.subtitle ? <T kind="caption" color={colors.textSecondary} lines={1}>{contMenu.subtitle}</T> : null}
+          <View style={{ gap: 8, marginTop: 10 }}>
+            <MenuBtn first label="Seguir viendo" onPress={() => { const u = contMenu; setContMenu(null); setBackTo(null); onCont(u); }} />
+            <MenuBtn label="Quitar de Continuar viendo" onPress={() => { const u = contMenu; setContMenu(null); void removeCont(u); }} />
+            <MenuBtn label="Cancelar" onPress={() => setContMenu(null)} />
+          </View>
+        </FocusTrap>
+      </View>
+    ) : null}
+    </View>
+  );
+}
+
+function MenuBtn({ label, onPress, first }: { label: string; onPress: () => void; first?: boolean }) {
+  return (
+    <Pressable hasTVPreferredFocus={first} onPress={onPress} style={({ focused }) => [styles.mBtn, focused && styles.mBtnFocus]}>
+      {({ focused }) => <T kind="label" weight="bold" color={focused ? colors.onAccent : colors.text}>{label}</T>}
+    </Pressable>
   );
 }
 
 /** Una fila: carga sus títulos al dibujarse (solo las cercanas a la vista). */
-function HomeRow({ def, kind, version, cont, onFocusRow, onOpen, onCont }: {
+function HomeRow({ def, kind, version, cont, onFocusRow, onOpen, onCont, onContFocus, backTo, onBack }: {
+  /** Selección sobre una tarjeta de "Continuar viendo" (o null al salir), para el "mantener OK". */
+  onContFocus: (u: UserVod | null) => void;
+  /** Tarjeta que debe recibir la selección al cerrar el menú. */
+  backTo: string | null;
+  onBack: () => void;
   def: RowDef;
   kind: 'movie' | 'series';
   version: number;
@@ -273,7 +349,7 @@ function HomeRow({ def, kind, version, cont, onFocusRow, onOpen, onCont }: {
     return () => {
       alive = false;
     };
-  }, [def.id, kind, version]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [def.id, kind, version, def.type === 'cont' ? cont : null]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Plataformas y géneros con muy pocos títulos en tu lista no se muestran.
   if (cards && (cards.length === 0 || (def.type === 'meta' && cards.length < 3))) return <View style={{ height: 0 }} />;
@@ -295,7 +371,11 @@ function HomeRow({ def, kind, version, cont, onFocusRow, onOpen, onCont }: {
           windowSize={5}
           getItemLayout={(_d, i) => ({ length: CARD_W + 12, offset: (CARD_W + 12) * i, index: i })}
           renderItem={({ item: c, index }) => (
-              <Pressable onFocus={onFocusRow} onPress={() => (c.cont ? onCont(c.cont) : c.item && onOpen(c.item))} style={{ width: CARD_W, marginRight: 12 }}>
+              <Pressable
+                hasTVPreferredFocus={!!backTo && (c.key === backTo || (index === 0 && !cards.some((x) => x.key === backTo)))}
+                onFocus={() => { if (backTo) onBack(); onFocusRow(); if (c.cont) onContFocus(c.cont); }}
+                onBlur={() => { if (c.cont) onContFocus(null); }}
+                onPress={() => (c.cont ? onCont(c.cont) : c.item && onOpen(c.item))} style={{ width: CARD_W, marginRight: 12 }}>
                 {({ focused }) => (
                   <>
                     <View style={[styles.card, focused && styles.cardFocus]}>
@@ -328,6 +408,10 @@ function HeroBtn({ icon, label, onPress, primary }: { icon: 'play' | 'list' | 'p
 }
 
 const styles = StyleSheet.create({
+  menuBack: { backgroundColor: '#000000A6', alignItems: 'center', justifyContent: 'center' },
+  menu: { width: 420, padding: 22, borderRadius: radius.xl, backgroundColor: colors.panel, gap: 4 },
+  mBtn: { height: 40, paddingHorizontal: 16, borderRadius: radius.md, justifyContent: 'center', backgroundColor: colors.raised },
+  mBtnFocus: { backgroundColor: colors.accent },
   hero: { height: HERO_H - 46, borderRadius: radius.lg, backgroundColor: colors.panel, borderWidth: 2, borderColor: 'transparent' },
   heroFocus: { borderColor: colors.accent },
   heroImg: { position: 'absolute', right: 0, top: 0, bottom: 0, width: '74%', borderRadius: radius.lg },

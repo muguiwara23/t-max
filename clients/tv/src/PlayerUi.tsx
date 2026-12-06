@@ -2,6 +2,7 @@
 // botones redondos con su nombre al tener la selección, una barra de tiempo que se puede recorrer,
 // un panel lateral a la derecha (Audio y subtítulos · Más) y el sombreado arriba/abajo.
 import { Pressable, ScrollView, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
 import { colors, radius } from '@shared/theme';
 import Icon, { type IconName } from '@shared/ui/Icon';
@@ -9,16 +10,26 @@ import { T } from '@shared/ui/kit';
 
 import { FocusTrap } from './ui';
 
-/** Sombreado hacia el borde (sin librerías: franjas con más y menos transparencia). */
+/**
+ * Sombreado hacia el borde: un degradado continuo dibujado con SVG (antes eran franjas y se notaban los
+ * escalones). La curva baja rápido al principio y se desvanece suave, como en los reproductores comerciales.
+ */
 export function Fade({ edge, height }: { edge: 'top' | 'bottom'; height: number }) {
-  const steps = [0.85, 0.7, 0.55, 0.4, 0.25, 0.12, 0.04];
-  const list = edge === 'bottom' ? [...steps].reverse() : steps;
+  const id = `fade-${edge}`;
   return (
     <View pointerEvents="none" style={[styles.fade, edge === 'top' ? { top: 0 } : { bottom: 0 }, { height }]}>
-      {list.map((a, i) => <View key={i} style={{ flex: 1, backgroundColor: `rgba(0,0,0,${a})` }} />)}
+      <Svg width="100%" height="100%">
+        <Defs>
+          <LinearGradient id={id} x1="0" y1={edge === 'top' ? '0' : '1'} x2="0" y2={edge === 'top' ? '1' : '0'}>
+            {FADE_STOPS.map(([o, a]) => <Stop key={o} offset={o} stopColor="#000" stopOpacity={a} />)}
+          </LinearGradient>
+        </Defs>
+        <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${id})`} />
+      </Svg>
     </View>
   );
 }
+const FADE_STOPS: [number, number][] = [[0, 0.88], [0.2, 0.74], [0.4, 0.55], [0.6, 0.33], [0.8, 0.13], [1, 0]];
 
 /** Botón redondo del reproductor. El nombre aparece debajo solo cuando tiene la selección. */
 export function CtlButton({ icon, glyph, label, onPress, first, active, big, onFocus }: {
