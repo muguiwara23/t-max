@@ -117,7 +117,7 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
         ...(home ? [{ kind: 'cat' as const, id: HOME, name: 'Inicio', count: null }] : []),
         { kind: 'cat', id: CONT, name: 'Continuar viendo', count: c.length },
         { kind: 'cat', id: VOD_FAV, name: 'Favoritos', count: null },
-        { kind: 'cat', id: VOD_ALL, name: 'Todas', count: null },
+        // Sin "Todas": cargar el catálogo completo de una vez usaba demasiada memoria en la TV.
       ];
       for (const s of srcs) {
         const mine = (await applyCats(s.id, kind, list.filter((x) => x.id.startsWith(`${s.id}:`)))).filter((x) => !x.hidden && !(locksActive() && isLocked('vodcat', x.id)));
@@ -134,7 +134,9 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
         for (const x of sc) out.push({ kind: 'cat', id: x.id, name: x.name, count: null });
         setCats([...out]);
       }
-      if (c.length === 0) setCat((v) => (v === CONT ? VOD_ALL : v));
+      // Sin nada a medias (inicio clásico): se abre el primer grupo del proveedor.
+      const first = out.find((e): e is Extract<Entry, { kind: 'cat' }> => e.kind === 'cat' && ![HOME, CONT, VOD_FAV].includes(e.id));
+      if (c.length === 0) setCat((v) => (v === CONT || v === VOD_ALL ? first?.id ?? VOD_FAV : v));
     })().catch(() => setCats([]));
   }, [kind, extVersion, version, lockV, home]);
 
@@ -343,6 +345,7 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
             style={{ height: H - TV.pad * 2 - TV.headerH - TV.gap, marginTop: TV.gap }} // altura fija (con flex no se dibujaba)
             data={data}
             numColumns={cols}
+            removeClippedSubviews={false} // si no, al subir la fila de arriba no estaba lista para la selección
             columnWrapperStyle={{ gap: 12 }}
             keyExtractor={(x) => x.key}
             renderItem={renderPoster}

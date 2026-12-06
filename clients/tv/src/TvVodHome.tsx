@@ -271,6 +271,9 @@ export default function TvVodHome({ kind, version, onOpen, onPlay, onCont, onFoc
       style={{ height: Dimensions.get('window').height - TV.pad * 2 }}
       contentContainerStyle={{ paddingBottom: 220 }}
       showsVerticalScrollIndicator={false}
+      // Android quita de la pantalla las filas que no se ven; la de arriba no se podía seleccionar al subir
+      // (la primera ↑ solo desplazaba la lista). Así siempre está lista para recibir la selección.
+      removeClippedSubviews={false}
       initialNumToRender={4}
       windowSize={5}
       onScrollToIndexFailed={(e) => list.current?.scrollToOffset({ offset: HEAD_H + e.index * (ROW_H + ROW_GAP), animated: true })}
@@ -379,6 +382,9 @@ function HomeRow({ def, kind, version, cont, onFocusRow, onOpen, onCont, onContF
           keyExtractor={(c) => c.key}
           style={{ height: CARD_H + 26 }}
           showsHorizontalScrollIndicator={false}
+          // Sin esto la lista no se vuelve a dibujar y la tarjeta a la que debe regresar la selección no se entera.
+          extraData={backTo}
+          removeClippedSubviews={false}
           initialNumToRender={8}
           windowSize={5}
           getItemLayout={(_d, i) => ({ length: CARD_W + 12, offset: (CARD_W + 12) * i, index: i })}

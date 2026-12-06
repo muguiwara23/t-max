@@ -7,6 +7,14 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (1.8.7)
+
+- Quitar de "Continuar viendo": la selección seguía yéndose a los íconos. La fila de tarjetas no se volvía a
+  dibujar (le faltaba `extraData`), así que la tarjeta destino nunca recibía la selección. Corregido.
+- Al subir por las filas del inicio (y en la cuadrícula), la fila de arriba no se podía seleccionar a la primera:
+  Android quitaba de la pantalla las filas ocultas (`removeClippedSubviews`). Ahora se quedan.
+- Se quitó el grupo "Todas" de Películas/Series (cargar todo el catálogo usaba demasiada memoria).
+
 ## Estado (1.8.6)
 
 - Control desde el celular: confirmado en la TV (1.8.5).
