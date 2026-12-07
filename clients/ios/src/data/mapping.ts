@@ -59,7 +59,8 @@ export function mapProviderLive(sourceId: string, cats: Category[], live: LiveCh
     logo: c.logo,
     epg_id: c.epgChannelId,
     catchup_days: c.catchupDays,
-    stream_url: null,
+    // Stalker: si el portal marca el canal con enlace fijo, se guarda aquí y se abre sin pedir create_link.
+    stream_url: c.stalkerStaticUrl ?? null,
     cmd: c.stalkerCmd ?? null,
     // El orden en que los manda el servidor (Dispatcharr los manda ya ordenados por su número real, con
     // decimales; en "num" convierte 2000.1 en otro entero libre, así que ordenar por "num" los desacomoda).

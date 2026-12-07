@@ -7,6 +7,17 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (1.11.2)
+
+- **Stalker más rápido y más privado** (cambios en el core compartido; el iPhone/iPad los recibe en su siguiente
+  versión). Basado en cómo lo hace IPTVnator (MIT), revisado antes de programar:
+  - **Enlace fijo:** si el portal marca el canal con `use_http_tmp_link=0` y `use_load_balancing=0` y el `cmd` ya es
+    una dirección http(s), se abre directo sin pedir `create_link` (una petición menos al cambiar de canal). Se guarda
+    al actualizar la lista; si el enlace falla, el reintento vuelve a pedir `create_link`.
+  - **Cookie de la MAC solo al servidor del portal:** a otros servidores de video solo va el User-Agent de la caja.
+- mpv tolerante arranca antes: analiza 1.5 s del canal (`demuxer-lavf-analyzeduration`) en vez de 5 s.
+- Para que el enlace fijo aplique hay que **actualizar la lista Stalker** una vez.
+
 ## Estado (1.11.1)
 
 - **Formato de los canales por lista** (Opciones de la lista → Reproducción y guía): Automático (TS), TS (.ts) o

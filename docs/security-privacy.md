@@ -137,3 +137,9 @@ Ver ADR-0005. Antes de cada commit se revisa que no haya credenciales, dominios 
 - La TV revisa que el archivo sea de verdad una fuente (cabecera TrueType u OpenType) y lo guarda en su carpeta
   privada (`files/fonts`), con un nombre limpio (sin rutas). Se borra desde Ajustes → Películas y series → Subtítulos.
 - Las fuentes agregadas no entran al respaldo.
+
+## Stalker: a quién se mandan los datos de la caja (core, 2026-12-07)
+
+- La cookie con la MAC (y el resto de la identidad de la caja) solo se manda al servidor de video si es el **mismo
+  host** que el portal (aunque cambie el puerto) y sin bajar de https a http. A cualquier otro servidor solo va el
+  User-Agent de la caja: su permiso ya viaja dentro del enlace que dio el portal. Regla tomada de IPTVnator (MIT).

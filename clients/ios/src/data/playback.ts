@@ -71,6 +71,13 @@ export async function resolvePlayback(ch: ChannelItem, opts: { forceNewToken?: b
     const format = opts.alternate ? (chosen === 'ts' ? 'm3u8' : 'ts') : chosen;
     return { url: client.liveUrl(ch.source_channel_id, format), format, headers: uaHeaders };
   }
-  const link = await stalkerFor(source, secrets).createLink(ch.cmd ?? '', { forceNewToken: opts.forceNewToken });
+  const client = stalkerFor(source, secrets);
+  // Enlace fijo (el portal dice que no hace falta create_link): se abre directo, una petición menos al cambiar de
+  // canal (como el reproductor del propio portal; ver stalkerStaticUrl). Si falla y se reintenta con token nuevo,
+  // ya se pide create_link como siempre.
+  if (ch.stream_url && /^https?:\/\//i.test(ch.stream_url) && !opts.forceNewToken && !opts.alternate) {
+    return { url: ch.stream_url, format: /\.m3u8/i.test(ch.stream_url) ? 'm3u8' : 'ts', headers: client.playbackHeaders(ch.stream_url) };
+  }
+  const link = await client.createLink(ch.cmd ?? '', { forceNewToken: opts.forceNewToken });
   return { url: link.url, format: /\.m3u8/i.test(link.url) ? 'm3u8' : 'ts', headers: link.headers };
 }

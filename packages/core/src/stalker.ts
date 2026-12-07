@@ -107,6 +107,56 @@ export function stalkerHeaders(
   return h;
 }
 
+/** Truthiness de las banderas del portal: llegan como '1'/'0', 1/0 o true/false. */
+function flagOn(v: unknown): boolean {
+  if (v === null || v === undefined) return false;
+  if (typeof v === 'boolean') return v;
+  if (typeof v === 'number') return Number.isFinite(v) && v !== 0;
+  const s = String(v).trim().toLowerCase();
+  return s !== '' && s !== '0' && s !== 'false';
+}
+
+/**
+ * Enlace fijo de un canal, si el portal dice que no hace falta create_link.
+ * Comportamiento tomado de IPTVnator (MIT, © 2019-2026 4gray; stalker-link-semantics.utils.ts), que a su vez
+ * sigue al player.js del portal y al cliente Stalker de Kodi: solo se pide un enlace temporal cuando el canal
+ * lo pide (`use_http_tmp_link`, el portal lo sirve por un enlace de sesión) o cuando el portal elige servidor
+ * en cada petición (`use_load_balancing`). Si las dos banderas vienen en 0 y el cmd ya es una dirección
+ * http(s) que no apunta a la propia máquina ("localhost"), se abre directo: una petición menos por canal.
+ * Si las banderas no vienen, no se asume nada (se sigue pidiendo create_link).
+ */
+export function stalkerStaticUrl(c: { use_http_tmp_link?: unknown; use_load_balancing?: unknown; cmd?: unknown }): string | null {
+  if (c.use_http_tmp_link == null && c.use_load_balancing == null) return null;
+  if (flagOn(c.use_http_tmp_link) || flagOn(c.use_load_balancing)) return null;
+  const cmd = typeof c.cmd === 'string' ? stripCmd(c.cmd) : '';
+  if (!/^https?:\/\//i.test(cmd) || /\s/.test(cmd)) return null;
+  const host = urlParts(cmd)?.host;
+  if (!host) return null;
+  if (host === 'localhost' || host.endsWith('.localhost') || host === '0.0.0.0' || host === '::1' || host === '::'
+    || /^127\./.test(host) || /^::ffff:(127\.|7f|0:0$|0\.0\.0\.0)/.test(host)) return null;
+  return cmd;
+}
+
+/** Esquema y host (sin puerto, en minúsculas, sin corchetes ni punto final) de una dirección http(s). */
+function urlParts(u: string): { scheme: string; host: string } | null {
+  const m = /^(https?):\/\/(?:[^@/?#]*@)?(\[[^\]]+\]|[^/:?#]+)/i.exec(u.trim());
+  if (!m) return null;
+  return { scheme: m[1]!.toLowerCase(), host: m[2]!.replace(/^\[|\]$/g, '').replace(/\.$/, '').toLowerCase() };
+}
+
+/**
+ * ¿El video está en el mismo servidor que el portal? Solo entonces se le mandan los datos de la caja (cookie con
+ * la MAC). A otro servidor, o si se baja de https a http, no: su permiso ya va dentro del enlace.
+ * (Misma regla que IPTVnator, MIT: mismo host aunque cambie el puerto.)
+ */
+export function sameStalkerHost(portalUrl: string, streamUrl: string): boolean {
+  const p = urlParts(/^https?:\/\//i.test(portalUrl.trim()) ? portalUrl : `http://${portalUrl.trim()}`);
+  const s = urlParts(streamUrl);
+  if (!p || !s) return false;
+  if (p.scheme === 'https' && s.scheme === 'http') return false;
+  return p.host === s.host;
+}
+
 /** "ffmpeg http://…" → "http://…" */
 export function stripCmd(cmd: string): string {
   return cmd.replace(/^\s*(ffmpeg|ffrt\d?|auto)\s+/i, '').trim();
@@ -141,6 +191,7 @@ export function parseStalkerChannels(json: unknown): LiveChannel[] {
       epgChannelId: toStr(c.xmltv_id),
       catchupDays: archive ? Math.ceil(hours / 24) : 0,
       stalkerCmd: toStr(c.cmd) ?? undefined,
+      stalkerStaticUrl: stalkerStaticUrl(c) ?? undefined,
     });
   }
   return out;
@@ -630,12 +681,16 @@ export class StalkerClient {
       url = await attempt();
     }
     if (!url) throw new AppError('PROVIDER_UNEXPECTED', 'El portal no devolvió la URL del canal.');
-    return { url, headers: this.playbackHeaders() };
+    return { url, headers: this.playbackHeaders(url) };
   }
 
-  /** Cabeceras para el servidor de video (algunos comprueban User-Agent y cookie de MAC). */
-  playbackHeaders(): Record<string, string> {
+  /**
+   * Cabeceras para el servidor de video (algunos comprueban User-Agent y cookie de MAC). La cookie (con la MAC)
+   * solo va al mismo servidor del portal; a otro servidor, solo el User-Agent de la caja.
+   */
+  playbackHeaders(streamUrl?: string): Record<string, string> {
     const h = stalkerHeaders(this.cfg);
+    if (streamUrl && !sameStalkerHost(this.cfg.portalUrl, streamUrl)) return { 'User-Agent': h['User-Agent']! };
     return { 'User-Agent': h['User-Agent']!, Cookie: h.Cookie! };
   }
 }

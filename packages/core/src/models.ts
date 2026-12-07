@@ -68,6 +68,8 @@ export interface LiveChannel {
   catchupDays: number;
   /** Para Stalker: valor "cmd" que se resuelve con create_link. */
   stalkerCmd?: string;
+  /** Para Stalker: enlace fijo que se puede abrir sin pedir create_link (ver stalkerStaticUrl). */
+  stalkerStaticUrl?: string;
 }
 
 export interface VodMovie {

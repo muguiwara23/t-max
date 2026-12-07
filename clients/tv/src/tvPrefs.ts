@@ -153,6 +153,7 @@ export function exoBuffer(level: BufferLevel) {
  *    reconecta ante errores 4xx: los enlaces con token vencido los vuelve a pedir la app.
  *  · demuxer-lavf-o fflags=+genpts+discardcorrupt: inventa los tiempos que faltan y tira los cuadros dañados.
  *  · audio-stream-silence: silencio en vez de chasquidos cuando el audio se queda sin datos.
+ *  · demuxer-lavf-analyzeduration 1.5: arrancar antes (0 = lo normal de FFmpeg).
  * Apagado se mandan vacías, para que no se queden puestas del canal anterior (mpv las conserva).
  */
 export function mpvTolerant(on: boolean): [string, string][] {
@@ -161,11 +162,15 @@ export function mpvTolerant(on: boolean): [string, string][] {
         ['stream-lavf-o', 'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=5'],
         ['demuxer-lavf-o', 'fflags=+genpts+discardcorrupt'],
         ['audio-stream-silence', 'yes'],
+        // Arranque más rápido: analizar 1.5 s del canal en vez de los 5 s que FFmpeg usa con .ts (el reproductor
+        // integrado de IPTVnator arranca casi al instante por lo mismo: empieza con muy poco).
+        ['demuxer-lavf-analyzeduration', '1.5'],
       ]
     : [
         ['stream-lavf-o', ''],
         ['demuxer-lavf-o', ''],
         ['audio-stream-silence', 'no'],
+        ['demuxer-lavf-analyzeduration', '0'],
       ];
 }
 

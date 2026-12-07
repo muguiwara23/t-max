@@ -13,6 +13,10 @@ Cada entrada indica qué se tomó, de dónde y bajo qué licencia (ver `docs/adr
 - **También (2026-12-01):** lectura del videoclub Stalker: id en `id`/`stream_id`/`movie_id`, títulos y carteles en varios
   campos, `cmd` opcional, categoría también en `genre`, y resolución de archivos (`/media/file_<id>.mpg`) para películas y
   episodios por temporada (`get_ordered_list` con `movie_id`/`season_id`/`episode_id`).
+- **También (2026-12-07):** reglas para abrir canales en vivo: el enlace fijo sin `create_link` cuando
+  `use_http_tmp_link` y `use_load_balancing` vienen en 0 y el `cmd` es http(s) que no apunta a localhost
+  (`stalker-link-semantics.utils.ts`), y mandar la cookie de la MAC solo al mismo host del portal
+  (`stalker-live-playback.utils.ts`). Reescrito, no copiado.
 - **Dónde:** `packages/core/src/stalker.ts`.
 
 ```

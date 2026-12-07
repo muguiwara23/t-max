@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AppError } from '../src/errors.ts';
 import { redact, redactHeaders } from '../src/redact.ts';
-import { parseStalkerChannels, parseStalkerDayTable, parseStalkerEpisodes, parseStalkerSeasons, parseStalkerShortEpg, parseStalkerVodPage, resolveStalkerApi, StalkerClient, stalkerHeaders, stripCmd } from '../src/stalker.ts';
+import { parseStalkerChannels, parseStalkerDayTable, parseStalkerEpisodes, parseStalkerSeasons, parseStalkerShortEpg, parseStalkerVodPage, resolveStalkerApi, sameStalkerHost, StalkerClient, stalkerStaticUrl, stalkerHeaders, stripCmd } from '../src/stalker.ts';
 import { fakeHttp, fixtureJson, query } from './helpers.ts';
 
 const cfg = { portalUrl: 'http://stalker.example.test/stalker_portal/c/', mac: '00:1A:79:00:00:00', timezone: 'America/Mexico_City', lang: 'es' };
@@ -303,4 +303,20 @@ test('parseStalkerDayTable lee la guía del día con su archivo', () => {
   assert.equal(r.items[1]!.archived, false);
   assert.equal(r.items[0]!.start, 1700000000000);
   assert.equal(r.total, 2);
+});
+
+test('enlace fijo de Stalker: solo con las dos banderas en 0 y un http(s) que no es localhost', () => {
+  assert.equal(stalkerStaticUrl({ use_http_tmp_link: '0', use_load_balancing: '0', cmd: 'ffmpeg http://cdn.test:8080/live/1.ts' }), 'http://cdn.test:8080/live/1.ts');
+  assert.equal(stalkerStaticUrl({ use_http_tmp_link: 0, use_load_balancing: false, cmd: 'http://cdn.test/1.m3u8' }), 'http://cdn.test/1.m3u8');
+  assert.equal(stalkerStaticUrl({ use_http_tmp_link: '1', use_load_balancing: '0', cmd: 'ffmpeg http://cdn.test/1.ts' }), null);
+  assert.equal(stalkerStaticUrl({ use_http_tmp_link: '0', use_load_balancing: '1', cmd: 'ffmpeg http://cdn.test/1.ts' }), null);
+  assert.equal(stalkerStaticUrl({ use_http_tmp_link: '0', use_load_balancing: '0', cmd: 'ffrt3 http://localhost/ch/1_' }), null);
+  assert.equal(stalkerStaticUrl({ use_http_tmp_link: '0', use_load_balancing: '0', cmd: 'ffmpeg http://127.0.0.1/ch/1' }), null);
+  assert.equal(stalkerStaticUrl({ cmd: 'ffmpeg http://cdn.test/1.ts' }), null); // sin banderas: no se asume
+});
+
+test('cookie de la MAC solo al mismo servidor del portal', () => {
+  assert.equal(sameStalkerHost('http://portal.test/stalker_portal/c/', 'http://portal.test:8080/x.ts'), true);
+  assert.equal(sameStalkerHost('https://portal.test/c/', 'http://portal.test/x.ts'), false);
+  assert.equal(sameStalkerHost('portal.test', 'http://cdn.test/x.ts'), false);
 });
