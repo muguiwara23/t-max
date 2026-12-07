@@ -47,7 +47,11 @@ export async function resolvePlayback(ch: ChannelItem, opts: { forceNewToken?: b
   const own = await settingsFor(ch.source_id);
   const uaHeaders = own.userAgent ? { 'User-Agent': own.userAgent } : undefined;
   if (ch.source_type === 'm3u') {
-    const orig = ch.stream_url ?? '';
+    const base = ch.stream_url ?? '';
+    // Formato elegido para la lista (TS u HLS): si el enlace termina en el otro, se cambia la extensión.
+    const want = own.format === 'ts' || own.format === 'm3u8' ? own.format : null;
+    const ext = /\.m3u8(\?|#|$)/i.test(base) ? 'm3u8' : /\.ts(\?|#|$)/i.test(base) ? 'ts' : null;
+    const orig = want && ext && ext !== want ? swapStreamExt(base) ?? base : base;
     const url = (opts.alternate && swapStreamExt(orig)) || orig;
     return { url, format: /\.m3u8(\?|$)/i.test(url) ? 'm3u8' : /\.ts(\?|$)/i.test(url) ? 'ts' : 'directo', headers: uaHeaders };
   }

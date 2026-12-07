@@ -22,6 +22,9 @@ interface Row { id: string; name: string; count: number | null; hidden: boolean;
 
 const KIND_LABEL: Record<Kind, string> = { tv: 'TV en vivo', movie: 'Películas', series: 'Series' };
 const HOURS: (number | undefined)[] = [undefined, 0, 6, 8, 12, 24];
+type Fmt = 'global' | 'auto' | 'ts' | 'm3u8';
+const FORMATS: Fmt[] = ['global', 'ts', 'm3u8'];
+const FORMAT_LABEL: Record<Fmt, string> = { global: 'Automático (TS)', auto: 'Automático (TS)', ts: 'TS (.ts)', m3u8: 'HLS (.m3u8)' };
 const hoursLabel = (h: number | undefined) => (h === undefined ? 'Como en Ajustes' : h === 0 ? 'Solo a mano' : `Cada ${h} horas`);
 const nextMode = (m: CatMode): CatMode => (m === 'provider' ? 'name' : m === 'name' ? 'manual' : 'provider');
 
@@ -38,6 +41,7 @@ export default function TvListOptions({ source, onClose, onChanged, onRefresh, a
   const [ua, setUa] = useState(sourceSettings(source).userAgent ?? '');
   const [epg, setEpg] = useState(source.config.epgUrl ?? '');
   const [hours, setHours] = useState<number | undefined>(sourceSettings(source).autoRefreshHours);
+  const [fmt, setFmt] = useState<Fmt>(sourceSettings(source).format ?? 'global');
   const [rows, setRows] = useState<Row[] | null>(null);
   const [mode, setMode] = useState<CatMode>('provider');
   // Modo "Bloquear con PIN": tocar un grupo lo bloquea o desbloquea (en lugar de ocultarlo).
@@ -149,7 +153,7 @@ export default function TvListOptions({ source, onClose, onChanged, onRefresh, a
   };
 
   // ---------- ajustes de la lista ----------
-  const saveSettings = async (patch: { userAgent?: string; autoRefreshHours?: number }) => {
+  const saveSettings = async (patch: { userAgent?: string; autoRefreshHours?: number; format?: Fmt }) => {
     const cur = sourceSettings(source);
     const next = { ...cur, ...patch };
     if (patch.userAgent !== undefined && !patch.userAgent) delete next.userAgent;
@@ -202,6 +206,16 @@ export default function TvListOptions({ source, onClose, onChanged, onRefresh, a
           <Item label="Actualizar al abrir la app" value={prefs.onStart ? 'Sí' : 'No'} onPress={() => void setListPrefs(source.id, { onStart: !prefs.onStart }).then(setPrefs)} />
           <Item label="Actualizar ahora" value="Canales, guía, películas y series" onPress={() => { flash('Actualizando…'); void onRefresh(source).then(() => flash('Lista actualizada')); }} />
           <Section label="Reproducción y guía" />
+          {source.type !== 'stalker' ? (
+            // Formato de los canales en vivo: TS (un solo flujo) o HLS/.m3u8 (en pedacitos). Algunos servidores, como
+            // Dispatcharr, entregan los dos; con HLS el servidor suele mandar el canal más ordenado.
+            <Item label="Formato de los canales" value={FORMAT_LABEL[fmt]}
+              onPress={() => {
+                const n = FORMATS[(FORMATS.indexOf(fmt) + 1) % FORMATS.length]!;
+                setFmt(n);
+                void saveSettings({ format: n }).then(() => flash(`Formato: ${FORMAT_LABEL[n]} (se usa desde el siguiente canal)`));
+              }} />
+          ) : null}
           <Field label="User-Agent (vacío = el normal)" value={ua} onChange={setUa} onSave={() => void saveSettings({ userAgent: ua.trim() }).then(() => flash('User-Agent guardado'))} />
           <Field label="Guía externa XMLTV (vacío = la de la lista)" value={epg} onChange={setEpg}
             onSave={async () => {

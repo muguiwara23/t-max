@@ -7,6 +7,13 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (1.11.1)
+
+- **Formato de los canales por lista** (Opciones de la lista → Reproducción y guía): Automático (TS), TS (.ts) o
+  HLS (.m3u8). Antes la TV siempre pedía TS y solo probaba HLS si TS no abría. En Xtream cambia el enlace que se
+  pide al servidor; en listas M3U solo aplica si los enlaces terminan en .ts o .m3u8 (se cambia la extensión).
+  No aplica a Stalker (el portal decide el enlace).
+
 ## Estado (1.11.0)
 
 - **mpv tolerante, como VLC** (Ajustes → Reproducción → «mpv tolerante», encendido de fábrica). Cuando un canal va
