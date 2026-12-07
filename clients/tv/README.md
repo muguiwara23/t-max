@@ -7,6 +7,12 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (1.11.4)
+
+- Pantalla completa, panel de grupos (← desde los canales): cada lista con su encabezado, igual que en la guía
+  (OK = abrir/cerrar), en vez de todos los grupos juntos. Al volver de los canales, la lista del grupo se abre y la
+  selección cae en el grupo del que saliste (antes se iba hasta arriba: esa fila aún no estaba dibujada).
+
 ## Estado (1.11.3)
 
 - Arreglo: con una lista cerrada (spoiler) debajo de Favoritos/Recientes, ↓ en el último grupo saltaba a Favoritos

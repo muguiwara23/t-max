@@ -55,6 +55,9 @@ const MIN = 60000;
 const HALF = 30 * MIN;
 const ROW_LAYOUT = (_d: unknown, i: number) => ({ length: TV.rowH, offset: TV.rowH * i, index: i });
 const LIST_LAYOUT = (_d: unknown, i: number) => ({ length: 44, offset: 44 * i, index: i });
+// Grupos en pantalla completa: filas de altura fija para poder abrir la lista ya colocada en el grupo.
+const SIDE_ROW = 40;
+const SIDE_LAYOUT = (_d: unknown, i: number) => ({ length: SIDE_ROW, offset: SIDE_ROW * i, index: i });
 const chKey = (c: ChannelItem) => c.key;
 const VIEWABILITY = { itemVisiblePercentThreshold: 50, minimumViewTime: 400 };
 
@@ -1010,7 +1013,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     if (e.key === 'menu' && layer !== 'menu') return act.current.fullOk();
 
     if ((layer === 'list' || layer === 'groups') && (e.key === 'down' || e.key === 'up')) {
-      const n = layer === 'list' ? listChannels.length : allGroups.length;
+      const n = layer === 'list' ? listChannels.length : groupEntries.length;
       const i = sideIdx.current;
       const j = e.key === 'down' && i === n - 1 ? 0 : e.key === 'up' && i === 0 ? n - 1 : -1;
       if (j >= 0 && n > 1) {
@@ -1041,6 +1044,9 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
       else if (e.key === 'up') zap(-1);
       else if (e.key === 'down') zap(1);
     } else if (layer === 'list' && e.key === 'left') {
+      // La lista del grupo del que sales se abre, para que la selección caiga en ese grupo.
+      const sid = allGroups.find((g) => g.id === listGroupId)?.source_id;
+      if (sid) setOpenSrc((o) => (o[sid] ? o : { ...o, [sid]: true }));
       setLayer('groups');
     } else if (layer === 'groups' && e.key === 'right') {
       setLayer('list');
@@ -1188,6 +1194,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   const pct = (p?: ProgrammeRow) => (p ? Math.min(100, Math.max(0, ((now - p.start) / (p.end - p.start)) * 100)) : 0);
   const listIdx = channel ? listChannels.findIndex((c) => c.key === channel.key) : -1;
   const focusIdx = focusKey ? channels.findIndex((c) => c.key === focusKey) : -1;
+  const sideStart = Math.max(0, groupEntries.findIndex((e) => e.kind === 'group' && e.g.id === listGroupId));
   const nowX = TV.chanW + ((now - winStart) / MIN) * TV.pxPerMin;
   const marks: number[] = [];
   for (let t = winStart; t < winEnd; t += HALF) marks.push(t);
@@ -1500,19 +1507,39 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
               <FlatList
                 ref={sideList as never}
                 style={{ height: H - 44 - 48 }} // altura fija: con flex la lista no se dibujaba en la TV
-                data={allGroups}
-                keyExtractor={(g) => g.id}
-                renderItem={({ item, index: i }) => (
-                  <Pressable hasTVPreferredFocus={sideFocus.armed && (sideAim !== null ? i === sideAim : listGroupId ? item.id === listGroupId : i === 0)} onFocus={() => { sideFocus.disarm(); sideIdx.current = i; }} onPress={() => void pickListGroup(item)}
-                    style={({ focused: f }) => [styles.gRow, f && styles.focus]}>
-                    {({ focused: f }) => (
-                      <>
-                        <T kind="label" weight="semibold" lines={1} style={{ flex: 1 }} color={f ? colors.onAccent : colors.text}>{item.name}</T>
-                        <T kind="caption" color={f ? colors.onAccent : colors.textTertiary}>{item.count}</T>
-                      </>
-                    )}
-                  </Pressable>
-                )}
+                // Igual que en la guía: cada lista con su encabezado (OK = abrir/cerrar) y sus grupos debajo.
+                data={groupEntries}
+                keyExtractor={(e) => (e.kind === 'source' ? `s:${e.id}` : e.g.id)}
+                getItemLayout={SIDE_LAYOUT}
+                // Se abre ya colocada en el grupo del que saliste (si no, esa fila aún no existe y la
+                // selección se iba a la primera).
+                initialScrollIndex={sideStart > 3 ? sideStart - 3 : undefined}
+                onScrollToIndexFailed={() => {}}
+                renderItem={({ item: e, index: i }) => {
+                  const aimed = sideFocus.armed && (sideAim !== null ? i === sideAim : i === sideStart);
+                  const onFocus = () => { sideFocus.disarm(); sideIdx.current = i; };
+                  return e.kind === 'source' ? (
+                    <Pressable hasTVPreferredFocus={aimed} onFocus={onFocus} onPress={() => setOpenSrc((o) => ({ ...o, [e.id]: !o[e.id] }))}
+                      style={({ focused: f }) => [styles.sRow, f && styles.focus]}>
+                      {({ focused: f }) => (
+                        <>
+                          <T kind="label" weight="bold" lines={1} style={{ flex: 1 }} color={f ? colors.onAccent : colors.text}>{e.name}</T>
+                          <Icon name={e.open ? 'chevronDown' : 'chevron'} size={14} color={f ? colors.onAccent : colors.textSecondary} />
+                        </>
+                      )}
+                    </Pressable>
+                  ) : (
+                    <Pressable hasTVPreferredFocus={aimed} onFocus={onFocus} onPress={() => void pickListGroup(e.g)}
+                      style={({ focused: f }) => [styles.sRow, e.indent && { paddingLeft: 18 }, f && styles.focus, !f && e.g.id === listGroupId && styles.on]}>
+                      {({ focused: f }) => (
+                        <>
+                          <T kind="label" weight="semibold" lines={1} style={{ flex: 1 }} color={f ? colors.onAccent : colors.text}>{e.g.name}</T>
+                          <T kind="caption" color={f ? colors.onAccent : colors.textTertiary}>{e.g.count}</T>
+                        </>
+                      )}
+                    </Pressable>
+                  );
+                }}
               />
             </View>
           )}
@@ -1643,6 +1670,7 @@ const styles = StyleSheet.create({
   rail: { width: 36, height: 36, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
   railOn: { backgroundColor: colors.raised },
   gRow: { minHeight: 32, borderRadius: radius.sm, paddingHorizontal: 10, paddingVertical: 4, flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 1 },
+  sRow: { height: SIDE_ROW - 2, borderRadius: radius.sm, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 2 },
   lRow: { height: 42, borderRadius: radius.sm, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 2 },
   pRow: { height: 44, borderRadius: radius.sm, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 2 },
   mRow: { minHeight: 34, borderRadius: radius.sm, paddingHorizontal: 12, paddingVertical: 6, justifyContent: 'center', marginBottom: 1 },
