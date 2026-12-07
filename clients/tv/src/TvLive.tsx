@@ -970,11 +970,17 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
         }
       }
       if ((e.key === 'down' || e.key === 'up') && groupFocus.current) {
-        const gs = groupEntries.filter((x): x is Extract<GroupEntry, { kind: 'group' }> => x.kind === 'group');
-        const i = gs.findIndex((x) => x.g.id === groupFocus.current!.id);
-        const j = e.key === 'down' && i === gs.length - 1 ? 0 : e.key === 'up' && i === 0 ? gs.length - 1 : -1;
-        if (j >= 0 && gs.length > 1) {
-          const target = gs[j]!.g.id;
+        // Lista circular, contando TODO lo que hay en la columna (también el nombre de una lista cerrada): antes
+        // solo contaba grupos, así que ↓ en "Recientes" con la lista cerrada debajo saltaba a "Favoritos" y la
+        // lista ya no se podía volver a abrir. Solo se da la vuelta si de verdad es la primera o la última fila.
+        const all = groupEntries;
+        const i = all.findIndex((x) => x.kind === 'group' && x.g.id === groupFocus.current!.id);
+        const first = all[0];
+        const last = all[all.length - 1];
+        const to = e.key === 'down' && i === all.length - 1 ? first : e.key === 'up' && i === 0 ? last : undefined;
+        if (to && to.kind === 'group' && all.length > 1) {
+          const j = to === first ? 0 : 1;
+          const target = to.g.id;
           setGroupAim(target);
           // Sin medidas fijas en esta lista: al principio o al final se llega desplazando todo.
           if (j === 0) groupsList.current?.scrollToOffset({ offset: 0, animated: false });

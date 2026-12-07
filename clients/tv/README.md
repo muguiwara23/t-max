@@ -7,6 +7,12 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (1.11.3)
+
+- Arreglo: con una lista cerrada (spoiler) debajo de Favoritos/Recientes, ↓ en el último grupo saltaba a Favoritos
+  (la vuelta de la lista circular solo contaba grupos) y la lista ya no se podía volver a abrir. Ahora la vuelta
+  cuenta todas las filas de la columna, también el nombre de una lista cerrada.
+
 ## Estado (1.11.2)
 
 - **Stalker más rápido y más privado** (cambios en el core compartido; el iPhone/iPad los recibe en su siguiente
