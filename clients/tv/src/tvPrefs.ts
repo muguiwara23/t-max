@@ -28,6 +28,8 @@ export type DecodeAudio = 'tv' | 'sw';
 /** Número de canal: el de la lista (p. ej. Dispatcharr 100.1) o 1, 2, 3… dentro de cada grupo. */
 export type Numbering = 'group' | 'list';
 export type FontSize = 'normal' | 'large';
+/** mpv "como VLC": reconecta solo y tolera flujos dañados (ver mpvTolerant()). */
+export type MpvTolerant = 'on' | 'off';
 export type Accent = 'lima' | 'azul' | 'naranja' | 'rosa' | 'morado' | 'turquesa';
 
 export interface TvPrefs {
@@ -47,6 +49,7 @@ export interface TvPrefs {
   decode: DecodeAudio;
   numbering: Numbering;
   fontSize: FontSize;
+  mpvTolerant: MpvTolerant;
 }
 
 export const ENGINE_LABEL: Record<Engine, string> = { auto: 'Automático (ExoPlayer, si falla mpv)', exo: 'ExoPlayer', mpv: 'mpv' };
@@ -80,17 +83,18 @@ const ALLOWED: { [K in keyof TvPrefs]: readonly TvPrefs[K][] } = {
   decode: ['tv', 'sw'],
   numbering: ['group', 'list'],
   fontSize: ['normal', 'large'],
+  mpvTolerant: ['on', 'off'],
 };
 export function options<K extends keyof TvPrefs>(key: K): readonly TvPrefs[K][] {
   return ALLOWED[key];
 }
 const KEYS: Record<keyof TvPrefs, string> = {
   engine: 'tvEngine', buffer: 'tvBuffer', sort: 'tvSort', auto: 'tvAutoRefresh',
-  audioLang: 'tvAudioLang', subLang: 'tvSubLang', guideBack: 'tvGuideBack', guideAhead: 'tvGuideAhead', remindBefore: 'tvRemindBefore', accent: 'tvAccent', afr: 'tvAfr', startFull: 'tvStartFull', timeshift: 'tvTimeshift', decode: 'tvDecode', numbering: 'tvNumbering', fontSize: 'tvFontSize',
+  audioLang: 'tvAudioLang', subLang: 'tvSubLang', guideBack: 'tvGuideBack', guideAhead: 'tvGuideAhead', remindBefore: 'tvRemindBefore', accent: 'tvAccent', afr: 'tvAfr', startFull: 'tvStartFull', timeshift: 'tvTimeshift', decode: 'tvDecode', numbering: 'tvNumbering', fontSize: 'tvFontSize', mpvTolerant: 'tvMpvTolerant',
 };
 
 // Orden de la lista = el orden en que los manda el servidor (Dispatcharr ya los manda como en su pantalla).
-const DEFAULTS: TvPrefs = { engine: 'auto', buffer: 'mid', sort: 'list', auto: '24', audioLang: 'auto', subLang: 'off', guideBack: '6', guideAhead: '36', remindBefore: '1', accent: 'lima', afr: 'off', startFull: 'off', timeshift: 'on', decode: 'tv', numbering: 'group', fontSize: 'normal' };
+const DEFAULTS: TvPrefs = { engine: 'auto', buffer: 'mid', sort: 'list', auto: '24', audioLang: 'auto', subLang: 'off', guideBack: '6', guideAhead: '36', remindBefore: '1', accent: 'lima', afr: 'off', startFull: 'off', timeshift: 'on', decode: 'tv', numbering: 'group', fontSize: 'normal', mpvTolerant: 'on' };
 let cache: TvPrefs | null = null;
 const listeners = new Set<(p: TvPrefs) => void>();
 
@@ -140,6 +144,29 @@ export function exoBuffer(level: BufferLevel) {
     default:
       return { preferredForwardBufferDuration: 30, minBufferForPlayback: 1, maxBufferBytes: 32 * MB, prioritizeTimeOverSizeThreshold: false };
   }
+}
+
+/**
+ * mpv "tolerante, como VLC" (receta en el proyecto: opciones estándar de mpv/FFmpeg que usan otros reproductores
+ * de IPTV con mpv):
+ *  · stream-lavf-o reconnect…: si el servidor corta, FFmpeg vuelve a conectar solo (también en vivo). No se
+ *    reconecta ante errores 4xx: los enlaces con token vencido los vuelve a pedir la app.
+ *  · demuxer-lavf-o fflags=+genpts+discardcorrupt: inventa los tiempos que faltan y tira los cuadros dañados.
+ *  · audio-stream-silence: silencio en vez de chasquidos cuando el audio se queda sin datos.
+ * Apagado se mandan vacías, para que no se queden puestas del canal anterior (mpv las conserva).
+ */
+export function mpvTolerant(on: boolean): [string, string][] {
+  return on
+    ? [
+        ['stream-lavf-o', 'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=5'],
+        ['demuxer-lavf-o', 'fflags=+genpts+discardcorrupt'],
+        ['audio-stream-silence', 'yes'],
+      ]
+    : [
+        ['stream-lavf-o', ''],
+        ['demuxer-lavf-o', ''],
+        ['audio-stream-silence', 'no'],
+      ];
 }
 
 /** Lo mismo para mpv (motor de respaldo). */

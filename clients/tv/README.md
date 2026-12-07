@@ -7,6 +7,15 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (1.11.0)
+
+- **mpv tolerante, como VLC** (Ajustes → Reproducción → «mpv tolerante», encendido de fábrica). Cuando un canal va
+  por mpv, antes de abrirlo se ponen opciones estándar de mpv/FFmpeg: reconexión automática si el servidor corta
+  (`stream-lavf-o reconnect…`, sin reconectar ante errores 4xx), `demuxer-lavf-o fflags=+genpts+discardcorrupt`
+  (tiempos que faltan y cuadros dañados) y `audio-stream-silence`. Información técnica muestra «mpv tolerante».
+- Para volver a como estaba: poner «Apagado»; el siguiente canal abre sin esas opciones (se mandan vacías).
+- El iPhone/iPad no cambia (el componente compartido solo recibe las opciones si la TV se las pasa).
+
 ## Estado (1.10.3)
 
 - Subtítulos más chicos: Normal pasa de 5.5 % a 4.4 % del alto de la pantalla (≈ 48 px en 1080p) y hay un paso

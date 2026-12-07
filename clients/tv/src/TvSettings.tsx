@@ -141,6 +141,12 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
             {(['auto', 'exo', 'mpv'] as const).map((e) => <Opt key={e} label={ENGINE_LABEL[e]} on={prefs.engine === e} onPress={() => void setTvPref('engine', e)} />)}
           </View>
           <T kind="caption" color={colors.textSecondary}>ExoPlayer usa el chip de video de la TV (más fluido y con menos memoria). mpv abre más formatos raros. En Automático se intenta ExoPlayer y, si un canal no abre, mpv.</T>
+          <T kind="label" color={colors.textSecondary} style={{ marginTop: 8 }}>mpv tolerante</T>
+          <View style={styles.rowWrap}>
+            <Opt label="Encendido" on={prefs.mpvTolerant !== 'off'} onPress={() => void setTvPref('mpvTolerant', 'on')} />
+            <Opt label="Apagado" on={prefs.mpvTolerant === 'off'} onPress={() => void setTvPref('mpvTolerant', 'off')} />
+          </View>
+          <T kind="caption" color={colors.textSecondary}>Cuando un canal va por mpv: se reconecta solo si el servidor corta, tira los cuadros dañados y corrige los tiempos que llegan mal (como hace VLC). Si notas algo raro, apágalo: el siguiente canal ya abre como antes.</T>
           <T kind="label" color={colors.textSecondary} style={{ marginTop: 8 }}>Buffer</T>
           <View style={styles.rowWrap}>
             {(['none', 'low', 'mid', 'high'] as const).map((b) => <Opt key={b} label={BUFFER_LABEL[b]} on={prefs.buffer === b} onPress={() => void setTvPref('buffer', b)} />)}

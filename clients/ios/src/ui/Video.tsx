@@ -43,6 +43,8 @@ interface Props {
   onProgress?: (e: ProgressEvent) => void;
   /** Antes de reconectar (la grabación debe cerrar su archivo: mpv lo reescribiría). */
   onBeforeReconnect?: () => Promise<void>;
+  /** Opciones extra de mpv que se ponen antes de abrir cada canal (la TV las usa para el modo tolerante). */
+  extraMpv?: [string, string][];
 }
 
 /** Reconexiones permitidas en la ventana antes de rendirse y mostrar el error. */
@@ -51,7 +53,7 @@ const RECONNECT_WINDOW_MS = 3 * 60_000;
 /** Si se queda cargando más que esto, se da por atorado y se reconecta. */
 const STALL_MS = 25_000;
 
-const Video = forwardRef<VideoHandle, Props>(function Video({ channel, style, onState, onStarted, muted, bare, onFatal, onProgress, onBeforeReconnect }, ref) {
+const Video = forwardRef<VideoHandle, Props>(function Video({ channel, style, onState, onStarted, muted, bare, onFatal, onProgress, onBeforeReconnect, extraMpv }, ref) {
   const mpv = useRef<ExpoMpvViewRef>(null);
   const [source, setSource] = useState<string | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
@@ -107,6 +109,7 @@ const Video = forwardRef<VideoHandle, Props>(function Video({ channel, style, on
       for (const [k, v] of await mpvLangProps().catch(() => [])) await m?.setPropertyString(k, v).catch(() => {});
       await loadFits().catch(() => {});
       for (const [k, v] of mpvFitProps(fitFor(channel.key))) await m?.setPropertyString(k, v).catch(() => {});
+      for (const [k, v] of extraMpv ?? []) await m?.setPropertyString(k, v).catch(() => {});
       started.current = { at: Date.now(), done: false, format: t.format };
       // Forzar recarga aunque la URL sea igual a la anterior.
       setSource(undefined);

@@ -16,7 +16,7 @@ import { exoFps, setFrameRate } from './afr';
 import { qualityBadges } from './quality';
 import { fitRatio, mpvFitProps, type Fit } from './fit';
 import { applyExoLangs, mpvLangProps } from './lang';
-import { exoBuffer, mpvBuffer, type AudioLang, type BufferLevel, type Engine, type SubLang } from './tvPrefs';
+import { exoBuffer, mpvBuffer, mpvTolerant, peekTvPrefs, type AudioLang, type BufferLevel, type Engine, type SubLang } from './tvPrefs';
 
 export interface TvVideoStatus {
   engine: 'exo' | 'mpv';
@@ -96,6 +96,9 @@ function exoInfo(p: VideoPlayer, format: string): string {
 }
 
 const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, engine: chosen, buffer, style, onStatus, override, audioLang = 'auto', subLang = 'off', muted = false, afr = false, fit = 'contain', paused = false, audioSw = false }, ref) {
+  // mpv "como VLC" (Ajustes → Reproducción; encendido de fábrica). Se lee en cada dibujo: al cambiarlo, el
+  // siguiente canal ya abre con lo elegido.
+  const tolerant = peekTvPrefs()?.mpvTolerant !== 'off';
   const engine: Engine = override ? 'exo' : chosen;
   // Motor activo para ESTE canal (en automático puede pasar de exo a mpv).
   const [active, setActive] = useState<'exo' | 'mpv'>(engine === 'mpv' ? 'mpv' : 'exo');
@@ -329,7 +332,9 @@ const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, eng
           muted={muted}
           style={StyleSheet.absoluteFill}
           onState={(s) => (mpvPaused.current = s === 'paused', statusRef.current?.({ engine: 'mpv', state: s === 'playing' ? 'playing' : s === 'paused' ? 'paused' : 'loading', info: 'mpv' }))}
-          onStarted={(_ms, format) => statusRef.current?.({ engine: 'mpv', state: 'playing', info: `mpv · ${format.toUpperCase()}` })}
+          // Modo tolerante (Ajustes → Reproducción): se pone antes de abrir cada canal; apagado, se quita.
+          extraMpv={mpvTolerant(tolerant)}
+          onStarted={(_ms, format) => statusRef.current?.({ engine: 'mpv', state: 'playing', info: `mpv${tolerant ? ' tolerante' : ''} · ${format.toUpperCase()}` })}
           onFatal={(msg) => statusRef.current?.({ engine: 'mpv', state: 'error', message: `Tampoco abrió con mpv: ${msg}` })}
         />
       )}
