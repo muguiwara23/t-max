@@ -18,7 +18,7 @@ export interface Profile {
 const MAIN: Profile = { id: 'main', name: 'Principal', kid: false, pin: '' };
 /** Ajustes que son de cada persona. */
 // (tv… = T-Max TV; los demás, celular/iPad. Cada equipo solo tiene los suyos.)
-const PER_PROFILE_SETTINGS = ['tvLast', 'tvAudioLang', 'tvSubLang', 'tvSubStyle', 'tvVodSub', 'audioLang', 'subLang'];
+const PER_PROFILE_SETTINGS = ['tvLast', 'tvAudioLang', 'tvSubLang', 'tvSubStyle', 'tvVodSub', 'audioLang', 'subLang', 'subStyle'];
 
 /** Lo que cada app vuelve a leer al cambiar de perfil (p. ej. sus ajustes), antes de avisar. */
 let reloadHook: () => Promise<unknown> = async () => {};

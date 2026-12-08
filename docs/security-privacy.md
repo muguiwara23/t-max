@@ -129,6 +129,14 @@ Ver ADR-0005. Antes de cada commit se revisa que no haya credenciales, dominios 
 - Atribución que pide TMDB, visible en Ajustes y bajo el Top 10: "This product uses the TMDB API but is not
   endorsed or certified by TMDB."
 
+## iPhone/iPad y Android: inicio de películas/series (1.1.0)
+
+- Lo mismo que la TV (sección anterior): solo listas públicas de popularidad, por plataforma y por género, pedidas
+  directo desde el equipo a Cinemeta, TMDB (llave de la persona) o su servidor; el cruce con el catálogo y
+  "Recomendadas para ti" se hacen en el equipo. La llave y la dirección se guardan en la base local (`settings`)
+  y viajan en el respaldo, como las contraseñas; las copias de las filas no.
+- Atribución de TMDB en Ajustes → Películas y series y al final del inicio cuando TMDB es la fuente.
+
 ## T-Max TV: fuentes para subtítulos (TV 1.10)
 
 - La página del control en el celular puede mandar una fuente (.ttf/.otf, máx. 15 MB) a la TV (`POST /font`). Igual que

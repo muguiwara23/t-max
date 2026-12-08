@@ -37,6 +37,10 @@ import { canEditLocks } from '../ui/family';
 import { Button, Chip, T } from '../ui/kit';
 import MovieDetailView from './MovieDetailView';
 import SeriesDetailView from './SeriesDetailView';
+import VodHome from './VodHome';
+
+/** "Inicio": filas (Top 10, recomendadas, plataformas…) en vez de la cuadrícula de una categoría. */
+const VOD_HOME = '__home';
 
 interface Props {
   kind: VodKind;
@@ -69,7 +73,7 @@ export default function VodScreen({ kind, dataVersion, progressVersion, onPlay, 
   const [sources, setSources] = useState<Source[] | null>(null);
   const [filter, setFilterState] = useState<string | null>(null);
   const [cats, setCats] = useState<VodCategory[]>([]);
-  const [cat, setCat] = useState<string>(VOD_ALL);
+  const [cat, setCat] = useState<string>(VOD_HOME);
   const [items, setItems] = useState<VodItem[]>([]);
   const [hasMore, setHasMore] = useState(false);
   const [query, setQuery] = useState('');
@@ -99,7 +103,7 @@ export default function VodScreen({ kind, dataVersion, progressVersion, onPlay, 
 
   const setFilter = (f: string | null) => {
     setFilterState(f);
-    setCat(VOD_ALL);
+    setCat(VOD_HOME);
     setSetting(settingKey, f ?? '').catch(() => {});
   };
 
@@ -109,8 +113,8 @@ export default function VodScreen({ kind, dataVersion, progressVersion, onPlay, 
       stalkerCategories(filter!, kind)
         .then((c) => {
           setCats(c);
-          // Stalker no tiene "Todas": se abre la primera categoría.
-          setCat((v) => (v === VOD_ALL && c[0] ? c[0].id : v));
+          // Stalker no tiene "Todas" ni "Inicio" (su catálogo vive en el portal): se abre la primera categoría.
+          setCat((v) => ((v === VOD_ALL || v === VOD_HOME) && c[0] ? c[0].id : v));
         })
         .catch(() => setCats([]));
     } else listVodCategories(kind, filter).then(setCats).catch(() => setCats([]));
@@ -123,6 +127,11 @@ export default function VodScreen({ kind, dataVersion, progressVersion, onPlay, 
     let alive = true;
     setStkErr(null);
     setPage(1);
+    if (cat === VOD_HOME) {
+      setItems([]);
+      setHasMore(false);
+      return;
+    }
     if (isStk && cat !== VOD_FAV) {
       setItems([]);
       if (cat === VOD_ALL) return;
@@ -259,6 +268,7 @@ export default function VodScreen({ kind, dataVersion, progressVersion, onPlay, 
     setLocalVersion((v) => v + 1);
   };
   const multi = (sources?.length ?? 0) > 1;
+  const showHome = !results && cat === VOD_HOME && !isStk;
 
   if (sources && sources.length === 0) {
     return (
@@ -290,6 +300,7 @@ export default function VodScreen({ kind, dataVersion, progressVersion, onPlay, 
       )}
       {!results && (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }}>
+          {!isStk && <Chip label="Inicio" active={cat === VOD_HOME} onPress={() => setCat(VOD_HOME)} />}
           {!isStk && <Chip label="Todas" active={cat === VOD_ALL} onPress={() => setCat(VOD_ALL)} />}
           <Chip label="Favoritos" active={cat === VOD_FAV} onPress={() => setCat(VOD_FAV)} />
           {shownCats.map((c) => (
@@ -317,7 +328,10 @@ export default function VodScreen({ kind, dataVersion, progressVersion, onPlay, 
         </ScrollView>
       )}
       <View style={{ flex: 1 }} onLayout={(e) => setWidth(Math.floor(e.nativeEvent.layout.width))}>
-        {cols > 0 && (
+        {cols > 0 && showHome && (
+          <VodHome kind={kind} version={dataVersion} refresh={progressVersion * 1000 + localVersion} phone={phone} header={head} onOpen={open} />
+        )}
+        {cols > 0 && !showHome && (
           <FlatList
             key={`cols-${cols}`}
             data={grid}

@@ -8,6 +8,7 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { getDb } from './src/data/db';
 import { loadLocks, onLocks } from './src/data/parental';
 import { invalidateLangs } from './src/data/playerPrefs';
+import { invalidatePrefs } from './src/data/prefs';
 import { askOnStart, listProfiles, loadCurrentProfile, onProfile, setProfileReload, type Profile } from './src/data/profiles';
 import { onSleep, setSleep, sleepUntil } from './src/data/sleep';
 import { invalidatePlaybackCache } from './src/data/playback';
@@ -34,7 +35,11 @@ import { useBack } from './src/ui/back';
 import { Button, T } from './src/ui/kit';
 
 // Al cambiar de perfil cambia el idioma preferido: se vuelve a leer.
-setProfileReload(async () => invalidateLangs());
+// El idioma y el estilo de subtítulos son de cada perfil: se vuelven a leer al cambiar.
+setProfileReload(async () => {
+  invalidateLangs();
+  invalidatePrefs();
+});
 import UpdateBanner from './src/ui/UpdateBanner';
 import PinHost from './src/ui/PinHost';
 import { enterProfile, guardKid } from './src/ui/family';

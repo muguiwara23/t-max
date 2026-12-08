@@ -42,3 +42,43 @@ export async function mpvLangProps(): Promise<[string, string][]> {
     ['sid', subs === 'off' ? 'no' : 'auto'],
   ];
 }
+
+// ---------- mpv tolerante ("como VLC") ----------
+// Es del equipo (no del perfil). Encendido por defecto; se puede apagar en Ajustes si algo falla.
+let tolerant: boolean | null = null;
+
+export async function getTolerant(): Promise<boolean> {
+  if (tolerant === null) tolerant = (await getSetting('mpvTolerant')) !== 'off';
+  return tolerant;
+}
+
+export async function setTolerant(on: boolean): Promise<void> {
+  tolerant = on;
+  await setSetting('mpvTolerant', on ? 'on' : 'off');
+}
+
+/**
+ * mpv "tolerante, como VLC" (receta en el proyecto: opciones estándar de mpv/FFmpeg que usan otros reproductores
+ * de IPTV con mpv):
+ *  · stream-lavf-o reconnect…: si el servidor corta, FFmpeg vuelve a conectar solo (también en vivo). No se
+ *    reconecta ante errores 4xx: los enlaces con token vencido los vuelve a pedir la app.
+ *  · demuxer-lavf-o fflags=+genpts+discardcorrupt: inventa los tiempos que faltan y tira los cuadros dañados.
+ *  · audio-stream-silence: silencio en vez de chasquidos cuando el audio se queda sin datos.
+ *  · demuxer-lavf-analyzeduration 1.5: arrancar antes (0 = lo normal de FFmpeg).
+ * Apagado se mandan vacías, para que no se queden puestas del video anterior (mpv las conserva).
+ */
+export function mpvTolerant(on: boolean): [string, string][] {
+  return on
+    ? [
+        ['stream-lavf-o', 'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=5'],
+        ['demuxer-lavf-o', 'fflags=+genpts+discardcorrupt'],
+        ['audio-stream-silence', 'yes'],
+        ['demuxer-lavf-analyzeduration', '1.5'],
+      ]
+    : [
+        ['stream-lavf-o', ''],
+        ['demuxer-lavf-o', ''],
+        ['audio-stream-silence', 'no'],
+        ['demuxer-lavf-analyzeduration', '0'],
+      ];
+}

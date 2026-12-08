@@ -5,54 +5,62 @@ import { KeyboardAvoidingView, Platform, Modal, ScrollView, StyleSheet, TextInpu
 import { invalidatePlaybackCache } from '../data/playback';
 import { getGlobalSubStyle } from '../data/prefs';
 import { saveSourceSettings, sourceSettings, type Source } from '../data/sources';
-import { DEFAULT_SUB_STYLE, type SourceSettings, type SubStyle } from '../data/settings-model';
+import { DEFAULT_SUB_STYLE, SUB_BG_LABEL, SUB_COLOR, SUB_COLOR_LABEL, SUB_OPACITIES, SUB_SIZES, SUB_SIZE_LABEL, type SourceSettings, type SubStyle } from '../data/settings-model';
 import { colors, font, radius } from '../theme';
 import { Button, Chip, Switch, T } from '../ui/kit';
 import { useIsCompact, useIsPhone } from '../ui/layout';
 
-export function SubStyleEditor({ value, onChange }: { value: SubStyle; onChange: (s: SubStyle) => void }) {
+export function SubStyleEditor({ value, onChange, inPlayer }: { value: SubStyle; onChange: (s: SubStyle) => void; inPlayer?: boolean }) {
   const set = (p: Partial<SubStyle>) => onChange({ ...value, ...p });
   const box = value.background === 'box';
+  const soft = value.background === 'soft';
+  const bgA = Math.round((value.opacity / 100) * 255).toString(16).padStart(2, '0');
+  const px = { xsmall: 13, small: 15, medium: 19, large: 24, xlarge: 30 }[value.size];
   return (
-    <View style={{ gap: 12 }}>
-      <Row label="Tamaño">
-        {(['small', 'medium', 'large', 'xlarge'] as const).map((s) => (
-          <Chip key={s} label={{ small: 'Chico', medium: 'Normal', large: 'Grande', xlarge: 'Muy grande' }[s]} active={value.size === s} onPress={() => set({ size: s })} />
-        ))}
+    <View style={{ gap: inPlayer ? 8 : 12 }}>
+      <Row label="Tamaño" narrow={inPlayer}>
+        {SUB_SIZES.map((s) => <Chip key={s} label={SUB_SIZE_LABEL[s]} active={value.size === s} onPress={() => set({ size: s })} />)}
       </Row>
-      <Row label="Color">
-        <Chip label="Blanco" active={value.color === 'white'} onPress={() => set({ color: 'white' })} />
-        <Chip label="Amarillo" active={value.color === 'yellow'} onPress={() => set({ color: 'yellow' })} />
+      <Row label="Color" narrow={inPlayer}>
+        {(['white', 'yellow', 'cyan', 'green'] as const).map((c) => <Chip key={c} label={SUB_COLOR_LABEL[c]} active={value.color === c} onPress={() => set({ color: c })} />)}
       </Row>
-      <Row label="Fondo">
-        <Chip label="Contorno" active={value.background === 'outline'} onPress={() => set({ background: 'outline' })} />
-        <Chip label="Caja oscura" active={box} onPress={() => set({ background: 'box' })} />
-        <Chip label="Nada" active={value.background === 'none'} onPress={() => set({ background: 'none' })} />
+      <Row label="Fondo" narrow={inPlayer}>
+        {(['outline', 'box', 'soft', 'none'] as const).map((b) => <Chip key={b} label={SUB_BG_LABEL[b]} active={value.background === b} onPress={() => set({ background: b })} />)}
       </Row>
-      <Row label="Altura">
+      {(box || soft) && (
+        <Row label="Opacidad" narrow={inPlayer}>
+          {SUB_OPACITIES.map((o) => <Chip key={o} label={`${o} %`} active={value.opacity === o} onPress={() => set({ opacity: o })} />)}
+        </Row>
+      )}
+      <Row label="Altura" narrow={inPlayer}>
         {[100, 95, 90, 85].map((p) => (
           <Chip key={p} label={p === 100 ? 'Abajo del todo' : p === 95 ? 'Normal' : p === 90 ? 'Más arriba' : 'Alto'} active={value.position === p} onPress={() => set({ position: p })} />
         ))}
       </Row>
-      <Row label="Negritas"><Switch label="Negritas" value={value.bold} onChange={(b) => set({ bold: b })} /></Row>
-      <View style={styles.preview}>
-        <View style={[box && { backgroundColor: '#000000B3', paddingHorizontal: 8, borderRadius: 4 }]}>
-          <T weight={value.bold ? 'bold' : 'semibold'} color={value.color === 'yellow' ? '#FFE45C' : '#FFFFFF'}
-            style={{ fontSize: { small: 15, medium: 19, large: 24, xlarge: 30 }[value.size], lineHeight: { small: 20, medium: 25, large: 31, xlarge: 38 }[value.size],
-              textShadowColor: value.background === 'outline' ? '#000' : 'transparent', textShadowRadius: 3, textShadowOffset: { width: 1, height: 1 } }}>
-            Así se verán los subtítulos
-          </T>
-        </View>
-      </View>
-      <T kind="caption" color={colors.textTertiary}>Aplica a subtítulos de texto (SRT, VTT, de canales). Los subtítulos ASS con estilo propio se muestran como vienen.</T>
+      <Row label="Negritas" narrow={inPlayer}><Switch label="Negritas" value={value.bold} onChange={(b) => set({ bold: b })} /></Row>
+      {!inPlayer && (
+        <>
+          <View style={styles.preview}>
+            {/* Sombra suave: aquí se imita con una caja de esquinas muy redondeadas; en el video, mpv la difumina. */}
+            <View style={[(box || soft) && { backgroundColor: `#000000${bgA}`, paddingHorizontal: soft ? 14 : 8, paddingVertical: soft ? 4 : 0, borderRadius: soft ? 16 : 4 }]}>
+              <T weight={value.bold ? 'bold' : 'semibold'} color={SUB_COLOR[value.color]}
+                style={{ fontSize: px, lineHeight: Math.round(px * 1.3),
+                  textShadowColor: value.background === 'outline' ? '#000' : 'transparent', textShadowRadius: 3, textShadowOffset: { width: 1, height: 1 } }}>
+                Así se verán los subtítulos
+              </T>
+            </View>
+          </View>
+          <T kind="caption" color={colors.textTertiary}>Aplica a subtítulos de texto (SRT, VTT, de canales). Los subtítulos ASS con estilo propio se muestran como vienen. También se cambia desde el reproductor de películas y series (Subtítulos → Estilo).</T>
+        </>
+      )}
     </View>
   );
 }
 
-function Row({ label, children }: { label: string; children: React.ReactNode }) {
+function Row({ label, children, narrow }: { label: string; children: React.ReactNode; narrow?: boolean }) {
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-      <T kind="label" color={colors.textSecondary} style={{ width: 90 }}>{label}</T>
+      <T kind="label" color={colors.textSecondary} style={{ width: narrow ? 70 : 90 }}>{label}</T>
       {children}
     </View>
   );

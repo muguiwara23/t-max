@@ -6,7 +6,7 @@ import { redact } from '@tmax/core';
 
 import { resolvePlayback, type PlaybackTarget } from '../data/playback';
 import { fitFor, loadFits, mpvFitProps } from '../data/fit';
-import { mpvLangProps } from '../data/playerPrefs';
+import { getTolerant, mpvTolerant, mpvLangProps } from '../data/playerPrefs';
 import { subPropsFor } from '../data/prefs';
 import { logEvent } from '../data/diag';
 import { humanError } from '../data/sync';
@@ -109,7 +109,9 @@ const Video = forwardRef<VideoHandle, Props>(function Video({ channel, style, on
       for (const [k, v] of await mpvLangProps().catch(() => [])) await m?.setPropertyString(k, v).catch(() => {});
       await loadFits().catch(() => {});
       for (const [k, v] of mpvFitProps(fitFor(channel.key))) await m?.setPropertyString(k, v).catch(() => {});
-      for (const [k, v] of extraMpv ?? []) await m?.setPropertyString(k, v).catch(() => {});
+      // La TV manda las suyas (sus Ajustes); en iPhone/iPad/Android se usa el interruptor de Ajustes → Reproductor.
+      const tolerantProps = extraMpv ?? mpvTolerant(await getTolerant().catch(() => true));
+      for (const [k, v] of tolerantProps) await m?.setPropertyString(k, v).catch(() => {});
       started.current = { at: Date.now(), done: false, format: t.format };
       // Forzar recarga aunque la URL sea igual a la anterior.
       setSource(undefined);

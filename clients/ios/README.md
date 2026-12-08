@@ -4,6 +4,24 @@ App React Native (Expo SDK 57) con reproducción por **libmpv** (`expo-mpv` / MP
 
 **Todo corre en el dispositivo:** fuentes, canales y guía en SQLite local; contraseñas y MAC en el Keychain. El iPad habla directo con las fuentes del usuario. No hay cuentas, servidores de T-Max ni telemetría.
 
+## v1.1.0 (lo de T-Max TV, en iPhone/iPad y Android)
+
+- **mpv tolerante** (Ajustes → Reproductor y subtítulos; encendido): mismas opciones que en la TV. Si el servidor corta,
+  FFmpeg vuelve a conectar solo; salta cuadros dañados y pone silencio en vez de chasquidos. Canales, películas/series
+  y multivista. La receta vive en `src/data/playerPrefs.ts` y la TV la usa de ahí.
+- **Stalker más rápido** (núcleo compartido): canales con enlace fijo sin `create_link` y la cookie de la MAC solo
+  al portal. Listas M3U respetan el formato TS/HLS elegido en la fuente.
+- **Subtítulos:** tamaño *Muy chico*, colores celeste y verde, fondo **Sombra suave** (caja difuminada de libass:
+  `opaque-box` + `sub-blur`), **opacidad** del fondo y, en el reproductor de películas/series, **retraso**
+  (±0.1/0.5 s, solo ese video) y **Estilo** (se ve al momento y se guarda). El estilo general ahora es de cada perfil.
+  La letra sigue siendo la del sistema.
+- **Inicio de Películas y Series** (chip «Inicio», el primero): Top 10 de la semana que está en tu lista,
+  Recomendadas para ti (calculado en el equipo), Mi lista, Agregadas recientemente, Mejor calificadas y filas por
+  plataforma y género. Fuente en Ajustes → Películas y series (Cinemeta, TMDB con tu llave o tu servidor). Los
+  portales Stalker siguen con sus categorías.
+- El respaldo no guarda las copias de las filas de TMDB/Cinemeta.
+- Pendiente de probar en el iPhone/iPad y en Android celular (en especial la Sombra suave).
+
 ## v1.0.1 (Etapa 5B: Android celular y tableta)
 
 - Los textos ya no dicen «iPad» en todos lados: dicen iPhone, iPad o «equipo» (Android) según donde corra, y los permisos apuntan al lugar correcto de Ajustes en cada sistema.

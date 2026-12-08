@@ -1,9 +1,11 @@
 // Ajustes por fuente y estilo de subtítulos: tipos, valores por omisión y traducción a mpv.
 // Sin dependencias de React Native: se prueba en Node (test/settings.test.ts).
 
-export type SubSize = 'small' | 'medium' | 'large' | 'xlarge';
-export type SubColor = 'white' | 'yellow';
-export type SubBackground = 'outline' | 'box' | 'none';
+export type SubSize = 'xsmall' | 'small' | 'medium' | 'large' | 'xlarge';
+export type SubColor = 'white' | 'yellow' | 'cyan' | 'green';
+/** soft = "sombra suave": una caja difuminada detrás del texto (bordes degradados, no duros). */
+export type SubBackground = 'outline' | 'box' | 'soft' | 'none';
+export type SubOpacity = 25 | 50 | 75 | 100;
 
 export interface SubStyle {
   size: SubSize;
@@ -12,9 +14,16 @@ export interface SubStyle {
   /** Posición vertical: 100 = pegado abajo. */
   position: number;
   bold: boolean;
+  /** Opacidad del fondo (caja o sombra suave), en %. */
+  opacity: SubOpacity;
 }
 
-export const DEFAULT_SUB_STYLE: SubStyle = { size: 'medium', color: 'white', background: 'outline', position: 95, bold: false };
+export const DEFAULT_SUB_STYLE: SubStyle = { size: 'medium', color: 'white', background: 'outline', position: 95, bold: false, opacity: 75 };
+export const SUB_SIZES: SubSize[] = ['xsmall', 'small', 'medium', 'large', 'xlarge'];
+export const SUB_SIZE_LABEL: Record<SubSize, string> = { xsmall: 'Muy chico', small: 'Chico', medium: 'Normal', large: 'Grande', xlarge: 'Muy grande' };
+export const SUB_COLOR_LABEL: Record<SubColor, string> = { white: 'Blanco', yellow: 'Amarillo', cyan: 'Celeste', green: 'Verde' };
+export const SUB_BG_LABEL: Record<SubBackground, string> = { outline: 'Contorno', box: 'Caja oscura', soft: 'Sombra suave', none: 'Nada' };
+export const SUB_OPACITIES: SubOpacity[] = [25, 50, 75, 100];
 
 export interface SourceSettings {
   /** 'global' = usar el ajuste general del reproductor. */
@@ -29,17 +38,22 @@ export interface SourceSettings {
   subStyle?: SubStyle | null;
 }
 
-const SIZE: Record<SubSize, number> = { small: 34, medium: 44, large: 56, xlarge: 70 };
-const COLOR: Record<SubColor, string> = { white: '#FFFFFF', yellow: '#FFE45C' };
+// Tamaño de letra de mpv (relativo a una imagen de 720 de alto: crece o se achica con la pantalla).
+const SIZE: Record<SubSize, number> = { xsmall: 28, small: 34, medium: 44, large: 56, xlarge: 70 };
+export const SUB_COLOR: Record<SubColor, string> = { white: '#FFFFFF', yellow: '#FFE45C', cyan: '#4DE1FF', green: '#6BFF6B' };
+const COLOR = SUB_COLOR;
+/** Opacidad → los dos dígitos de transparencia de mpv (#AARRGGBB). */
+const alpha = (o: SubOpacity) => Math.round((o / 100) * 255).toString(16).toUpperCase().padStart(2, '0');
 
 export function normalizeSubStyle(raw: unknown): SubStyle {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Partial<SubStyle>;
   return {
     size: r.size && r.size in SIZE ? r.size : DEFAULT_SUB_STYLE.size,
     color: r.color && r.color in COLOR ? r.color : DEFAULT_SUB_STYLE.color,
-    background: r.background === 'box' || r.background === 'none' || r.background === 'outline' ? r.background : DEFAULT_SUB_STYLE.background,
+    background: r.background === 'box' || r.background === 'soft' || r.background === 'none' || r.background === 'outline' ? r.background : DEFAULT_SUB_STYLE.background,
     position: typeof r.position === 'number' && r.position >= 70 && r.position <= 100 ? Math.round(r.position) : DEFAULT_SUB_STYLE.position,
     bold: !!r.bold,
+    opacity: r.opacity === 25 || r.opacity === 50 || r.opacity === 75 || r.opacity === 100 ? r.opacity : DEFAULT_SUB_STYLE.opacity,
   };
 }
 
@@ -47,17 +61,22 @@ export function normalizeSubStyle(raw: unknown): SubStyle {
 export function subStyleToMpv(style: SubStyle): [string, string][] {
   const s = normalizeSubStyle(style);
   const box = s.background === 'box';
+  const soft = s.background === 'soft';
+  const a = alpha(s.opacity);
   return [
     ['sub-font-size', String(SIZE[s.size])],
     ['sub-color', COLOR[s.color]],
     ['sub-bold', s.bold ? 'yes' : 'no'],
     ['sub-pos', String(s.position)],
-    ['sub-border-style', box ? 'background-box' : 'outline-and-shadow'],
+    // Caja: una sola caja detrás de todo el subtítulo. Sombra suave: libass dibuja una caja ajustada a cada
+    // línea (opaque-box, con el color del contorno) y la difumina (sub-blur): bordes degradados, no duros.
+    ['sub-border-style', box ? 'background-box' : soft ? 'opaque-box' : 'outline-and-shadow'],
     // Formato de mpv con transparencia: #AARRGGBB.
-    ['sub-back-color', box ? '#B3000000' : '#00000000'],
-    ['sub-outline-size', s.background === 'outline' ? '2.5' : '0'],
-    ['sub-outline-color', '#FF000000'],
+    ['sub-back-color', box ? `#${a}000000` : '#00000000'],
+    ['sub-outline-size', s.background === 'outline' ? '2.5' : soft ? '8' : '0'],
+    ['sub-outline-color', soft ? `#${a}000000` : '#FF000000'],
     ['sub-shadow-offset', s.background === 'outline' ? '1' : '0'],
+    ['sub-blur', soft ? '7' : '0'],
   ];
 }
 

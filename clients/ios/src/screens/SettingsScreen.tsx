@@ -7,7 +7,8 @@ import Pressable from '../ui/Press';
 import { SORT_LABEL } from '../data/channelSort';
 import { getSetting, setSetting } from '../data/db';
 import { getListView, setDefaultSort, setNumbering, type ListView } from '../data/listView';
-import { AUDIO_LABEL, SUB_LABEL, getLangs, setLangs, type AudioLang, type SubLang } from '../data/playerPrefs';
+import { META_LABEL, getMetaPrefs, setMetaPrefs, testAddon, testTmdbKey, type MetaPrefs, type MetaSource } from '../data/meta';
+import { AUDIO_LABEL, SUB_LABEL, getLangs, getTolerant, setLangs, setTolerant, type AudioLang, type SubLang } from '../data/playerPrefs';
 import { deriveStalkerDeviceIds } from '@tmax/core';
 
 import { exportBackup, pickBackup, restoreBackup } from '../data/backup';
@@ -38,12 +39,13 @@ import { DEVICE, SECURE_STORE } from '../platform/device';
 
 
 
-type Cat = 'sources' | 'family' | 'channels' | 'player' | 'backup' | 'updates' | 'diag' | 'about';
+type Cat = 'sources' | 'family' | 'channels' | 'player' | 'vod' | 'backup' | 'updates' | 'diag' | 'about';
 const CATS: { id: Cat | 'soon'; name: string }[] = [
   { id: 'sources', name: 'Fuentes' },
   { id: 'family', name: 'Perfiles y control parental' },
   { id: 'channels', name: 'Canales' },
   { id: 'player', name: 'Reproductor y subtítulos' },
+  { id: 'vod', name: 'Películas y series' },
   { id: 'backup', name: 'Respaldo' },
   { id: 'updates', name: 'Actualizaciones' },
   { id: 'diag', name: 'Diagnóstico' },
@@ -75,7 +77,9 @@ export default function SettingsScreen({ onDataChanged, startWithAdd, onPickProf
   useEffect(() => {
     getListView().then(setListView).catch(() => {});
     getLangs().then(setLangsState).catch(() => {});
+    getTolerant().then(setTolerantState).catch(() => {});
   }, []);
+  const [tolerant, setTolerantState] = useState(true);
   const changeLangs = (v: { audio: AudioLang; subs: SubLang }) => {
     setLangsState(v);
     setLangs(v).catch(() => {});
@@ -317,6 +321,14 @@ export default function SettingsScreen({ onDataChanged, startWithAdd, onPickProf
                 ))}
               </View>
               <T kind="caption" color={colors.textSecondary}>Cada fuente puede tener su propio formato en su botón de ajustes (⚙) en Fuentes.</T>
+              <View style={[styles.card, { flexWrap: 'wrap' }]}>
+                <View style={{ flex: 1, minWidth: 200, gap: 3 }}>
+                  <T weight="bold">mpv tolerante</T>
+                  <T kind="caption" color={colors.textSecondary}>Como VLC: si el servidor corta vuelve a conectar solo y salta los cuadros dañados. Apágalo solo si algún canal se ve peor.</T>
+                </View>
+                <Chip label="Encendido" active={tolerant} onPress={() => { setTolerantState(true); setTolerant(true).catch(() => {}); }} />
+                <Chip label="Apagado" active={!tolerant} onPress={() => { setTolerantState(false); setTolerant(false).catch(() => {}); }} />
+              </View>
               {langs && (
                 <>
                   <View style={[styles.card, { flexWrap: 'wrap' }]}>
@@ -343,6 +355,8 @@ export default function SettingsScreen({ onDataChanged, startWithAdd, onPickProf
               <T kind="caption" color={colors.textSecondary}>Es el estilo general. Una fuente puede tener el suyo en su botón de ajustes (⚙). Se aplica al abrir el siguiente video.</T>
             </>
           )}
+
+          {cat === 'vod' && <MetaSettings />}
 
           {cat === 'backup' && (
             <>
@@ -669,3 +683,76 @@ const styles = StyleSheet.create({
   modalBack: { flex: 1, backgroundColor: '#000000B3', alignItems: 'center', justifyContent: 'center', padding: 24 },
   modal: { width: 620, maxWidth: '100%', maxHeight: '100%', backgroundColor: colors.panel, borderRadius: radius.xl, padding: 24, gap: 14 },
 });
+
+/**
+ * De dónde salen el Top 10 y las filas por plataforma/género del inicio de Películas y Series:
+ * Cinemeta (sin llave), TMDB (llave gratuita de la persona) o un servidor de metadatos propio.
+ */
+function MetaSettings() {
+  const [p, setP] = useState<MetaPrefs | null>(null);
+  const [key, setKey] = useState('');
+  const [url, setUrl] = useState('');
+  const [msg, setMsg] = useState<string | null>(null);
+  useEffect(() => {
+    void getMetaPrefs().then((m) => {
+      setP(m);
+      setKey(m.tmdbKey);
+      setUrl(m.addonUrl);
+    });
+  }, []);
+  if (!p) return null;
+  const pick = async (source: MetaSource) => {
+    if (source === 'tmdb' && !p.tmdbKey) return setMsg('Primero pega tu llave de TMDB abajo y toca «Probar y guardar».');
+    if (source === 'addon' && !p.addonUrl) return setMsg('Primero escribe la dirección de tu servidor abajo y toca «Probar y guardar».');
+    await setMetaPrefs({ source });
+    setP({ ...p, source });
+    setMsg(null);
+  };
+  const saveKey = async () => {
+    Keyboard.dismiss();
+    setMsg('Probando la llave…');
+    if (!(await testTmdbKey(key))) return setMsg('TMDB no aceptó la llave. Revisa que la copiaste completa.');
+    await setMetaPrefs({ tmdbKey: key, source: 'tmdb' });
+    setP({ ...p, tmdbKey: key.trim(), source: 'tmdb' });
+    setMsg('Llave guardada. El Top 10 y las filas ya salen de TMDB, en español.');
+  };
+  const saveUrl = async () => {
+    Keyboard.dismiss();
+    setMsg('Probando tu servidor…');
+    if (!(await testAddon(url))) return setMsg('No se pudo leer el manifest.json de esa dirección.');
+    await setMetaPrefs({ addonUrl: url, source: 'addon' });
+    setP({ ...p, addonUrl: url.trim(), source: 'addon' });
+    setMsg('Servidor guardado. El Top 10 ya sale de tu servidor.');
+  };
+  return (
+    <>
+      <T kind="title" weight="bold">Inicio de Películas y Series</T>
+      <T color={colors.textSecondary}>
+        El Top 10 de la semana y las filas por plataforma y género se arman con listas públicas de popularidad, cruzadas en este equipo con lo que tiene tu proveedor. No se manda qué ves ni tu lista.
+      </T>
+      <View style={[styles.card, { flexWrap: 'wrap' }]}>
+        <T weight="bold" style={{ flex: 1, minWidth: 160 }}>Fuente</T>
+        {(['cinemeta', 'tmdb', 'addon'] as const).map((m) => <Chip key={m} label={META_LABEL[m]} active={p.source === m} onPress={() => void pick(m)} />)}
+      </View>
+      <View style={[styles.card, { flexDirection: 'column', alignItems: 'stretch', gap: 8 }]}>
+        <T weight="bold">Llave de TMDB</T>
+        <T kind="caption" color={colors.textSecondary}>
+          Gratuita: themoviedb.org → Ajustes → API (la «API Key» o el «Read Access Token»). Con TMDB las filas por plataforma (Netflix, Max…) salen en español y por región. Se guarda solo en este equipo.
+        </T>
+        <TextInput value={key} onChangeText={setKey} placeholder="Pega aquí tu llave" placeholderTextColor={colors.textTertiary}
+          autoCapitalize="none" autoCorrect={false} secureTextEntry style={styles.input} />
+        <Button variant="primary" label="Probar y guardar" onPress={() => void saveKey()} />
+      </View>
+      <View style={[styles.card, { flexDirection: 'column', alignItems: 'stretch', gap: 8 }]}>
+        <T weight="bold">Mi servidor (opcional)</T>
+        <T kind="caption" color={colors.textSecondary}>Dirección de un servidor de metadatos compatible (la que termina en manifest.json).</T>
+        <TextInput value={url} onChangeText={setUrl} placeholder="https://…/manifest.json" placeholderTextColor={colors.textTertiary}
+          autoCapitalize="none" autoCorrect={false} keyboardType="url" style={styles.input} />
+        <Button label="Probar y guardar" onPress={() => void saveUrl()} />
+      </View>
+      {msg ? <T kind="label" color={colors.accent}>{msg}</T> : null}
+      <T kind="caption" color={colors.textTertiary}>Se aplica al volver a abrir Películas o Series.</T>
+      <T kind="caption" color={colors.textTertiary}>This product uses the TMDB API but is not endorsed or certified by TMDB.</T>
+    </>
+  );
+}

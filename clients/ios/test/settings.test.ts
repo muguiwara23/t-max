@@ -30,6 +30,16 @@ test('Subtítulos → propiedades de mpv', () => {
   assert.equal(m.get('sub-bold'), 'yes');
   assert.equal(m.get('sub-outline-size'), '0');
   assert.deepEqual(normalizeSubStyle({ size: 'enorme', position: 10 }), DEFAULT_SUB_STYLE);
+  // Opacidad del fondo y sombra suave.
+  const b = new Map(subStyleToMpv({ ...DEFAULT_SUB_STYLE, background: 'box', opacity: 50 }));
+  assert.equal(b.get('sub-back-color'), '#80000000');
+  const soft = new Map(subStyleToMpv({ ...DEFAULT_SUB_STYLE, background: 'soft', opacity: 100, size: 'xsmall' }));
+  assert.equal(soft.get('sub-border-style'), 'opaque-box');
+  assert.equal(soft.get('sub-outline-color'), '#FF000000');
+  assert.equal(soft.get('sub-blur'), '7');
+  assert.equal(soft.get('sub-font-size'), '28');
+  // Un estilo guardado antes (sin opacidad) sigue sirviendo.
+  assert.equal(normalizeSubStyle({ size: 'small', background: 'box' }).opacity, 75);
 });
 
 test('DVR: cuándo arrancar, detener o dar por perdida una grabación', () => {

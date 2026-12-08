@@ -49,7 +49,8 @@ export async function buildBackup(appVersion: string): Promise<BackupFile> {
     exportedAt: new Date().toISOString(),
     app: `T-Max ${appVersion}`,
     sources: withSecrets,
-    settings: await all('SELECT key, value FROM settings'),
+    // Sin las copias guardadas de TMDB/Cinemeta (filas del inicio): pesan y se vuelven a pedir solas.
+    settings: (await all('SELECT key, value FROM settings')).filter((r) => !/^meta(Prov|Row|Trend):/.test(String(r.key))),
     user_groups: await all('SELECT * FROM user_groups'),
     user_channels: await all('SELECT * FROM user_channels'),
     user_vod: await all('SELECT * FROM user_vod'),

@@ -9,8 +9,10 @@ import Pressable from '../ui/Press';
 import { redact } from '@tmax/core';
 
 import { FIT_LABEL, FITS, fitFor, loadFits, mpvFitProps, setFit, type Fit } from '../data/fit';
-import { mpvLangProps } from '../data/playerPrefs';
-import { settingsFor, subPropsFor } from '../data/prefs';
+import { getTolerant, mpvLangProps, mpvTolerant } from '../data/playerPrefs';
+import { saveSubStyleFor, settingsFor, subPropsFor, subStyleFor } from '../data/prefs';
+import { subStyleToMpv, type SubStyle } from '../data/settings-model';
+import { SubStyleEditor } from './SourceSettings';
 import { setSleep, sleepUntil } from '../data/sleep';
 import { resolveVod } from '../data/stalkerVod';
 import { saveProgress, userVodFor, type VodPlayItem, type VodPlayRequest } from '../data/vod';
@@ -68,6 +70,10 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
   // Siguiente episodio: cuenta regresiva al final (se puede cancelar para este episodio).
   const [noAutoNext, setNoAutoNext] = useState<string | null>(null);
   const [tracks, setTracks] = useState<TrackInfo[]>([]);
+  // Subtítulos desde el reproductor: retraso (solo este video) y estilo (se guarda para los siguientes).
+  const [subDelay, setSubDelay] = useState(0);
+  const [subLook, setSubLook] = useState<SubStyle | null>(null);
+  const [lookOpen, setLookOpen] = useState(false);
   const [scrub, setScrub] = useState<number | null>(null);
   const [attempt, setAttempt] = useState(0);
   const item = request.queue[index]!;
@@ -121,8 +127,13 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
       const m = mpv.current;
       for (const [k, v] of VOD_MPV_OPTIONS) await m?.setPropertyString(k, v).catch(() => {});
       for (const [k, v] of await subPropsFor(item.sourceId).catch(() => [])) await m?.setPropertyString(k, v).catch(() => {});
+      // El retraso de subtítulos es de cada video: mpv lo conservaría del anterior.
+      await m?.setPropertyString('sub-delay', '0').catch(() => {});
+      setSubDelay(0);
       // Idioma preferido del perfil y formato de imagen de películas/series.
       for (const [k, v] of await mpvLangProps().catch(() => [])) await m?.setPropertyString(k, v).catch(() => {});
+      // mpv tolerante (Ajustes → Reproductor): reconecta solo si el servidor corta.
+      for (const [k, v] of mpvTolerant(await getTolerant().catch(() => true))) await m?.setPropertyString(k, v).catch(() => {});
       await loadFits().catch(() => {});
       const f = fitFor('vod');
       setFitState(f);
@@ -212,8 +223,20 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
 
   const openTracks = async (kind: 'audio' | 'subs') => {
     poke();
+    if (kind === 'subs') subStyleFor(item.sourceId).then((r) => setSubLook(r.style)).catch(() => {});
     setTracks((await mpv.current?.getTrackList()) ?? []);
     setPanel((p) => (p === kind ? 'none' : kind));
+  };
+  const changeDelay = (d: number) => {
+    const v = d === 0 ? 0 : Math.round((subDelay + d) * 10) / 10;
+    setSubDelay(v);
+    mpv.current?.setPropertyString('sub-delay', String(v)).catch(() => {});
+  };
+  /** El estilo se ve al momento (mpv lo cambia en vivo) y se guarda para los siguientes videos. */
+  const changeLook = (st: SubStyle) => {
+    setSubLook(st);
+    for (const [k, v] of subStyleToMpv(st)) mpv.current?.setPropertyString(k, v).catch(() => {});
+    saveSubStyleFor(item.sourceId, st).catch(() => {});
   };
   const audio = tracks.filter((t) => t.type === 'audio');
   const subs = tracks.filter((t) => t.type === 'sub');
@@ -369,6 +392,24 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
                 </Pressable>
               ))}
               {(panel === 'audio' ? audio : subs).length === 0 && <T color={colors.textSecondary}>Este video no tiene {panel === 'audio' ? 'otras pistas de audio' : 'subtítulos'}.</T>}
+              {panel === 'subs' && (
+                <View style={{ gap: 8, marginTop: 10 }}>
+                  <T kind="label" weight="semibold">Retraso{subDelay ? ` · ${subDelay > 0 ? '+' : ''}${subDelay.toFixed(1)} s` : ''}</T>
+                  <T kind="caption" color={colors.textSecondary}>Si el texto sale antes que la voz, dale «+»; si sale después, «−». Solo para este video.</T>
+                  <View style={styles.chips}>
+                    <Chip label="−0.5" onPress={() => changeDelay(-0.5)} />
+                    <Chip label="−0.1" onPress={() => changeDelay(-0.1)} />
+                    <Chip label="0" active={subDelay === 0} onPress={() => changeDelay(0)} />
+                    <Chip label="+0.1" onPress={() => changeDelay(0.1)} />
+                    <Chip label="+0.5" onPress={() => changeDelay(0.5)} />
+                  </View>
+                  <Pressable onPress={() => { poke(); setLookOpen((o) => !o); }} style={[styles.trackRow, { flexDirection: 'row', alignItems: 'center' }]}>
+                    <T kind="label" weight="semibold" style={{ flex: 1 }}>Estilo</T>
+                    <Icon name={lookOpen ? 'chevronDown' : 'chevron'} size={16} />
+                  </Pressable>
+                  {lookOpen && subLook && <SubStyleEditor value={subLook} onChange={(st) => { poke(); changeLook(st); }} inPlayer />}
+                </View>
+              )}
               </ScrollView>
             </View>
           )}
