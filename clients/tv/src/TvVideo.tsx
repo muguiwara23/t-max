@@ -13,7 +13,7 @@ import Video, { type VideoHandle } from '@shared/ui/Video';
 
 import { TmaxTv } from '../modules/tmax-tv';
 import { exoFps, setFrameRate } from './afr';
-import { qualityBadges } from './quality';
+import { badgesFrom, qualityBadges } from './quality';
 import { fitRatio, mpvFitProps, type Fit } from './fit';
 import { applyExoLangs, mpvLangProps } from './lang';
 import { exoBuffer, mpvBuffer, mpvTolerant, peekTvPrefs, type AudioLang, type BufferLevel, type Engine, type SubLang } from './tvPrefs';
@@ -37,7 +37,7 @@ export interface TvVideoHandle {
   target(): PlaybackTarget | null;
   /** Datos técnicos del video en este momento (motor, formato, códec, resolución). */
   info(): string | null;
-  /** Insignias de calidad (Full HD, 50 fps, H.264…); vacío con mpv. */
+  /** Insignias de calidad (Full HD, 50 fps, H.264…). Con mpv llegan un momento después de arrancar. */
   badges(): string[];
 }
 
@@ -112,6 +112,26 @@ const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, eng
   const seq = useRef(0);
   const mpv = useRef<VideoHandle>(null);
   const mpvPaused = useRef(false);
+  // Con mpv, la calidad se pregunta (asíncrono) al arrancar y se guarda aquí para las insignias y la info.
+  const mpvMedia = useRef<{ badges: string[]; info: string } | null>(null);
+  const readMpvMedia = (format: string) => {
+    mpvMedia.current = null;
+    const ask = async () => {
+      const m = await mpv.current?.media().catch(() => null);
+      if (!m || !m.height) return false;
+      const fps = m.fps > 1 ? Math.round(m.fps) : 0;
+      const kbps = m.videoBitrate > 0 ? Math.round(m.videoBitrate / 1000) : 0;
+      mpvMedia.current = {
+        badges: badgesFrom({ width: m.width, height: m.height, fps: m.fps, codec: m.videoCodec, hdr: m.isHdr }),
+        info: ['mpv' + (tolerant ? ' tolerante' : ''), format.toUpperCase(), (m.videoCodec || '').toUpperCase(), `${m.width}×${m.height}`,
+          fps ? `${fps} fps` : '', m.audioCodec ? m.audioCodec.toUpperCase() : '', kbps ? `${(kbps / 1000).toFixed(1)} Mbps` : '',
+          m.isHdr ? `HDR ${m.hdrFormat || ''}`.trim() : ''].filter(Boolean).join(' · '),
+      };
+      return true;
+    };
+    // mpv tarda un momento en conocer el video: se pregunta a los 0.8 s y otra vez a los 3 s.
+    setTimeout(() => void ask().then((ok) => { if (!ok) setTimeout(() => void ask(), 2200); }), 800);
+  };
   const statusRef = useRef(onStatus);
   statusRef.current = onStatus;
 
@@ -307,8 +327,8 @@ const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, eng
       else mpv.current?.setSubtitle(id === null ? null : Number(id));
     },
     target: () => target.current,
-    info: () => (active === 'exo' ? exoInfo(player, target.current?.format ?? '') : null),
-    badges: () => (active === 'exo' ? qualityBadges(player) : []),
+    info: () => (active === 'exo' ? exoInfo(player, target.current?.format ?? '') : mpvMedia.current?.info ?? null),
+    badges: () => (active === 'exo' ? qualityBadges(player) : mpvMedia.current?.badges ?? []),
   }), [active, player]);
 
   return (
@@ -334,7 +354,10 @@ const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, eng
           onState={(s) => (mpvPaused.current = s === 'paused', statusRef.current?.({ engine: 'mpv', state: s === 'playing' ? 'playing' : s === 'paused' ? 'paused' : 'loading', info: 'mpv' }))}
           // Modo tolerante (Ajustes → Reproducción): se pone antes de abrir cada canal; apagado, se quita.
           extraMpv={mpvTolerant(tolerant)}
-          onStarted={(_ms, format) => statusRef.current?.({ engine: 'mpv', state: 'playing', info: `mpv${tolerant ? ' tolerante' : ''} · ${format.toUpperCase()}` })}
+          onStarted={(_ms, format) => {
+            readMpvMedia(format);
+            statusRef.current?.({ engine: 'mpv', state: 'playing', info: `mpv${tolerant ? ' tolerante' : ''} · ${format.toUpperCase()}` });
+          }}
           onFatal={(msg) => statusRef.current?.({ engine: 'mpv', state: 'error', message: `Tampoco abrió con mpv: ${msg}` })}
         />
       )}

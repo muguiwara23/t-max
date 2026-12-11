@@ -600,6 +600,8 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   const showInfo = () => {
     setLayer('info');
     setTimeout(() => setBadges(video.current?.badges() ?? []), 1500);
+    // Con mpv la calidad llega un poco después: se vuelve a leer.
+    setTimeout(() => setBadges(video.current?.badges() ?? []), 3500);
     if (infoTimer.current) clearTimeout(infoTimer.current);
     infoTimer.current = setTimeout(() => setLayer((l) => (l === 'info' ? 'none' : l)), 5000);
   };
@@ -1487,6 +1489,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
           <Fade edge="bottom" height={layer === 'menu' ? 250 : 200} />
           <View style={[styles.banner, layer === 'menu' && { bottom: 112 }]} pointerEvents="none">
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            {channel.logo ? <Image source={{ uri: channel.logo }} style={styles.bannerLogo} resizeMode="contain" /> : null}
             <T kind="body" weight="bold" style={{ flex: 1 }} lines={1}>{playing ? numOf(channel, playing.index) : ''}  {channel.name}{isFav(channel) ? '  ★' : ''}</T>
           </View>
           {catchup ? (
@@ -1652,6 +1655,8 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
                     {({ focused: f }) => (
                       <>
                         <T kind="caption" color={f ? colors.onAccent : colors.textSecondary} style={{ width: 30, textAlign: 'right' }}>{numOf(item, i)}</T>
+                        {/* Logo del canal (de la lista o, si no trae, de la guía), igual que en la guía. */}
+                        {item.logo ? <Image source={{ uri: item.logo }} style={styles.logo} resizeMode="contain" /> : <View style={styles.logo} />}
                         <View style={{ flex: 1 }}>
                           <T kind="label" weight="bold" lines={1} color={f ? colors.onAccent : on ? colors.accent : colors.text}>{item.name}</T>
                           <T kind="caption" lines={1} color={f ? colors.onAccent : colors.textSecondary}>{p ? `${hhmm(p.start)} · ${p.title}` : 'Sin guía'}</T>
@@ -1784,6 +1789,7 @@ const styles = StyleSheet.create({
   gridRow: { height: TV.rowH, flexDirection: 'row', paddingVertical: 2 },
   chCell: { width: TV.chanW - 4, height: '100%', borderRadius: radius.sm, flexDirection: 'row', alignItems: 'center', gap: 6, paddingRight: 6, backgroundColor: colors.panel, marginRight: 4 },
   logo: { width: 30, height: 22 },
+  bannerLogo: { width: 64, height: 40 },
   cell: { position: 'absolute', top: 0, bottom: 0, borderRadius: 3, backgroundColor: colors.panel, justifyContent: 'center', paddingHorizontal: 6 },
   cellLive: { backgroundColor: colors.raised },
   cellFocus: { borderWidth: 1.5, borderColor: colors.accent },

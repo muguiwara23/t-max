@@ -7,6 +7,12 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (1.12.1)
+
+- Pantalla completa: logo del canal en la lista de canales (←) y en la información de abajo (OK / al cambiar).
+- Con mpv también salen las insignias de calidad (SD/HD/Full HD/4K, HDR, fps, códec) y la línea técnica: se pide a
+  mpv (`getMediaInfo`) a los 0.8 s y a los 3 s de arrancar.
+
 ## Estado (1.12.0)
 
 - **Más rápido al abrir:** el número de canales de cada grupo se guarda al actualizar la lista (migración v8,
