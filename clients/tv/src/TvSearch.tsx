@@ -16,6 +16,7 @@ import { scheduleRec } from './tvRec';
 import { visibleChannels, visibleVod } from './parental';
 import { stalkerSearch } from './stalkerVod';
 import { TV } from './tvTheme';
+import { TmaxTv } from '../modules/tmax-tv';
 import { MovieDetail, SeriesDetail } from './TvVod';
 import TvVodPlayer from './TvVodPlayer';
 import { TvRail, type Nav } from './ui';
@@ -40,6 +41,16 @@ export default function TvSearch({ nav, initial }: { nav: Nav; initial?: { text:
   const [open, setOpen] = useState<VodItem | null>(null);
   const [play, setPlay] = useState<VodPlayRequest | null>(null);
   const input = useRef<TextInput>(null);
+  const [voiceMsg, setVoiceMsg] = useState<string | null>(null);
+  const voice = async () => {
+    setVoiceMsg(null);
+    try {
+      const t = await TmaxTv!.voiceSearch!('Di qué quieres buscar');
+      if (t && t.trim()) setQ(t.trim());
+    } catch {
+      setVoiceMsg('Esta TV no tiene la búsqueda por voz disponible para otras apps. Usa el teclado o el celular.');
+    }
+  };
 
   // Busca medio segundo después de dejar de escribir.
   useEffect(() => {
@@ -132,6 +143,7 @@ export default function TvSearch({ nav, initial }: { nav: Nav; initial?: { text:
       <View style={[StyleSheet.absoluteFill, { padding: TV.pad, flexDirection: 'row', gap: TV.gap }, (open || play) && { display: 'none' }]}>
         <TvRail active="search" nav={nav} />
         <View style={{ flex: 1, gap: 12 }}>
+          <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
           <TextInput
             ref={input}
             value={q}
@@ -142,8 +154,16 @@ export default function TvSearch({ nav, initial }: { nav: Nav; initial?: { text:
             autoCorrect={false}
             autoCapitalize="none"
             returnKeyType="search"
-            style={styles.input}
+            style={[styles.input, { flex: 1 }]}
           />
+          {TmaxTv?.voiceSearch ? (
+            // Voz: escucha la app de voz del sistema (Google) y devuelve el texto; T-Max no graba nada.
+            <Pressable onPress={() => void voice()} style={({ focused }) => [styles.mic, focused && { backgroundColor: colors.accent }]}>
+              {({ focused }) => <T kind="label" weight="bold" color={focused ? colors.onAccent : colors.text}>🎤 Voz</T>}
+            </Pressable>
+          ) : null}
+          </View>
+          {voiceMsg ? <T kind="caption" color={colors.warning}>{voiceMsg}</T> : null}
           {busy ? <T kind="caption" color={colors.textSecondary}>Buscando… (también en los portales Stalker)</T> : null}
           {none ? <T kind="label" color={colors.textSecondary}>No se encontró nada con «{q.trim()}».</T> : null}
           {q.trim().length < 2 ? <T kind="label" color={colors.textSecondary}>Escribe al menos 2 letras. Presiona OK en el cuadro para abrir el teclado.</T> : null}
@@ -244,6 +264,7 @@ function SBtn({ label, onPress }: { label: string; onPress: () => void }) {
 }
 
 const styles = StyleSheet.create({
+  mic: { height: 48, paddingHorizontal: 16, borderRadius: radius.pill, backgroundColor: colors.raised, justifyContent: 'center' },
   star: { width: 36, height: 40, borderRadius: radius.pill, backgroundColor: colors.panel, alignItems: 'center', justifyContent: 'center' },
   gRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, minHeight: 36, borderRadius: radius.sm, backgroundColor: colors.panel },
   sBtn: { height: 28, paddingHorizontal: 10, borderRadius: radius.pill, backgroundColor: colors.raised, justifyContent: 'center' },

@@ -15,13 +15,13 @@
 import * as IntentLauncher from 'expo-intent-launcher';
 import { useKeepAwake } from 'expo-keep-awake';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BackHandler, Dimensions, FlatList, Image, Pressable, StyleSheet, View } from 'react-native';
+import { BackHandler, Dimensions, FlatList, Image, Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { getSetting, setSetting } from '@shared/data/db';
 import { hhmm, type ProgrammeRow } from '@shared/data/mapping';
 import { resolvePlayback, type PlaybackTarget } from '@shared/data/playback';
 import { addReminder, reminderId, reminderKeys, removeReminder } from '@shared/data/reminders';
-import { FAVORITES, RECENTS, channelsIn, listGroups, markWatched, programmesFor, saveChannelOrder, saveManualOrder, setChannelHidden, setGroupHidden, setGroupSortMode, toggleFavorite, type ChannelItem, type GroupItem, type SourceSection } from '@shared/data/queries';
+import { FAVORITES, RECENTS, channelsIn, listGroups, markWatched, programmesFor, renameChannel, renameGroup, saveChannelOrder, saveManualOrder, setChannelHidden, setGroupHidden, setGroupSortMode, toggleFavorite, type ChannelItem, type GroupItem, type SourceSection } from '@shared/data/queries';
 import { listSources, type Source } from '@shared/data/sources';
 import { colors, radius } from '@shared/theme';
 import Icon from '@shared/ui/Icon';
@@ -35,6 +35,7 @@ import { TV } from './tvTheme';
 import { CtlButton, Fade, Sheet, SheetList, SheetRow } from './PlayerUi';
 import { FocusTrap, TrapV, TvRail, useFirstFocus, type Nav } from './ui';
 import TvVideo, { type Track, type TvVideoHandle, type TvVideoStatus } from './TvVideo';
+import { markTime } from '@shared/data/diag';
 import { isLocked, onLocks, parentalPin, setLocked, visibleChannels, visibleGroups } from './parental';
 import { cancelRecAt, recDir, listRecs, onRecs, recKeys, recordNow, recordingNow, recSupported, scheduleRec, stopRec } from './tvRec';
 import { FITS, FIT_LABEL, cycleFit, fitFor, loadFits, setFit } from './fit';
@@ -195,6 +196,14 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   const [layer, setLayer] = useState<Layer>('none');
   const [guideMenu, setGuideMenu] = useState<ChannelItem | null>(null);
   const [groupMenu, setGroupMenu] = useState<GroupItem | null>(null);
+  // Modo "Mover": el canal o grupo elegido se lleva con ↑ ↓ y se suelta con OK (o Atrás).
+  type Moving = { kind: 'channel'; key: string; name: string } | { kind: 'group'; id: string; name: string };
+  const [moving, setMoving] = useState<Moving | null>(null);
+  const movingRef = useRef<Moving | null>(null);
+  movingRef.current = moving;
+  // Renombrar un canal o un grupo (nombre propio; se conserva al actualizar la lista).
+  const [renaming, setRenaming] = useState<{ kind: 'channel'; c: ChannelItem } | { kind: 'group'; g: GroupItem } | null>(null);
+  const [newName, setNewName] = useState('');
   // Programación de un canal (→ en la guía): pasados (si el canal los guarda), ahora y lo que sigue.
   const [progCh, setProgCh] = useState<ChannelItem | null>(null);
   const [progList, setProgList] = useState<ProgrammeRow[] | null>(null);
@@ -248,15 +257,17 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   const [cursorT, setCursorT] = useState<number | null>(null);
   const [winShift, setWinShift] = useState(0);
   const cursorRef = useRef<number | null>(null);
-  const st = useRef({ full, layer, guideMenu, groupMenu, progCh });
-  st.current = { full, layer, guideMenu, groupMenu, progCh };
+  const st = useRef({ full, layer, guideMenu, groupMenu, progCh, moving, renaming });
+  st.current = { full, layer, guideMenu, groupMenu, progCh, moving, renaming };
   const applyCapture = useCallback(() => {
     const s = st.current;
-    if (s.full) setCapture(!s.progCh && (s.layer === 'none' || s.layer === 'info' || s.layer === 'details') ? 'all' : 'none');
+    if (s.moving) setCapture('all');
+    else if (s.renaming) setCapture('none');
+    else if (s.full) setCapture(!s.progCh && (s.layer === 'none' || s.layer === 'info' || s.layer === 'details') ? 'all' : 'none');
     else if ((onRow.current || onGroup.current) && !s.guideMenu && !s.groupMenu && !s.progCh) setCapture(onRow.current && cursorRef.current !== null ? 'selectH' : 'select');
     else setCapture('none');
   }, []);
-  useEffect(applyCapture, [full, layer, guideMenu, groupMenu, progCh, applyCapture]);
+  useEffect(applyCapture, [full, layer, guideMenu, groupMenu, progCh, moving, renaming, applyCapture]);
   useEffect(() => {
     cursorRef.current = cursorT;
     applyCapture();
@@ -274,7 +285,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   useEffect(() => progFocus.arm(), [progCh?.key, progList]); // eslint-disable-line react-hooks/exhaustive-deps
   // Al cerrar un menú de la guía, la selección vuelve al canal (si no, Android la deja en cualquier lado,
   // por ejemplo en los íconos, y OK haría algo que no se ve).
-  const menuOpen = !!(guideMenu || groupMenu || progCh);
+  const menuOpen = !!(guideMenu || groupMenu || progCh || renaming);
   const wasOpen = useRef(false);
   useEffect(() => {
     if (wasOpen.current && !menuOpen && !full) {
@@ -312,7 +323,15 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     const offSleep = onSleep(() => setNow(Date.now())); // para que el botón "Dormir" muestre lo nuevo
     const t = setInterval(() => setNow(Date.now()), 30000);
     getSetting('tvLast')
-      .then((v) => (last.current = v ? (JSON.parse(v) as { groupId: string | null; key: string }) : null))
+      .then((v) => {
+        last.current = v ? (JSON.parse(v) as { groupId: string | null; key: string }) : null;
+        // Los canales del último grupo empiezan a cargar ya, sin esperar a que lleguen todos los grupos.
+        const gid = last.current?.groupId;
+        if (gid && !isLocked('group', gid)) {
+          markTime('canales: inicio (último grupo)');
+          setGroup((g) => g ?? { id: gid, name: '', count: 0 });
+        }
+      })
       .catch(() => {});
     return () => {
       offCp();
@@ -331,9 +350,11 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
 
   useEffect(() => {
     (async () => {
+      markTime('grupos: inicio');
       const src = await listSources();
       setSources(src);
       const g0 = await listGroups(null);
+      markTime(`grupos: listos (${g0.sections.reduce((n, x) => n + x.groups.length, 0)})`);
       // Control parental: los grupos bloqueados no aparecen (salvo que se haya escrito el PIN).
       const g = { ...g0, sections: g0.sections.map((x) => ({ ...x, groups: visibleGroups(x.groups) })) };
       // Sin "Todos los canales": con listas grandes no servía (se cortaba en 5 000) y nadie lo recorría.
@@ -360,9 +381,11 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   useEffect(() => {
     if (!group) return;
     let alive = true;
+    const t0 = Date.now();
     channelsIn(group.id, null)
       .then((all) => {
         if (!alive) return;
+        markTime(`canales: ${all.length} en ${Date.now() - t0} ms`);
         const chs = visibleChannels(all);
         const sorted = ordered(group.id, chs);
         setChannels(sorted);
@@ -395,7 +418,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     return () => {
       alive = false;
     };
-  }, [group, version, prefs?.sort, sortV]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [group?.id, version, prefs?.sort, sortV]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     let alive = true;
@@ -783,30 +806,6 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     setSortV((v) => v + 1);
     flash(`Orden del grupo: ${next ? SORT_LABEL[next] : 'como Ajustes'}`);
   };
-  const moveChannel = async (c: ChannelItem, d: number) => {
-    const i = channels.findIndex((x) => x.key === c.key);
-    const j = i + d;
-    if (i < 0 || j < 0 || j >= channels.length) return;
-    const list = channels.slice();
-    [list[i], list[j]] = [list[j]!, list[i]!];
-    // En Favoritos se mueve su propio orden (no cambia el orden de la lista).
-    if (group?.id === FAVORITES) {
-      setChannels(list);
-      aimRow(c.key);
-      await saveFavoriteOrder(list.map((x) => x.key)).catch(() => {});
-      return;
-    }
-    const ordered = list.map((x, k) => ({ ...x, manual_sort: k }));
-    setChannels(ordered);
-    aimRow(c.key);
-    await saveChannelOrder(ordered.map((x) => x.key)).catch(() => {});
-    // Mover un canal pone en "Manual" solo este grupo (los demás siguen como estaban).
-    if (group && (groupSort(group.id) ?? prefs?.sort) !== 'manual') {
-      await setGroupSort(group.id, 'manual');
-      flash('Este grupo quedó en orden manual');
-    }
-  };
-
   const hideChannel = async (c: ChannelItem) => {
     setGuideMenu(null);
     await setChannelHidden(c.key, true).catch(() => {});
@@ -814,18 +813,84 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     flash(`${c.name} oculto · se vuelve a mostrar en Ajustes → Ocultos`);
   };
 
-  const moveGroup = async (g: GroupItem, d: number) => {
-    const sec = sections.find((x) => x.sourceId === g.source_id);
-    if (!sec) return;
-    const ids = sec.groups.map((x) => x.source_group_id!);
-    const i = sec.groups.findIndex((x) => x.id === g.id);
-    const j = i + d;
-    if (i < 0 || j < 0 || j >= ids.length) return;
-    [ids[i], ids[j]] = [ids[j]!, ids[i]!];
-    const reordered = ids.map((id) => sec.groups.find((x) => x.source_group_id === id)!);
-    setSections((all) => all.map((x) => (x.sourceId === sec.sourceId ? { ...x, groups: reordered } : x)));
-    await saveManualOrder(sec.sourceId, ids).catch(() => {});
-    await setGroupSortMode(sec.sourceId, 'manual').catch(() => {});
+  // ---------- modo Mover ----------
+  const startMove = (m: Moving) => {
+    setGuideMenu(null);
+    setGroupMenu(null);
+    setMoving(m);
+  };
+  /** Un paso del canal que se está moviendo (sin guardar todavía: se guarda al soltar). */
+  const stepChannel = (key: string, d: number) => {
+    setChannels((cur) => {
+      const i = cur.findIndex((x) => x.key === key);
+      const j = i + d;
+      if (i < 0 || j < 0 || j >= cur.length) return cur;
+      const list = cur.slice();
+      [list[i], list[j]] = [list[j]!, list[i]!];
+      grid.current?.scrollToIndex({ index: j, viewPosition: 0.4, animated: false });
+      return list;
+    });
+    aimRow(key);
+  };
+  const stepGroup = (id: string, d: number) => {
+    setSections((all) => all.map((sec) => {
+      const i = sec.groups.findIndex((x) => x.id === id);
+      const j = i + d;
+      if (i < 0 || j < 0 || j >= sec.groups.length) return sec;
+      const groups = sec.groups.slice();
+      [groups[i], groups[j]] = [groups[j]!, groups[i]!];
+      return { ...sec, groups };
+    }));
+    setGroupAim(id);
+  };
+  /** Soltar: se guarda el orden nuevo (y ese grupo, o esa lista de grupos, queda en orden manual). */
+  const finishMove = async () => {
+    const m = movingRef.current;
+    setMoving(null);
+    if (!m) return;
+    if (m.kind === 'channel') {
+      if (group?.id === FAVORITES) {
+        await saveFavoriteOrder(channels.map((x) => x.key)).catch(() => {});
+      } else {
+        setChannels((l) => l.map((x, k) => ({ ...x, manual_sort: k })));
+        await saveChannelOrder(channels.map((x) => x.key)).catch(() => {});
+        if (group && (groupSort(group.id) ?? prefs?.sort) !== 'manual') await setGroupSort(group.id, 'manual');
+      }
+      aimRow(m.key);
+      flash(`${m.name}: listo`);
+    } else {
+      const sec = sections.find((x) => x.groups.some((g) => g.id === m.id));
+      if (sec) {
+        await saveManualOrder(sec.sourceId, sec.groups.map((g) => g.source_group_id!)).catch(() => {});
+        await setGroupSortMode(sec.sourceId, 'manual').catch(() => {});
+      }
+      setGroupAim(m.id);
+      flash(`${m.name}: listo`);
+    }
+  };
+
+  // ---------- renombrar ----------
+  const startRename = (r: { kind: 'channel'; c: ChannelItem } | { kind: 'group'; g: GroupItem }) => {
+    setGuideMenu(null);
+    setGroupMenu(null);
+    setNewName(r.kind === 'channel' ? r.c.name : r.g.name);
+    setRenaming(r);
+  };
+  const saveRename = async (name: string | null) => {
+    const r = renaming;
+    setRenaming(null);
+    if (!r) return;
+    if (r.kind === 'channel') {
+      await renameChannel(r.c.key, name).catch(() => {});
+      const shownName = name?.trim() || r.c.original_name || r.c.name;
+      setChannels((l) => l.map((x) => (x.key === r.c.key ? { ...x, name: shownName } : x)));
+      aimRow(r.c.key);
+    } else {
+      await renameGroup(r.g.source_id!, r.g.source_group_id!, name).catch(() => {});
+      setGroupAim(r.g.id);
+      setVersion((v) => v + 1);
+    }
+    flash(name?.trim() ? 'Nombre guardado' : 'Se usa otra vez el nombre de la lista');
   };
 
   const hideGroup = async (g: GroupItem) => {
@@ -913,6 +978,16 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   useRemote((e: RemoteEvent) => {
     lastKeyAt.current = Date.now();
     const first = e.action === 'down' && e.repeat === 0;
+    const mv = movingRef.current;
+    if (mv) {
+      if (e.action !== 'down') return;
+      if (e.key === 'up' || e.key === 'down') {
+        const d = e.key === 'up' ? -1 : 1;
+        if (mv.kind === 'channel') stepChannel(mv.key, d);
+        else stepGroup(mv.id, d);
+      } else if (e.key === 'select' && first) void finishMove();
+      return;
+    }
     if (/^[0-9]$/.test(e.key)) {
       if (!first) return;
       setNum((n) => (n + e.key).slice(-4));
@@ -1063,6 +1138,14 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       // El "soltar" de mantener Atrás no cuenta como Atrás.
       if (Date.now() - backHold.lastAt.current < 2000) return true;
+      if (movingRef.current) {
+        void finishMove();
+        return true;
+      }
+      if (renaming) {
+        setRenaming(null);
+        return true;
+      }
       if (guideMenu || groupMenu || progCh) {
         setGuideMenu(null);
         setGroupMenu(null);
@@ -1225,8 +1308,8 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
           ...(group && group.id !== FAVORITES && group.id !== RECENTS
             ? [{ label: `Ordenar este grupo: ${groupSort(group.id) ? SORT_LABEL[groupSort(group.id)!] : `como Ajustes (${SORT_LABEL[prefs?.sort ?? 'list']})`}`, run: () => void cycleGroupSort() }]
             : []),
-          { label: 'Mover arriba', run: () => void moveChannel(c, -1) },
-          { label: 'Mover abajo', run: () => void moveChannel(c, 1) },
+          { label: 'Mover… (↑ ↓ y OK)', run: () => startMove({ kind: 'channel', key: c.key, name: c.name }) },
+          { label: 'Cambiar nombre', run: () => startRename({ kind: 'channel', c }) },
           { label: 'Ocultar canal', run: () => void hideChannel(c) },
           { label: isLocked('channel', c.key) ? 'Quitar bloqueo' : 'Bloquear con PIN', run: () => void toggleLock('channel', c.key) },
           { label: 'Abrir en reproductor externo', run: () => { setGuideMenu(null); void external(c); } },
@@ -1634,8 +1717,8 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
       {!full && groupMenu && (
         <FocusTrap style={styles.sheet}>
           <T kind="body" weight="bold" lines={2} style={{ marginBottom: 6 }}>Grupo: {groupMenu.name}</T>
-          <MenuRow first label="Mover arriba" run={() => void moveGroup(groupMenu, -1)} />
-          <MenuRow label="Mover abajo" run={() => void moveGroup(groupMenu, 1)} />
+          <MenuRow first label="Mover… (↑ ↓ y OK)" run={() => startMove({ kind: 'group', id: groupMenu.id, name: groupMenu.name })} />
+          <MenuRow label="Cambiar nombre" run={() => startRename({ kind: 'group', g: groupMenu })} />
           <MenuRow label="Ocultar grupo" run={() => void hideGroup(groupMenu)} />
           <MenuRow label={isLocked('group', groupMenu.id) ? 'Quitar bloqueo' : 'Bloquear con PIN'} run={() => void toggleLock('group', groupMenu.id)} />
         </FocusTrap>
@@ -1647,6 +1730,26 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
           {menuItems(guideMenu).map((m, i) => <MenuRow key={i} label={m.label} run={m.run} first={i === 0} />)}
         </FocusTrap>
       )}
+
+      {!full && renaming && (
+        <FocusTrap style={styles.sheet}>
+          <T kind="body" weight="bold" lines={2} style={{ marginBottom: 6 }}>Cambiar nombre</T>
+          <T kind="caption" color={colors.textSecondary}>
+            En la lista se llama: {renaming.kind === 'channel' ? renaming.c.original_name ?? renaming.c.name : renaming.g.original_name ?? renaming.g.name}
+          </T>
+          <TextInput value={newName} onChangeText={setNewName} autoFocus maxLength={60} selectTextOnFocus
+            onSubmitEditing={() => void saveRename(newName)} placeholderTextColor={colors.textSecondary} style={styles.renameInput} />
+          <MenuRow label="Guardar" run={() => void saveRename(newName)} />
+          <MenuRow label="Usar el nombre de la lista" run={() => void saveRename(null)} />
+          <MenuRow label="Cancelar" run={() => setRenaming(null)} />
+        </FocusTrap>
+      )}
+
+      {moving ? (
+        <View style={styles.moveHint} pointerEvents="none">
+          <T kind="label" weight="bold" color={colors.onAccent} style={{ textAlign: 'center' }}>Moviendo «{moving.name}» · ↑ ↓ para moverlo · OK para dejarlo aquí</T>
+        </View>
+      ) : null}
 
       {num ? <View style={styles.num} pointerEvents="none"><T kind="display" weight="bold">{num}</T></View> : null}
       {toast ? <View style={styles.toast} pointerEvents="none"><T kind="label" weight="bold" style={{ textAlign: 'center' }}>{toast}</T></View> : null}
@@ -1710,4 +1813,6 @@ const styles = StyleSheet.create({
   badge: { paddingHorizontal: 7, paddingVertical: 1, borderRadius: 5, borderWidth: 1, borderColor: colors.textTertiary },
   tsBadge: { position: 'absolute', top: 20, left: 24, paddingHorizontal: 14, paddingVertical: 8, borderRadius: radius.md, backgroundColor: colors.overlayPanel },
   toast: { position: 'absolute', top: 20, alignSelf: 'center', maxWidth: 600, paddingHorizontal: 16, paddingVertical: 8, borderRadius: radius.pill, backgroundColor: colors.overlayPanel },
+  moveHint: { position: 'absolute', bottom: 24, alignSelf: 'center', maxWidth: 760, paddingHorizontal: 18, paddingVertical: 10, borderRadius: radius.pill, backgroundColor: colors.accent },
+  renameInput: { height: 44, borderRadius: radius.sm, backgroundColor: colors.raised, color: colors.text, paddingHorizontal: 12, fontSize: 16, marginVertical: 8 },
 });

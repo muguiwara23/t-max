@@ -64,6 +64,12 @@ const MIGRATIONS: string[] = [
   // v7: id de TMDB (si el proveedor lo manda) y fecha en que se agregó, para el inicio de Películas/Series.
   `ALTER TABLE vod_items ADD COLUMN tmdb TEXT;
    ALTER TABLE vod_items ADD COLUMN added INTEGER;`,
+  // v8: cuántos canales tiene cada grupo, guardado al actualizar la lista (antes se contaban todos los canales de
+  // todas las listas cada vez que se abría la app). Nombres propios de canales y grupos (no se tocan al actualizar).
+  `ALTER TABLE groups ADD COLUMN ch_count INTEGER;
+   UPDATE groups SET ch_count = (SELECT COUNT(*) FROM channels c WHERE c.group_id = groups.id);
+   ALTER TABLE user_channels ADD COLUMN custom_name TEXT;
+   ALTER TABLE user_groups ADD COLUMN custom_name TEXT;`,
 ];
 
 export function getDb(): Promise<SQLite.SQLiteDatabase> {
@@ -112,6 +118,11 @@ export async function replaceSourceContent(
       'channels',
       ['id', 'key', 'source_id', 'source_channel_id', 'group_id', 'name', 'number', 'logo', 'epg_id', 'catchup_days', 'stream_url', 'cmd', 'sort'],
       channels,
+    );
+    // El número de canales de cada grupo se calcula aquí, una vez, y no al abrir la app.
+    await db.runAsync(
+      'UPDATE groups SET ch_count = (SELECT COUNT(*) FROM channels c WHERE c.group_id = groups.id) WHERE source_id = ?',
+      [sourceId],
     );
     if (programmes) {
       await db.runAsync('DELETE FROM programmes WHERE source_id = ?', [sourceId]);

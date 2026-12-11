@@ -7,6 +7,28 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (1.12.0)
+
+- **Más rápido al abrir:** el número de canales de cada grupo se guarda al actualizar la lista (migración v8,
+  `groups.ch_count`) en vez de contar todos los canales en cada arranque; sin el conteo de "Todos"; los canales del
+  último grupo cargan junto con los grupos; la guía pide la descripción recortada y busca por hora de inicio.
+  Diagnóstico → "Tiempos de carga" muestra cuánto tarda cada paso (solo en memoria).
+- **Idioma de audio:** se recuerda el último elegido en películas/series (por perfil, `tvVodAudio`).
+- **Visto / no visto:** botón en la ficha de una película; en series, botón de temporada y mantener OK en un episodio.
+- **Logos de la guía:** canales sin logo toman el `<icon>` de su canal en la guía XMLTV (al actualizar la lista).
+- **Cambiar nombre** de canales y grupos (se conserva al actualizar; "Usar el nombre de la lista" lo regresa) y
+  **modo Mover** (↑ ↓ varias posiciones, OK o Atrás para soltar; deja el grupo o la lista en orden manual).
+- **Retraso de subtítulos** (hoja Subtítulos → Sincronía): solo hacia adelante, 0–10 s, por video. ExoPlayer no da el
+  texto antes de tiempo; la capa propia (TmaxSubs.kt) guarda los cambios con su posición y los muestra después.
+- **Saltar intro y créditos** con TheIntroDB (API pública v4 por número de TMDB): apagado por defecto; "Botón" (OK
+  salta) o "Saltar solo". En episodios, los créditos llevan al siguiente.
+- **"Continuar viendo" en la pantalla de inicio** (Watch Next del sistema, TvContract; apagado por defecto) y
+  **abrir T-Max al encender** (BOOT_COMPLETED y pantalla encendida; necesita "Mostrar sobre otras apps"; apagado).
+  Ajustes → Listas y app → Pantalla de inicio de la TV. Ver `modules/tmax-tv/.../TmaxHome.kt`.
+- **Búsqueda por voz:** botón 🎤 en Buscar (app de voz del sistema, RecognizerIntent).
+- **Trakt** (opcional, con la app de Trakt de la persona): scrobble de películas/episodios y visto a mano.
+- Sin probar en la TV todavía (todo lo de arriba).
+
 ## Estado (1.11.4)
 
 - Pantalla completa, panel de grupos (← desde los canales): cada lista con su encabezado, igual que en la guía

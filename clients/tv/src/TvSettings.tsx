@@ -17,6 +17,8 @@ import TvDiag from './TvDiag';
 import TvFamily from './TvFamily';
 import TvListOptions from './TvListOptions';
 import TvVodSettings from './TvVodSettings';
+import { TmaxTv } from '../modules/tmax-tv';
+import { bootAllowed, getBootLaunch, getWatchNext, homeSupported, setBootLaunch, setWatchNext } from './homeScreen';
 import { FocusTrap, useFirstFocus } from './ui';
 import { afterRefresh } from './listPrefs';
 import { clearCache, compactData, storageInfo, type StorageInfo } from './storage';
@@ -206,6 +208,8 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
             <Opt label="Último canal en pantalla completa" on={prefs.startFull === 'on'} onPress={() => void setTvPref('startFull', 'on')} />
           </View>
         </View>
+
+        <HomeScreenCard />
 
       <View style={styles.card}>
         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
@@ -431,3 +435,68 @@ const styles = StyleSheet.create({
   hRow: { minHeight: 40, borderRadius: radius.sm, paddingHorizontal: 10, justifyContent: 'center', marginBottom: 2 },
   src: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, borderTopWidth: 1, borderTopColor: colors.hover },
 });
+
+/**
+ * Pantalla de inicio de Android TV: "Continuar viendo" del launcher y abrir T-Max al encender.
+ * Las dos apagadas por defecto. Necesitan la app nativa 1.12.0 o más nueva.
+ */
+function HomeScreenCard() {
+  const [wn, setWn] = useState<boolean | null>(null);
+  const [boot, setBoot] = useState<boolean | null>(null);
+  const [allowed, setAllowed] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  useEffect(() => {
+    void getWatchNext().then(setWn);
+    void getBootLaunch().then(setBoot);
+    setAllowed(bootAllowed());
+  }, []);
+  if (!homeSupported() || wn === null || boot === null) return null;
+  const pickBoot = (on: boolean) => {
+    setBoot(on);
+    void setBootLaunch(on);
+    setAllowed(bootAllowed());
+  };
+  return (
+    <View style={styles.card}>
+      <T kind="title" weight="bold">Pantalla de inicio de la TV</T>
+      <T kind="label" color={colors.textSecondary}>«Continuar viendo» en el inicio</T>
+      <T kind="caption" color={colors.textSecondary}>
+        Las películas y episodios que dejes a medias aparecen en la fila «Continuar viendo» de tu launcher (si la muestra,
+        como Projectivy o ATV Launcher). Al elegir uno se abre T-Max en ese título. Todo queda en la TV.
+      </T>
+      <View style={styles.rowWrap}>
+        <Opt label="Apagado" on={!wn} onPress={() => { setWn(false); void setWatchNext(false); }} />
+        <Opt label="Encendido" on={wn} onPress={() => { setWn(true); void setWatchNext(true); }} />
+      </View>
+      <T kind="label" color={colors.textSecondary} style={{ marginTop: 8 }}>Abrir T-Max al encender la TV</T>
+      <View style={styles.rowWrap}>
+        <Opt label="Apagado" on={!boot} onPress={() => pickBoot(false)} />
+        <Opt label="Encendido" on={boot} onPress={() => pickBoot(true)} />
+      </View>
+      {boot ? (
+        allowed ? (
+          <T kind="caption" color={colors.textSecondary}>
+            Listo. Se abre al arrancar la TV y, si T-Max quedó abierto en segundo plano, al prender la pantalla.
+          </T>
+        ) : (
+          <>
+            <T kind="caption" color={colors.warning}>
+              Falta un permiso: Android solo deja que una app se abra sola si tiene «Mostrar sobre otras apps».
+            </T>
+            <View style={styles.rowWrap}>
+              <Opt label="Dar el permiso" onPress={() => {
+                if (!TmaxTv?.openOverlaySettings?.()) setNote('Esta TV no tiene esa pantalla en Ajustes. Dalo desde la computadora (abajo).');
+              }} />
+              <Opt label="Ya lo di" onPress={() => setAllowed(bootAllowed())} />
+            </View>
+            <T kind="caption" color={colors.textTertiary}>
+              Si tu TV no trae esa opción, una sola vez desde la computadora (con «Depuración por red» o USB):
+              adb shell appops set com.muguiwara23.tmax.tv SYSTEM_ALERT_WINDOW allow
+            </T>
+            {note ? <T kind="caption" color={colors.accent}>{note}</T> : null}
+          </>
+        )
+      ) : null}
+    </View>
+  );
+}

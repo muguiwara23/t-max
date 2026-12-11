@@ -334,6 +334,10 @@ export interface VodPlayItem {
   localUrl?: string | null;
   /** Cabeceras para ese enlace (p. ej. las del portal Stalker). */
   headers?: Record<string, string> | null;
+  /** Número de TMDB (de la película o de la serie) y, en episodios, temporada y episodio: para saltar intro. */
+  tmdb?: string | null;
+  season?: number | null;
+  episode?: number | null;
 }
 
 export interface VodPlayRequest {

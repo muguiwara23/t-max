@@ -8,7 +8,7 @@ import { getSetting } from '@shared/data/db';
 import { hhmm } from '@shared/data/mapping';
 import {
   VOD_ALL, VOD_FAV, continueWatching, forgetProgress, forgetSeriesProgress, getVodItem, listVodCategories, listVodItems, movieDetail, seriesDetail,
-  toggleVodFavorite, userVodFor, vodSources, type UserVod, type VodCategory, type VodItem, type VodPlayItem, type VodPlayRequest,
+  setWatched, toggleVodFavorite, userVodFor, vodSources, type UserVod, type VodCategory, type VodItem, type VodPlayItem, type VodPlayRequest,
 } from '@shared/data/vod';
 import { clock, continueEpisode, episodeKey, episodeLabel, humanDuration, orderEpisodes, resumeFrom } from '@shared/data/vod-mapping';
 import { colors, radius } from '@shared/theme';
@@ -17,6 +17,9 @@ import Poster, { TONES } from '@shared/ui/Poster';
 
 import { applyCats, vodHiddenSources } from './listPrefs';
 import { isLocked, locksActive, onLocks, visibleVod } from './parental';
+import { makeHold, setCapture, useRemote } from './remote';
+import { forgetWatchNext } from './homeScreen';
+import { traktHistory } from '@shared/data/trakt';
 import { TV } from './tvTheme';
 import {
   isStalkerCat, isStalkerItem, rememberStalkerItem, stalkerCategories, stalkerEpisodeStream, stalkerInfo, stalkerItems,
@@ -36,7 +39,14 @@ const EDGE_W = 18;
 
 type Entry = { kind: 'header'; name: string } | { kind: 'cat'; id: string; name: string; count: number | null };
 
-export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'series'; nav: Nav; extVersion: number }) {
+export default function TvVod({ kind, nav, extVersion, contKey, onContDone }: {
+  kind: 'movie' | 'series';
+  nav: Nav;
+  extVersion: number;
+  /** Título elegido en "Continuar viendo" de la pantalla de inicio de la TV. */
+  contKey?: string | null;
+  onContDone?: () => void;
+}) {
   const { width: W, height: H } = Dimensions.get('window');
   const areaW = W - TV.pad * 2 - TV.railW - CAT_W - TV.gap * 2;
   const cols = 6;
@@ -213,9 +223,21 @@ export default function TvVod({ kind, nav, extVersion }: { kind: 'movie' | 'seri
   const openCont = async (u: UserVod) => {
     const it = await getVodItem(kind === 'movie' ? u.key : u.parent_key ?? u.key).catch(() => null);
     if (!it) return flashNote('Ya no está en el catálogo de la lista. Actualiza la lista o búscala.');
+    // Control parental: lo bloqueado no se abre (tampoco desde la pantalla de inicio de la TV).
+    if (visibleVod([it]).length === 0) return flashNote('Este título está bloqueado.');
     if (kind === 'movie' && !u.completed && u.position >= 30) return askMovie(it, u.position, u.duration);
     setOpen(it);
   };
+
+  // Desde la fila "Continuar viendo" de la pantalla de inicio de la TV.
+  useEffect(() => {
+    if (!contKey) return;
+    onContDone?.();
+    void userVodFor([contKey]).then((m) => {
+      const u = m.get(contKey);
+      if (u) void openCont(u);
+    }).catch(() => {});
+  }, [contKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Atrás: cierra la ficha; en la cuadrícula, regresa a TV en vivo.
   useEffect(() => {
@@ -424,7 +446,13 @@ export function MovieDetail({ item, onPlay, onChanged }: { item: VodItem; onPlay
             <Btn first label="Reproducir" onPress={() => start(null)} primary />
           )}
           <Btn label={fav ? '★ En Favoritos' : '☆ Favorito'} onPress={() => { void toggleVodFavorite({ key: item.key, kind: 'movie', title, poster }, !fav).then(onChanged); setFav(!fav); }} />
-          {resume !== null ? <Btn label="Quitar de Continuar" onPress={() => { void forgetProgress([item.key]).then(onChanged); setU(null); }} /> : null}
+          {resume !== null ? <Btn label="Quitar de Continuar" onPress={() => { void forgetProgress([item.key]).then(onChanged); forgetWatchNext([item.key]); setU(null); }} /> : null}
+          <Btn label={u?.completed ? '✓ Vista' : 'Marcar como vista'} onPress={() => {
+            const on = !u?.completed;
+            if (on) forgetWatchNext([item.key]);
+            void traktHistory(on, [{ kind: 'movie', tmdb: item.tmdb ?? d?.tmdbId }]);
+            void setWatched(item.key, 'movie', on, { title, poster }).then(() => userVodFor([item.key])).then((m) => { setU(m.get(item.key) ?? null); onChanged(); }).catch(() => {});
+          }} />
         </View>
         {d?.synopsis ? <T kind="body" color={colors.textSecondary} lines={7}>{d.synopsis}</T> : null}
         {d?.director ? <T kind="caption" color={colors.textTertiary} lines={1}>Dirección: {d.director}</T> : null}
@@ -482,12 +510,43 @@ export function SeriesDetail({ item, onPlay, onAsk, onChanged }: { item: VodItem
   );
   const shown = season ?? cont?.episode.season ?? seasons[0]?.number ?? 1;
   const list = episodes.filter((e) => e.season === shown);
+  const seasonSeen = list.length > 0 && list.every((e) => progress.get(keyOf(e))?.completed);
+  const reloadProgress = () => userVodFor(episodes.map(keyOf)).then(setProgress).then(onChanged).catch(() => {});
+  const epInfo = (e: Episode) => ({ title, parentKey: item.key, subtitle: `${episodeLabel(e)} · ${cleanEpisodeTitle(e.title || '', title, e.episode)}`, poster });
+  /** Visto / no visto a mano (mantener OK en un episodio, o la temporada completa con su botón). */
+  const markEps = (eps: Episode[], on: boolean) => {
+    if (on) forgetWatchNext(eps.map(keyOf));
+    void traktHistory(on, eps.map((e) => ({ kind: 'episode' as const, tmdb: item.tmdb ?? d?.summary.tmdbId, season: e.season, episode: e.episode })));
+    void Promise.all(eps.map((e) => setWatched(keyOf(e), 'episode', on, epInfo(e)))).then(reloadProgress);
+  };
+  // Mantener OK en un episodio = marcarlo visto / no visto; OK corto = reproducir (como siempre).
+  const holdEp = useRef<Episode | null>(null);
+  const holdOk = useMemo(
+    () => makeHold(
+      () => {
+        const e = holdEp.current;
+        if (!e) return;
+        setCapture('none'); // la pregunta "continuar o empezar" necesita OK de Android
+        playEp(e);
+      },
+      () => {
+        const e = holdEp.current;
+        if (e) markEps([e], !progress.get(keyOf(e))?.completed);
+      },
+    ),
+    [progress, episodes], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  useRemote((ev) => {
+    if (holdEp.current) holdOk(ev);
+  });
+  useEffect(() => () => setCapture('none'), []);
 
   const playItem = (e: Episode): VodPlayItem => ({
     key: keyOf(e), kind: 'episode', sourceId: item.source_id,
     ...(stk ? stalkerEpisodeStream(item, e) : { streamId: e.sourceItemId, ext: e.containerExtension }),
     title,
     subtitle: `${episodeLabel(e)} · ${cleanEpisodeTitle(e.title || '', title, e.episode)}`, poster, parentKey: item.key, durationSec: e.durationSec,
+    tmdb: item.tmdb ?? d?.summary.tmdbId ?? null, season: e.season, episode: e.episode,
   });
   const playEp = (e: Episode) => {
     const p = progress.get(keyOf(e));
@@ -520,8 +579,10 @@ export function SeriesDetail({ item, onPlay, onAsk, onChanged }: { item: VodItem
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginVertical: 4 }}>
           {cont ? <Btn first primary label={`${cont.resume ? 'Continuar' : 'Ver'} ${episodeLabel(cont.episode)}`} onPress={() => playEp(cont.episode)} /> : null}
           <Btn first={!cont} label={fav ? '★ En Favoritos' : '☆ Favorito'} onPress={() => { void toggleVodFavorite({ key: item.key, kind: 'series', title, poster }, !fav).then(onChanged); setFav(!fav); }} />
+          {list.length ? <Btn label={seasonSeen ? '✓ Temporada vista' : 'Marcar temporada vista'} onPress={() => markEps(list, !seasonSeen)} /> : null}
           {cont ? (
             <Btn label="Quitar de Continuar" onPress={() => {
+              forgetWatchNext(episodes.map(keyOf));
               void forgetSeriesProgress(item.key)
                 .then(() => userVodFor(episodes.map(keyOf)).then(setProgress))
                 .then(onChanged)
@@ -547,7 +608,10 @@ export function SeriesDetail({ item, onPlay, onAsk, onChanged }: { item: VodItem
             const p = progress.get(keyOf(e));
             const pct = p && p.duration > 0 ? Math.min(100, (p.position / p.duration) * 100) : 0;
             return (
-              <Pressable onPress={() => playEp(e)} onFocus={() => setFocusEp(e)} style={({ focused }) => [styles.epRow, focused && styles.focus]}>
+              <Pressable onPress={() => playEp(e)}
+                onFocus={() => { setFocusEp(e); holdEp.current = e; setCapture('select'); }}
+                onBlur={() => { if (holdEp.current === e) { holdEp.current = null; setCapture('none'); } }}
+                style={({ focused }) => [styles.epRow, focused && styles.focus]}>
                 {({ focused }) => (
                   <>
                     <T kind="label" weight="bold" color={focused ? colors.onAccent : colors.textSecondary} style={{ width: 70 }}>{episodeLabel(e)}</T>
@@ -564,6 +628,7 @@ export function SeriesDetail({ item, onPlay, onAsk, onChanged }: { item: VodItem
           ListEmptyComponent={<T kind="label" color={colors.textSecondary}>{err ? `No se pudo cargar la serie: ${err}` : d ? 'Esta temporada no tiene episodios.' : 'Cargando episodios…'}</T>}
         />
         {focusEp?.synopsis ? <T kind="caption" color={colors.textSecondary} lines={2}>{episodeLabel(focusEp)} · {focusEp.synopsis}</T> : null}
+        <T kind="caption" color={colors.textTertiary}>Mantén OK en un episodio para marcarlo visto o no visto.</T>
       </View>
     </View>
   );
@@ -586,7 +651,7 @@ export function movieRequest(item: VodItem, d: VodMovieDetail | null, from: numb
       key: item.key, kind: 'movie', sourceId: item.source_id,
       ...(stk ? stalkerMovieStream(item) : { streamId: item.source_item_id, ext: d?.containerExtension ?? item.ext }),
       title: d?.title || item.title, subtitle: [d?.year ?? item.year, humanDuration(dur)].filter(Boolean).join(' · ') || null,
-      poster: d?.poster ?? item.poster, durationSec: dur,
+      poster: d?.poster ?? item.poster, durationSec: dur, tmdb: item.tmdb ?? d?.tmdbId ?? null,
     }],
     index: 0,
     startAt: from,

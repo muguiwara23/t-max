@@ -16,6 +16,8 @@ export interface GroupItem {
   hidden?: boolean;
   providerSort?: number;
   manualSort?: number | null;
+  /** Nombre que trae la lista (cuando la persona le puso uno propio, `name` es el propio). */
+  original_name?: string;
 }
 
 export interface SourceSection {
@@ -30,6 +32,8 @@ export interface ChannelItem extends ChannelRow {
   /** Posición en el orden manual del usuario (null = sin orden manual). */
   manual_sort?: number | null;
   source_type: 'xtream' | 'm3u' | 'stalker';
+  /** Nombre que trae la lista (cuando la persona le puso uno propio, `name` es el propio). */
+  original_name?: string;
 }
 
 /** `null` = todas las fuentes. */
@@ -53,33 +57,38 @@ export async function setGroupSortMode(sourceId: string, mode: GroupSortMode): P
 
 export async function listGroups(filter: SourceFilter, opts: { includeHidden?: boolean } = {}): Promise<{ pinned: GroupItem[]; all: GroupItem; sections: SourceSection[] }> {
   const db = await getDb();
+  // El número de canales de cada grupo se guarda al actualizar la lista (ch_count): antes se contaban aquí todos
+  // los canales de todas las listas (más de 50 mil) cada vez que se abría la app. Si falta (base vieja), se cuenta.
   const rows = await db.getAllAsync<{
-    id: string; name: string; count: number; source_id: string; source_group_id: string; providerSort: number;
+    id: string; name: string; original_name: string; count: number; source_id: string; source_group_id: string; providerSort: number;
     hidden: number; manualSort: number | null; source_name: string; source_sort: number;
   }>(
-    `SELECT g.id, g.name, COUNT(c.id) AS count, g.source_id, g.source_group_id, g.sort AS providerSort,
+    `SELECT g.id, COALESCE(NULLIF(ug.custom_name, ''), g.name) AS name, g.name AS original_name,
+            COALESCE(g.ch_count, (SELECT COUNT(*) FROM channels c WHERE c.group_id = g.id)) AS count,
+            g.source_id, g.source_group_id, g.sort AS providerSort,
             COALESCE(ug.hidden, 0) AS hidden, ug.manual_sort AS manualSort, s.name AS source_name, s.sort AS source_sort
        FROM groups g
        JOIN sources s ON s.id = g.source_id AND s.enabled = 1
-       JOIN channels c ON c.group_id = g.id
        LEFT JOIN user_groups ug ON ug.source_id = g.source_id AND ug.source_group_id = g.source_group_id
       WHERE 1 = 1 ${srcCond(filter, 'g')}
-      GROUP BY g.id ORDER BY s.sort, g.sort`,
+      ORDER BY s.sort, g.sort`,
     srcParam(filter),
   );
   const bySource = new Map<string, SourceSection>();
+  let allCount = 0;
   for (const r of rows) {
+    if (!r.count) continue; // grupos sin canales no se muestran (como antes)
     let sec = bySource.get(r.source_id);
     if (!sec) {
       sec = { sourceId: r.source_id, sourceName: r.source_name, mode: await getGroupSortMode(r.source_id), groups: [] };
       bySource.set(r.source_id, sec);
     }
     if (r.hidden && !opts.includeHidden) continue;
+    if (!r.hidden) allCount += r.count;
     sec.groups.push({ ...r, hidden: !!r.hidden });
   }
   const sections = [...bySource.values()].map((s) => ({ ...s, groups: sortGroups(s.groups as Required<GroupItem>[], s.mode) }));
 
-  const base = `FROM channels c JOIN sources s ON s.id = c.source_id AND s.enabled = 1 ${HIDDEN_JOIN}`;
   const fav = await db.getFirstAsync<{ n: number }>(
     `SELECT COUNT(*) AS n FROM user_channels u JOIN channels c ON c.key = u.key JOIN sources s ON s.id = c.source_id AND s.enabled = 1 WHERE u.favorite = 1 ${srcCond(filter)}`,
     srcParam(filter),
@@ -88,7 +97,8 @@ export async function listGroups(filter: SourceFilter, opts: { includeHidden?: b
     `SELECT COUNT(*) AS n FROM user_channels u JOIN channels c ON c.key = u.key JOIN sources s ON s.id = c.source_id AND s.enabled = 1 WHERE u.last_watched IS NOT NULL ${srcCond(filter)}`,
     srcParam(filter),
   );
-  const all = await db.getFirstAsync<{ n: number }>(`SELECT COUNT(*) AS n ${base} WHERE ${NOT_HIDDEN} ${srcCond(filter)}`, srcParam(filter));
+  // "Todos": la suma de los grupos visibles (antes era otra pasada por todos los canales).
+  const all = { n: allCount };
   return {
     pinned: [
       { id: FAVORITES, name: 'Favoritos', count: fav?.n ?? 0, special: true },
@@ -99,13 +109,13 @@ export async function listGroups(filter: SourceFilter, opts: { includeHidden?: b
   };
 }
 
-const CHANNEL_COLS = `c.*, s.type AS source_type, COALESCE(u.favorite, 0) AS favorite, u.manual_sort AS manual_sort`;
+const CHANNEL_COLS = `c.*, s.type AS source_type, COALESCE(u.favorite, 0) AS favorite, u.manual_sort AS manual_sort, u.custom_name AS custom_name`;
 /** Canales que el usuario no ocultó. */
 const CH_VISIBLE = `COALESCE(u.hidden, 0) = 0`;
 const CHANNEL_FROM = `FROM channels c JOIN sources s ON s.id = c.source_id AND s.enabled = 1 LEFT JOIN user_channels u ON u.key = c.key ${HIDDEN_JOIN}`;
 
-function fix(rows: (Omit<ChannelItem, 'favorite'> & { favorite: number })[]): ChannelItem[] {
-  return rows.map((r) => ({ ...r, favorite: !!r.favorite }));
+function fix(rows: (Omit<ChannelItem, 'favorite'> & { favorite: number; custom_name?: string | null })[]): ChannelItem[] {
+  return rows.map(({ custom_name, ...r }) => ({ ...r, favorite: !!r.favorite, original_name: r.name, name: custom_name || r.name }));
 }
 
 export async function channelsIn(groupId: string, filter: SourceFilter): Promise<ChannelItem[]> {
@@ -130,7 +140,7 @@ export async function searchChannels(q: string, filter: SourceFilter): Promise<C
   if (/^\d+$/.test(t)) {
     return fix(await db.getAllAsync(`SELECT ${CHANNEL_COLS} ${CHANNEL_FROM} WHERE c.number = ? AND ${NOT_HIDDEN} ${srcCond(filter)} ORDER BY s.sort LIMIT 50`, [Number(t), ...srcParam(filter)]));
   }
-  return fix(await db.getAllAsync(`SELECT ${CHANNEL_COLS} ${CHANNEL_FROM} WHERE c.name LIKE ? AND ${NOT_HIDDEN} ${srcCond(filter)} ORDER BY s.sort, c.sort LIMIT 200`, [`%${t}%`, ...srcParam(filter)]));
+  return fix(await db.getAllAsync(`SELECT ${CHANNEL_COLS} ${CHANNEL_FROM} WHERE (c.name LIKE ? OR u.custom_name LIKE ?) AND ${NOT_HIDDEN} ${srcCond(filter)} ORDER BY s.sort, c.sort LIMIT 200`, [`%${t}%`, `%${t}%`, ...srcParam(filter)]));
 }
 
 export async function setGroupHidden(sourceId: string, sourceGroupId: string, hidden: boolean): Promise<void> {
@@ -174,8 +184,12 @@ export async function programmesFor(channels: ChannelRow[], from: number, to: nu
     for (let i = 0; i < ids.length; i += 400) {
       const part = ids.slice(i, i + 400);
       const rows = await db.getAllAsync<ProgrammeRow>(
-        `SELECT * FROM programmes WHERE source_id = ? AND epg_id IN (${part.map(() => '?').join(',')}) AND end > ? AND start < ? ORDER BY start`,
-        [sourceId, ...part, from, to],
+        // Rápido en TVs: la descripción llega recortada (la pantalla enseña 4-6 líneas) y la búsqueda usa el índice por
+        // hora de inicio (programas de hasta 12 h; antes revisaba también todo lo viejo de cada canal).
+        `SELECT source_id, epg_id, start, end, title, substr(description, 1, 400) AS description
+           FROM programmes WHERE source_id = ? AND epg_id IN (${part.map(() => '?').join(',')}) AND start >= ? AND start < ? AND end > ?
+          ORDER BY start`,
+        [sourceId, ...part, from - 12 * 3600000, to, from],
       );
       for (const r of rows) {
         for (const key of m.get(r.epg_id) ?? []) {
@@ -239,4 +253,25 @@ export async function getChannelByKey(key: string): Promise<ChannelItem | null> 
   const db = await getDb();
   const rows = fix(await db.getAllAsync(`SELECT ${CHANNEL_COLS} ${CHANNEL_FROM} WHERE c.key = ? LIMIT 1`, [key]));
   return rows[0] ?? null;
+}
+
+/** Nombre propio de un canal ('' o null = volver al de la lista). Se conserva al actualizar la lista. */
+export async function renameChannel(key: string, name: string | null): Promise<void> {
+  const db = await getDb();
+  const v = name?.trim() || null;
+  await db.runAsync(
+    `INSERT INTO user_channels (key, custom_name) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET custom_name = excluded.custom_name`,
+    [key, v],
+  );
+}
+
+/** Nombre propio de un grupo ('' o null = volver al de la lista). */
+export async function renameGroup(sourceId: string, sourceGroupId: string, name: string | null): Promise<void> {
+  const db = await getDb();
+  const v = name?.trim() || null;
+  await db.runAsync(
+    `INSERT INTO user_groups (source_id, source_group_id, custom_name) VALUES (?, ?, ?)
+     ON CONFLICT(source_id, source_group_id) DO UPDATE SET custom_name = excluded.custom_name`,
+    [sourceId, sourceGroupId, v],
+  );
 }

@@ -30,7 +30,17 @@ interface TmaxTvNative {
   /** 1.10.0 o más nuevo: subtítulos con estilo propio (ver TmaxSubs.kt). */
   setSubStyle?(json: string): void;
   subsAttach?(): boolean;
+  setSubDelay?(ms: number): void;
   subFonts?(): string[];
+  /** 1.12.0 o más nuevo: "Continuar viendo" en la pantalla de inicio, abrir al encender y voz (ver TmaxHome.kt). */
+  watchNextUpsert?(json: string): boolean;
+  watchNextRemove?(id: string): boolean;
+  watchNextClear?(): boolean;
+  takeLaunchCont?(): string | null;
+  setBootLaunch?(on: boolean): boolean;
+  bootLaunchAllowed?(): boolean;
+  openOverlaySettings?(): boolean;
+  voiceSearch?(prompt: string): Promise<string | null>;
   deleteSubFont?(name: string): boolean;
   stopServer(): void;
   setCapture(mode: number): void;
@@ -40,6 +50,7 @@ interface TmaxTvNative {
   epgClose(id: number): void;
   addListener(event: 'onKey', cb: (e: KeyEventNative) => void): Sub;
   addListener(event: 'onPhoneForm', cb: (e: Record<string, string>) => void): Sub;
+  addListener(event: 'onCont', cb: (e: { key: string }) => void): Sub;
 }
 
 export const TmaxTv = requireOptionalNativeModule<TmaxTvNative>('TmaxTv');

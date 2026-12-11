@@ -9,7 +9,7 @@ import { useVideoPlayer, VideoView } from 'expo-video';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, Pressable, StyleSheet, View } from 'react-native';
 
-import { saveProgress, type VodPlayRequest } from '@shared/data/vod';
+import { getVodItem, saveProgress, type VodPlayItem, type VodPlayRequest } from '@shared/data/vod';
 import { clock } from '@shared/data/vod-mapping';
 import { colors, radius } from '@shared/theme';
 import { T } from '@shared/ui/kit';
@@ -21,11 +21,14 @@ import { exoFps, setFrameRate } from './afr';
 import { qualityBadges } from './quality';
 import { FITS, FIT_LABEL, fitFor, fitRatio, loadFits, setFit } from './fit';
 import { getSetting, setSetting } from '@shared/data/db';
+import { activeSkip, fetchSkips, getSkipMode, type SkipMode, type SkipSeg } from '@shared/data/introdb';
+import { traktScrobble } from '@shared/data/trakt';
 
 import { applyExoLangs } from './lang';
 import { SUB_LABEL, fontLabel, loadSubStyle, nextSub, saveSubStyle, type SubStyle } from './subStyle';
 import { cycleSleep, sleepLabel } from './sleep';
 import { exoBuffer, loadTvPrefs, peekTvPrefs } from './tvPrefs';
+import { syncWatchNext } from './homeScreen';
 import { CtlButton, Fade, Scrubber, Sheet, SheetList, SheetRow } from './PlayerUi';
 import { FocusTrap } from './ui';
 
@@ -49,6 +52,13 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
     void loadSubStyle().then(setSub);
   }, []);
   const [nextIn, setNextIn] = useState<number | null>(null);
+  // Saltar intro/créditos (TheIntroDB; apagado salvo que se encienda en Ajustes → Películas y series).
+  const [skipMode, setSkipModeState] = useState<SkipMode>('off');
+  const [segs, setSegs] = useState<SkipSeg[]>([]);
+  const skipped = useRef<Set<SkipSeg>>(new Set());
+  useEffect(() => {
+    void getSkipMode().then(setSkipModeState);
+  }, []);
   const [pos, setPos] = useState(0);
   const [dur, setDur] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -87,6 +97,7 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
       key: it.key, kind: it.kind, position: ended ? d : p, duration: d || it.durationSec || 0,
       parentKey: it.parentKey, title: it.title, subtitle: it.subtitle, poster: it.poster, ended,
     }).catch(() => {});
+    void syncWatchNext(it, ended ? d : p, d || it.durationSec || 0, ended).catch(() => {});
   };
 
   const showBar = () => {
@@ -101,8 +112,56 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
   // Posición a la que se saltó para continuar (para saber si un error vino de ese salto).
   const seekedAt = useRef<number | null>(null);
   const loadSeq = useRef(0);
+  // Número de TMDB del título (para saltar intro y para Trakt). Desde "Continuar viendo" puede faltar: se busca.
+  const tmdbCache = useRef(new Map<string, string | null>());
+  const tmdbFor = async (it: VodPlayItem): Promise<string | null> => {
+    const k = it.parentKey ?? it.key;
+    if (it.tmdb) return it.tmdb;
+    if (!tmdbCache.current.has(k)) tmdbCache.current.set(k, (await getVodItem(k).catch(() => null))?.tmdb ?? null);
+    return tmdbCache.current.get(k) ?? null;
+  };
+  /** Trakt (si la persona lo conectó): qué se ve y el avance. */
+  const lastScrobble = useRef({ action: '', at: 0, key: '' });
+  const scrobble = (action: 'start' | 'pause' | 'stop', pct?: number) => {
+    const { pos: p, dur: d, item: it } = live.current;
+    // Sin repetir lo mismo ni avisar a cada rato (al cargar, el video pausa y sigue varias veces).
+    const last = lastScrobble.current;
+    if (last.key === it.key && last.action === action) return;
+    if (action !== 'stop' && last.key === it.key && Date.now() - last.at < 5000) return;
+    lastScrobble.current = { action, at: Date.now(), key: it.key };
+    const progress = pct ?? (d > 0 ? (p / d) * 100 : 0);
+    void tmdbFor(it)
+      .then((tmdb) => traktScrobble(action, { kind: it.kind, tmdb, season: it.season, episode: it.episode }, progress))
+      .catch(() => {});
+  };
+  useEffect(() => {
+    setSegs([]);
+    skipped.current = new Set();
+    if (skipMode === 'off') return;
+    let alive = true;
+    (async () => {
+      const tmdb = await tmdbFor(item);
+      if (item.kind === 'episode' && (item.season == null || item.episode == null)) return;
+      const list = await fetchSkips({ tmdb, season: item.kind === 'episode' ? item.season : null, episode: item.kind === 'episode' ? item.episode : null, durationSec: item.durationSec });
+      if (alive) setSegs(list);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [index, skipMode]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Retraso de subtítulos (ms): de cada video; se vuelve a 0 al abrir otro.
+  const [subDelay, setSubDelayState] = useState(0);
+  const changeDelay = (ms: number | null) => {
+    const v = ms === null ? 0 : Math.max(0, Math.min(10000, subDelay + ms));
+    setSubDelayState(v);
+    TmaxTv?.setSubDelay?.(v);
+  };
+  useEffect(() => () => TmaxTv?.setSubDelay?.(0), []); // eslint-disable-line react-hooks/exhaustive-deps
   const load = (resumeAt: number | null) => {
     const seq = ++loadSeq.current;
+    TmaxTv?.setSubDelay?.(0);
+    setSubDelayState(0);
     resolveVod(item)
       .then(async (t) => {
         if (seq !== loadSeq.current) return;
@@ -163,6 +222,7 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
       if (Date.now() - live.current.lastSave > 15000) void save();
     });
     const s3 = player.addListener('playingChange', ({ isPlaying }) => {
+      scrobble(isPlaying ? 'start' : 'pause');
       // Continuar donde se quedó: se salta cuando ya está reproduciendo (más seguro que antes de arrancar).
       if (isPlaying && startAt.current) {
         seekedAt.current = startAt.current;
@@ -178,10 +238,12 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
     });
     // Idioma preferido (Ajustes → Idioma).
     const pickLangs = () => {
-      void Promise.all([loadTvPrefs(), getSetting('tvVodSub')]).then(([p, last]) => {
+      void Promise.all([loadTvPrefs(), getSetting('tvVodSub'), getSetting('tvVodAudio')]).then(([p, last, lastAudio]) => {
         // Los subtítulos que se eligieron la última vez (o "Sin subtítulos") mandan sobre el idioma de Ajustes.
         applyExoLangs(player, p.audioLang, last ? 'off' : p.subLang);
         if (last) applyLastSub(player, last);
+        // El audio que se eligió la última vez (p. ej. inglés original) también manda sobre Ajustes.
+        if (lastAudio) applyLastAudio(player, lastAudio);
       }).catch(() => {});
     };
     // Cuadros automáticos (Ajustes → Reproducción).
@@ -195,6 +257,7 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
     const s5 = player.addListener('availableAudioTracksChange', pickLangs);
     const s6 = player.addListener('availableSubtitleTracksChange', pickLangs);
     const s4 = player.addListener('playToEnd', () => {
+      scrobble('stop', 100);
       void save(true);
       if (index + 1 < req.queue.length) setNextIn(10); // "Siguiente en 10 s" (se puede cancelar)
       else onClose();
@@ -244,6 +307,7 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
     setTimeout(() => setTick((t) => t + 1), 150);
   };
   const go = (i: number) => {
+    scrobble('stop');
     void save();
     hideControls();
     setIndex(i);
@@ -257,8 +321,11 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
       label: t.label || t.language || `${kind === 'audio' ? 'Audio' : 'Subtítulos'} ${i + 1}`,
       on: !!cur && cur.id === t.id,
       pick: () => {
-        if (kind === 'audio') player.audioTrack = t;
-        else {
+        if (kind === 'audio') {
+          player.audioTrack = t;
+          // Se recuerda el idioma para las siguientes películas y episodios (por perfil).
+          void setSetting('tvVodAudio', JSON.stringify({ lang: t.language ?? '', label: t.label ?? '' }));
+        } else {
           player.subtitleTrack = t;
           // Se recuerda para las siguientes películas y episodios (por perfil).
           void setSetting('tvVodSub', JSON.stringify({ lang: t.language ?? '', label: t.label ?? '' }));
@@ -294,16 +361,45 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
   };
 
   const close = async () => {
+    scrobble('stop');
     await save();
     player.pause();
     onClose();
   };
 
-  const act = useRef({ openControls, togglePlay });
-  act.current = { openControls, togglePlay };
+  // ---------- saltar intro / créditos ----------
+  const seg = skipMode !== 'off' ? activeSkip(segs, pos, dur) : null;
+  const hasNextEp = index + 1 < req.queue.length;
+  const skipLabel = (x: SkipSeg) =>
+    x.kind === 'intro' ? 'Saltar intro' : x.kind === 'recap' ? 'Saltar resumen' : hasNextEp ? 'Siguiente episodio' : 'Saltar créditos';
+  const doSkip = (x: SkipSeg) => {
+    skipped.current.add(x);
+    if (x.kind === 'credits' && hasNextEp) {
+      void save(true);
+      go(index + 1);
+      return;
+    }
+    // Créditos de una película (o del último episodio) hasta el final: se lleva casi al final y termina sola.
+    const to = x.end ?? Math.max(0, (dur || player.duration || 0) - 2);
+    if (to > 0) player.currentTime = to;
+  };
+  // Modo "Saltar solo": una vez por parte (si se regresa, ya no vuelve a saltar).
+  useEffect(() => {
+    if (skipMode === 'auto' && seg && !skipped.current.has(seg) && playing) doSkip(seg);
+  }, [seg, skipMode, playing]); // eslint-disable-line react-hooks/exhaustive-deps
+  const okSkip = () => {
+    if (seg && !ctl) {
+      doSkip(seg);
+      return true;
+    }
+    return false;
+  };
+
+  const act = useRef({ openControls, togglePlay, okSkip });
+  act.current = { openControls, togglePlay, okSkip };
   const hold = useMemo(
     () => makeHold(
-      () => act.current.openControls(), // OK = mostrar los controles
+      () => { if (!act.current.okSkip()) act.current.openControls(); }, // OK = saltar (si se ofrece) o mostrar los controles
       () => act.current.openControls(),
     ),
     [], // eslint-disable-line react-hooks/exhaustive-deps
@@ -473,6 +569,16 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
               <SheetRow label="Posición" value={SUB_LABEL.pos[sub.pos]} onPress={() => changeSub('pos')} />
             </SheetList>
           ) : null}
+          {sheet === 'subs' && TmaxTv?.setSubDelay ? (
+            // Si el texto sale antes que la voz, se retrasa. ExoPlayer no da el texto antes de tiempo: solo se puede
+            // retrasar (de 0 a 10 s). Es solo para este video.
+            <SheetList title={`Sincronía · retraso ${(subDelay / 1000).toFixed(1).replace('.', ',')} s`}>
+              <SheetRow label="Retrasar 0,1 s" onPress={() => changeDelay(100)} />
+              <SheetRow label="Retrasar 1 s" onPress={() => changeDelay(1000)} />
+              <SheetRow label="Adelantar 0,1 s" onPress={() => changeDelay(-100)} />
+              <SheetRow label="Sin retraso" on={subDelay === 0} onPress={() => changeDelay(null)} />
+            </SheetList>
+          ) : null}
         </Sheet>
       )}
 
@@ -498,6 +604,12 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
           </SheetList>
         </Sheet>
       )}
+
+      {seg && !ctl && nextIn === null && skipMode === 'button' ? (
+        <View style={styles.skip} pointerEvents="none">
+          <T kind="label" weight="bold" color={colors.onAccent}>{skipLabel(seg)} · OK</T>
+        </View>
+      ) : null}
 
       {nextIn !== null && req.queue[index + 1] ? (
         <FocusTrap style={styles.next}>
@@ -526,11 +638,29 @@ const styles = StyleSheet.create({
   buttons: { flexDirection: 'row', alignItems: 'flex-start' },
   side: { flex: 1, flexDirection: 'row', justifyContent: 'flex-end', gap: 2 },
   mid: { flexDirection: 'row', gap: 4, marginHorizontal: 12 },
+  skip: { position: 'absolute', right: 40, bottom: 96, paddingHorizontal: 18, paddingVertical: 10, borderRadius: radius.pill, backgroundColor: colors.accent },
   next: { position: 'absolute', right: 24, bottom: 24, width: 360, padding: 14, gap: 2, borderRadius: radius.lg, backgroundColor: colors.overlayPanel },
   badge: { paddingHorizontal: 7, paddingVertical: 1, borderRadius: 5, borderWidth: 1, borderColor: colors.textTertiary },
   chip: { height: 34, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: colors.raised, justifyContent: 'center' },
   focus: { backgroundColor: colors.accent },
 });
+
+/** Pone el audio que se eligió la última vez: el mismo idioma (o, si la pista no dice idioma, el mismo nombre). */
+function applyLastAudio(player: ReturnType<typeof useVideoPlayer>, last: string): void {
+  try {
+    const want = JSON.parse(last) as { lang?: string; label?: string };
+    const list = player.availableAudioTracks;
+    if (list.length < 2) return;
+    const cur = player.audioTrack;
+    const same = (t: { language?: string | null; label?: string | null }) =>
+      (!!want.lang && t.language === want.lang) || (!want.lang && !!want.label && t.label === want.label);
+    if (cur && same(cur)) return;
+    const t = list.find(same);
+    if (t) player.audioTrack = t;
+  } catch {
+    // pistas aún no listas: se intenta de nuevo con el siguiente aviso
+  }
+}
 
 /** Pone los subtítulos que se eligieron la última vez: el mismo idioma (o el mismo nombre de pista), o ninguno. */
 function applyLastSub(player: ReturnType<typeof useVideoPlayer>, last: string): void {

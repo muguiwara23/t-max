@@ -1,0 +1,22 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- "Continuar viendo" en la pantalla de inicio de Android TV (filas del sistema; solo en la TV). -->
+  <uses-permission android:name="com.android.providers.tv.permission.WRITE_EPG_DATA" />
+  <!-- Abrir T-Max al encender la TV (opción apagada por defecto). -->
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+  <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+
+  <!-- Búsqueda por voz: se pregunta a la app de voz del sistema (no se graba nada en T-Max). -->
+  <queries>
+    <intent>
+      <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+    </intent>
+  </queries>
+
+  <application>
+    <receiver android:name="expo.modules.tmaxtv.TmaxBootReceiver" android:exported="true" android:enabled="true">
+      <intent-filter>
+        <action android:name="android.intent.action.BOOT_COMPLETED" />
+      </intent-filter>
+    </receiver>
+  </application>
+</manifest>

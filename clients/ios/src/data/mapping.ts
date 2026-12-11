@@ -123,6 +123,25 @@ export function resolveEpgIds(channels: ChannelRow[], epg: EpgChannel[]): number
   return matched;
 }
 
+/**
+ * Canales sin logo: se usa el que trae la guía (XMLTV <icon>) para el mismo canal. Solo direcciones http(s) normales.
+ * Devuelve cuántos logos se agregaron.
+ */
+export function fillLogosFromEpg(channels: ChannelRow[], epg: EpgChannel[]): number {
+  const icons = new Map<string, string>();
+  for (const e of epg) if (e.icon && /^https?:\/\/[^/]/i.test(e.icon) && !/^https?:\/\/(localhost|127\.)/i.test(e.icon)) icons.set(e.id, e.icon);
+  let n = 0;
+  for (const c of channels) {
+    if (c.logo || !c.epg_id) continue;
+    const icon = icons.get(c.epg_id);
+    if (icon) {
+      c.logo = icon;
+      n++;
+    }
+  }
+  return n;
+}
+
 export function mapProgrammes(sourceId: string, programmes: Programme[], wanted: Set<string>): ProgrammeRow[] {
   const out: ProgrammeRow[] = [];
   for (const p of programmes) {

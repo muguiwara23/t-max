@@ -73,6 +73,8 @@ data class SubStyle(
 
 object TmaxSubs {
   @Volatile var style = SubStyle()
+  /** Retraso de los subtítulos en ms (solo hacia adelante: ExoPlayer no entrega el texto antes de tiempo). */
+  @Volatile var delayMs: Long = 0L
   private val overlays = mutableListOf<WeakReference<SubOverlay>>()
   private val faces = HashMap<String, Typeface>()
 
@@ -219,6 +221,11 @@ object SubPainter {
 @SuppressLint("ViewConstructor")
 class SubOverlay(context: Context, private val pv: PlayerView) : View(context) {
   private var cues: List<Cue> = emptyList()
+  // Retraso: se guardan los cambios de texto con su posición y se muestran `delayMs` después.
+  private class Snap(val pos: Long, val cues: List<Cue>)
+  private val history = ArrayDeque<Snap>()
+  private var lastPos = -1L
+  private var lastRaw: List<Cue> = emptyList()
   private val tick = object : Runnable {
     override fun run() {
       poll()
@@ -251,10 +258,31 @@ class SubOverlay(context: Context, private val pv: PlayerView) : View(context) {
   private fun poll() {
     // Se esconde la capa de ExoPlayer (la nuestra la reemplaza). Se revisa siempre por si alguien la vuelve a mostrar.
     pv.subtitleView?.let { if (it.visibility != INVISIBLE) it.visibility = INVISIBLE }
-    val now = try {
-      pv.player?.currentCues?.cues ?: emptyList()
+    val p = pv.player
+    val raw = try {
+      p?.currentCues?.cues ?: emptyList()
     } catch (_: Exception) {
       emptyList()
+    }
+    val delay = TmaxSubs.delayMs
+    val now: List<Cue> = if (delay <= 0L || p == null) {
+      history.clear()
+      lastPos = -1L
+      lastRaw = raw
+      raw
+    } else {
+      val pos = try { p.currentPosition } catch (_: Exception) { 0L }
+      // Se adelantó o regresó el video: lo guardado ya no sirve.
+      if (lastPos >= 0L && (pos < lastPos - 1500L || pos > lastPos + 5000L)) history.clear()
+      lastPos = pos
+      if (history.isEmpty() || raw != lastRaw) {
+        history.addLast(Snap(pos, ArrayList(raw)))
+        lastRaw = raw
+      }
+      val target = pos - delay
+      while (history.size > 1 && history[1].pos <= target) history.removeFirst()
+      val first = history.firstOrNull()
+      if (first != null && first.pos <= target) first.cues else emptyList()
     }
     if (now != cues) {
       cues = ArrayList(now)

@@ -151,3 +151,22 @@ Ver ADR-0005. Antes de cada commit se revisa que no haya credenciales, dominios 
 - La cookie con la MAC (y el resto de la identidad de la caja) solo se manda al servidor de video si es el **mismo
   host** que el portal (aunque cambie el puerto) y sin bajar de https a http. A cualquier otro servidor solo va el
   User-Agent de la caja: su permiso ya viaja dentro del enlace que dio el portal. Regla tomada de IPTVnator (MIT).
+
+## T-Max TV 1.12: saltar intro, Trakt, pantalla de inicio y voz
+
+- **Saltar intro y créditos (TheIntroDB):** apagado por defecto. Encendido, al abrir una película o un episodio se
+  pide `https://api.theintrodb.org/v4/media` con el número de TMDB del título (y temporada, episodio y duración).
+  TheIntroDB ve eso y la IP de la casa; no se manda nada más ni se usa llave. Aviso en Ajustes → Películas y series.
+- **Trakt:** opcional, desconectado por defecto. T-Max no trae llave (repositorio público): la persona crea su propia
+  app en trakt.tv y pega Client ID/Secret en la TV. Se guardan con los tokens en el almacén seguro del equipo
+  (`expo-secure-store`, clave `tmax.trakt`), nunca en el repositorio, en registros ni en el respaldo. Conectado, se
+  manda a la cuenta de la persona qué película/episodio ve (número de TMDB, temporada/episodio) y su avance
+  (`/scrobble/*`) y lo que marca como visto (`/sync/history`). Desconectar revoca el token.
+- **"Continuar viendo" en la pantalla de inicio:** apagado por defecto. Encendido, los títulos a medias se escriben en
+  la fila Watch Next del sistema (TvProvider de Android, solo en la TV; permiso `WRITE_EPG_DATA`). Cualquiera que use
+  la TV los ve en el inicio; al abrirlos desde ahí, T-Max respeta los bloqueos del control parental. Apagarlo borra
+  lo que T-Max puso.
+- **Abrir al encender:** apagado por defecto; usa `RECEIVE_BOOT_COMPLETED` y necesita "Mostrar sobre otras apps"
+  (`SYSTEM_ALERT_WINDOW`), que da la persona (Ajustes de Android o una vez por adb).
+- **Búsqueda por voz:** la escucha la app de voz del sistema (en Android TV, de Google), que procesa el audio según
+  sus propias reglas; T-Max no graba audio ni pide el permiso de micrófono, solo recibe el texto.

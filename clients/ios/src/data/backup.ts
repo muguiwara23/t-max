@@ -102,8 +102,8 @@ export async function pickBackup(): Promise<BackupFile | null> {
 const COLS: Record<string, string[]> = {
   sources: ['id', 'type', 'name', 'enabled', 'sort', 'config', 'account'],
   settings: ['key', 'value'],
-  user_groups: ['source_id', 'source_group_id', 'hidden', 'manual_sort'],
-  user_channels: ['key', 'favorite', 'fav_sort', 'last_watched', 'hidden', 'manual_sort'],
+  user_groups: ['source_id', 'source_group_id', 'hidden', 'manual_sort', 'custom_name'],
+  user_channels: ['key', 'favorite', 'fav_sort', 'last_watched', 'hidden', 'manual_sort', 'custom_name'],
   user_vod: ['key', 'kind', 'position', 'duration', 'completed', 'favorite', 'updated', 'parent_key', 'title', 'subtitle', 'poster', 'extra'],
   reminders: ['id', 'channel_key', 'channel_name', 'source_id', 'title', 'description', 'start', 'end', 'created'],
   recordings: ['id', 'channel_key', 'channel_name', 'source_id', 'title', 'start', 'end', 'kind', 'status', 'created'],

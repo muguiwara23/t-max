@@ -4,7 +4,7 @@
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { clearLog, readLog, type DiagEvent } from '@shared/data/diag';
+import { clearLog, loadTimes, readLog, type DiagEvent } from '@shared/data/diag';
 import { getSecrets, listSources, type Source } from '@shared/data/sources';
 import { colors, radius } from '@shared/theme';
 import { T } from '@shared/ui/kit';
@@ -96,6 +96,11 @@ export default function TvDiag() {
         </T>
       ))}
 
+      <T kind="label" weight="bold" color={colors.textSecondary} style={{ marginTop: 6 }}>TIEMPOS DE CARGA (desde que se abrió la app)</T>
+      {loadTimes().length === 0 ? <T kind="caption" color={colors.textSecondary}>Abre TV en vivo y vuelve aquí.</T> : null}
+      {loadTimes().slice(-12).map((t, i) => (
+        <T key={`t${i}`} kind="caption" color={colors.textSecondary}>{t}</T>
+      ))}
       <T kind="label" weight="bold" color={colors.textSecondary} style={{ marginTop: 6 }}>ESTA TV</T>
       {storages().map((d) => (
         <T key={d.path} kind="caption" color={colors.textSecondary}>{d.removable ? 'Memoria USB' : 'Memoria de la TV'}: {gb(d.free)} libres de {gb(d.total)}</T>

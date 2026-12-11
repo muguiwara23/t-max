@@ -50,3 +50,17 @@ export function logAsText(list: DiagEvent[]): string {
     .map((e) => `${new Date(e.at).toLocaleString('es-MX')} [${e.kind}]${e.source ? ` ${e.source}` : ''}${e.channel ? ` · ${e.channel}` : ''} — ${e.msg}`)
     .join('\n');
 }
+
+// ---------- tiempos de carga (solo en memoria, para Diagnóstico) ----------
+const T0 = Date.now();
+const times: string[] = [];
+
+/** Anota cuánto tardó un paso desde que abrió la app (p. ej. "grupos: listos"). Solo se guarda en memoria. */
+export function markTime(label: string): void {
+  times.push(`${((Date.now() - T0) / 1000).toFixed(2)} s · ${label}`);
+  if (times.length > 40) times.shift();
+}
+
+export function loadTimes(): string[] {
+  return [...times];
+}

@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { getSetting, setSetting } from '@shared/data/db';
+import { SKIP_LABEL, getSkipMode, setSkipMode, type SkipMode } from '@shared/data/introdb';
+import { setTraktApp, traktDisconnect, traktPollConnect, traktStartConnect, traktStatus, type DeviceCode, type TraktStatus } from '@shared/data/trakt';
 import { META_LABEL, getMetaPrefs, setMetaPrefs, testAddon, testTmdbKey, type MetaPrefs, type MetaSource } from '@shared/data/meta';
 import { colors, font, radius } from '@shared/theme';
 import { T } from '@shared/ui/kit';
@@ -107,6 +109,10 @@ export default function TvVodSettings({ onChanged }: { onChanged: () => void }) 
         {msg ? <T kind="label" weight="bold" color={colors.accent}>{msg}</T> : null}
       </View>
 
+      <SkipCard />
+
+      <TraktCard />
+
       <TvSubSettings />
     </>
   );
@@ -120,3 +126,132 @@ const styles = StyleSheet.create({
   optFocus: { backgroundColor: colors.accent },
   input: { width: 420, height: 42, borderRadius: radius.md, backgroundColor: colors.raised, color: colors.text, paddingHorizontal: 12, fontFamily: font.medium, fontSize: 14 },
 });
+
+/** Saltar intro, resumen y créditos con TheIntroDB. Apagado por defecto: encendido, manda qué título ves. */
+function SkipCard() {
+  const [m, setM] = useState<SkipMode | null>(null);
+  useEffect(() => {
+    void getSkipMode().then(setM);
+  }, []);
+  if (!m) return null;
+  const pick = (v: SkipMode) => {
+    setM(v);
+    void setSkipMode(v);
+  };
+  return (
+    <View style={styles.card}>
+      <T kind="title" weight="bold">Saltar intro y créditos</T>
+      <T kind="caption" color={colors.textSecondary}>
+        Usa TheIntroDB, una base de datos gratuita que arma la comunidad. Encendido, al abrir una película o un episodio la TV
+        le pide a theintrodb.org dónde empieza y termina la intro: para eso le manda el número de TMDB del título (y la
+        temporada y el episodio). TheIntroDB ve eso y la IP de tu casa. Solo funciona con títulos que traen su número de TMDB.
+      </T>
+      <View style={styles.row}>
+        {(['off', 'button', 'auto'] as const).map((v) => <Opt key={v} label={SKIP_LABEL[v]} on={m === v} onPress={() => pick(v)} />)}
+      </View>
+      <T kind="caption" color={colors.textTertiary}>Botón: aparece «Saltar intro · OK» y tú decides. Saltar solo: lo hace sin preguntar, una vez por parte.</T>
+    </View>
+  );
+}
+
+/**
+ * Trakt (opcional): marca en TU cuenta de Trakt lo que ves y tu avance. T-Max no trae llave (el repositorio es
+ * público): se usa la de tu propia app de Trakt, que se crea gratis.
+ */
+function TraktCard() {
+  const [st, setSt] = useState<TraktStatus | null>(null);
+  const [id, setId] = useState('');
+  const [secret, setSecret] = useState('');
+  const [code, setCode] = useState<DeviceCode | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const reload = () => void traktStatus().then(setSt);
+  useEffect(reload, []);
+  // Mientras se muestra el código, se pregunta a Trakt si ya se autorizó.
+  useEffect(() => {
+    if (!code) return;
+    let alive = true;
+    let wait = code.interval * 1000;
+    const until = Date.now() + code.expiresIn * 1000;
+    const tick = async () => {
+      if (!alive) return;
+      if (Date.now() > until) {
+        setCode(null);
+        setMsg('El código venció. Vuelve a tocar «Conectar».');
+        return;
+      }
+      const r = await traktPollConnect(code);
+      if (!alive) return;
+      if (r === 'ok') {
+        setCode(null);
+        setMsg('¡Conectado!');
+        reload();
+        return;
+      }
+      if (r === 'fail') {
+        setCode(null);
+        setMsg('Trakt no autorizó la conexión. Vuelve a intentarlo.');
+        return;
+      }
+      if (r === 'slow') wait += 2000;
+      setTimeout(() => void tick(), wait);
+    };
+    const t = setTimeout(() => void tick(), wait);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [code]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!st) return null;
+  return (
+    <View style={styles.card}>
+      <T kind="title" weight="bold">Trakt (opcional)</T>
+      <T kind="caption" color={colors.textSecondary}>
+        Conectado, T-Max avisa a tu cuenta de Trakt qué película o episodio ves (por su número de TMDB) y hasta dónde
+        llegaste; al terminar lo marca como visto. Solo se manda a tu cuenta. Apagado mientras no lo conectes.
+      </T>
+      {st.connected ? (
+        <>
+          <T kind="label" weight="bold" color={colors.accent}>Conectado{st.user ? ` como ${st.user}` : ''}</T>
+          <View style={styles.row}>
+            <Opt label="Desconectar" onPress={() => void traktDisconnect().then(() => { setMsg('Desconectado.'); reload(); })} />
+          </View>
+        </>
+      ) : code ? (
+        <>
+          <T kind="body">En el celular o la compu entra a <T kind="body" weight="bold">{code.url}</T> y escribe:</T>
+          <T kind="display" weight="bold" color={colors.accent}>{code.userCode}</T>
+          <T kind="caption" color={colors.textSecondary}>Esperando a que lo autorices…</T>
+          <View style={styles.row}>
+            <Opt label="Cancelar" onPress={() => setCode(null)} />
+          </View>
+        </>
+      ) : (
+        <>
+          <T kind="caption" color={colors.textSecondary}>
+            1) En trakt.tv → Settings → Your API Apps → New Application (Redirect uri: urn:ietf:wg:oauth:2.0:oob).
+            2) Pega aquí su Client ID y Client Secret (desde la página del celular, «Escribir texto»). 3) Conectar.
+          </T>
+          <View style={styles.row}>
+            <TextInput value={id} onChangeText={setId} placeholder={st.hasApp ? 'Client ID (ya guardado)' : 'Client ID'} placeholderTextColor={colors.textTertiary} autoCapitalize="none" autoCorrect={false} style={styles.input} />
+          </View>
+          <View style={styles.row}>
+            <TextInput value={secret} onChangeText={setSecret} placeholder={st.hasApp ? 'Client Secret (ya guardado)' : 'Client Secret'} placeholderTextColor={colors.textTertiary} autoCapitalize="none" autoCorrect={false} secureTextEntry style={styles.input} />
+          </View>
+          <View style={styles.row}>
+            <Opt label="Conectar" onPress={() => void (async () => {
+              try {
+                setMsg('Pidiendo el código a Trakt…');
+                if (id.trim() && secret.trim()) await setTraktApp(id, secret);
+                setCode(await traktStartConnect());
+                setMsg(null);
+              } catch (e) {
+                setMsg(e instanceof Error ? e.message : String(e));
+              }
+            })()} />
+          </View>
+        </>
+      )}
+      {msg ? <T kind="label" weight="bold" color={colors.accent}>{msg}</T> : null}
+    </View>
+  );
+}

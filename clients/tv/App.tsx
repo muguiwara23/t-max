@@ -10,6 +10,7 @@ import { getDb } from '@shared/data/db';
 import { colors } from '@shared/theme';
 
 import { TmaxTv } from './modules/tmax-tv';
+import { userVodFor, type UserVod } from '@shared/data/vod';
 import { applyBackup, buildBackup } from './src/backup';
 import { addRemoteToken, handlePhoneForm, makePin, startPhoneServer } from './src/phone';
 import { applySubStyle, fontLabel, subFontArrived } from './src/subStyle';
@@ -106,6 +107,26 @@ export default function App() {
   const [picking, setPicking] = useState(false);
   const [pinAsk, setPinAsk] = useState<{ title: string; hint?: string; check: (pin: string) => boolean | Promise<boolean>; then: () => void } | null>(null);
   const [sleepWarn, setSleepWarn] = useState(false);
+  // Título elegido en "Continuar viendo" de la pantalla de inicio de la TV (se abre en Películas o Series).
+  const [contKey, setContKey] = useState<string | null>(null);
+  const openLaunchCont = async (key: string) => {
+    const u = (await userVodFor([key]).catch(() => new Map<string, UserVod>())).get(key);
+    if (!u) return;
+    const s = u.kind === 'movie' ? 'movies' : 'series';
+    section.current = s;
+    setScreen(s);
+    setContKey(key);
+  };
+  useEffect(() => {
+    const sub = TmaxTv?.addListener?.('onCont', (e) => void openLaunchCont(e.key));
+    return () => sub?.remove();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    // Ya con perfil elegido (y su PIN, si tiene): si T-Max se abrió desde la fila del launcher, a ese título.
+    if (!profile || picking) return;
+    const k = TmaxTv?.takeLaunchCont?.();
+    if (k) void openLaunchCont(k);
+  }, [profile?.id, picking]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const t = setTimeout(() => setFontsTimeout(true), 8000);
@@ -483,7 +504,8 @@ export default function App() {
       )}
       {!blocked && (screen === 'movies' || screen === 'series') && (
         <Boundary step={screen === 'movies' ? 'Películas' : 'Series'}>
-          <TvVod key={`${screen}-${profile.id}`} kind={screen === 'movies' ? 'movie' : 'series'} nav={nav} extVersion={dataVersion} />
+          <TvVod key={`${screen}-${profile.id}`} kind={screen === 'movies' ? 'movie' : 'series'} nav={nav} extVersion={dataVersion}
+            contKey={contKey} onContDone={() => setContKey(null)} />
         </Boundary>
       )}
       {!blocked && screen === 'recordings' && (

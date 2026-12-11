@@ -19,6 +19,9 @@ import java.util.concurrent.TimeUnit
 import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
+import android.content.Intent
+import android.speech.RecognizerIntent
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.ByteArrayOutputStream
@@ -112,6 +115,8 @@ object TmaxKeys {
 }
 
 class TmaxTvModule : Module() {
+  private var voicePromise: Promise? = null
+  private val VOICE_REQ = 7311
   @Volatile private var server: ServerSocket? = null
   @Volatile private var page: String = ""
   @Volatile private var pin: String = ""
@@ -129,9 +134,90 @@ class TmaxTvModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("TmaxTv")
-    Events("onKey", "onPhoneForm")
+    Events("onKey", "onPhoneForm", "onCont")
 
-    OnCreate { TmaxKeys.module = this@TmaxTvModule }
+    OnCreate {
+      TmaxKeys.module = this@TmaxTvModule
+      // "Abrir al encender": mientras T-Max esté vivo, también al despertar la pantalla.
+      appContext.reactContext?.applicationContext?.let { TmaxBoot.watchScreen(it) }
+    }
+
+    // ---- Pantalla de inicio de Android TV (1.12.0 o más nuevo; ver TmaxHome.kt) ----
+    Function("watchNextUpsert") { json: String ->
+      val ctx = appContext.reactContext ?: return@Function false
+      TmaxWatchNext.upsert(ctx, json)
+    }
+    Function("watchNextRemove") { id: String ->
+      val ctx = appContext.reactContext ?: return@Function false
+      TmaxWatchNext.remove(ctx, id)
+    }
+    Function("watchNextClear") {
+      val ctx = appContext.reactContext ?: return@Function false
+      TmaxWatchNext.clear(ctx)
+    }
+    /** Título que se eligió en "Continuar viendo" del launcher al abrir T-Max (una sola vez). */
+    Function("takeLaunchCont") {
+      val act = appContext.currentActivity ?: return@Function null
+      val k = act.intent?.getStringExtra(TmaxWatchNext.EXTRA_CONT)
+      if (k != null) act.intent?.removeExtra(TmaxWatchNext.EXTRA_CONT)
+      k
+    }
+    // Con T-Max ya abierto, elegir un título en el launcher llega aquí.
+    OnNewIntent { intent ->
+      val k = intent.getStringExtra(TmaxWatchNext.EXTRA_CONT)
+      if (k != null) {
+        intent.removeExtra(TmaxWatchNext.EXTRA_CONT)
+        sendEvent("onCont", mapOf("key" to k))
+      }
+    }
+
+    Function("setBootLaunch") { on: Boolean ->
+      val ctx = appContext.reactContext ?: return@Function false
+      TmaxBoot.setEnabled(ctx, on)
+      true
+    }
+    Function("bootLaunchAllowed") {
+      val ctx = appContext.reactContext ?: return@Function false
+      TmaxBoot.allowed(ctx)
+    }
+    Function("openOverlaySettings") {
+      val ctx = appContext.reactContext ?: return@Function false
+      TmaxBoot.openOverlaySettings(ctx)
+    }
+
+    // ---- Búsqueda por voz: la app de voz del sistema escucha y devuelve el texto (1.12.0 o más nuevo) ----
+    AsyncFunction("voiceSearch") { prompt: String, promise: Promise ->
+      val act = appContext.currentActivity
+      if (act == null) {
+        promise.resolve(null)
+        return@AsyncFunction
+      }
+      val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "es-MX")
+        putExtra(RecognizerIntent.EXTRA_PROMPT, prompt)
+        putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+      }
+      if (i.resolveActivity(act.packageManager) == null) {
+        promise.reject("NO_VOICE", "Esta TV no tiene una app de voz disponible", null)
+        return@AsyncFunction
+      }
+      voicePromise?.resolve(null)
+      voicePromise = promise
+      try {
+        act.startActivityForResult(i, VOICE_REQ)
+      } catch (e: Exception) {
+        voicePromise = null
+        promise.reject("NO_VOICE", e.message ?: "No se pudo abrir la voz", e)
+      }
+    }.runOnQueue(expo.modules.kotlin.functions.Queues.MAIN)
+    OnActivityResult { _, payload ->
+      if (payload.requestCode != VOICE_REQ) return@OnActivityResult
+      val p = voicePromise ?: return@OnActivityResult
+      voicePromise = null
+      val text = payload.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+      p.resolve(text)
+    }
     OnDestroy {
       TmaxKeys.module = null
       stopServer()
@@ -247,6 +333,9 @@ class TmaxTvModule : Module() {
 
     // ---- Subtítulos con estilo propio (1.10.0 o más nuevo; ver TmaxSubs.kt) ----
     Function("setSubStyle") { json: String -> TmaxSubs.applyStyle(SubStyle.parse(json)) }
+
+    /** Retraso de los subtítulos en ms (0 a 10 000; solo hacia adelante). 1.12.0 o más nuevo. */
+    Function("setSubDelay") { ms: Double -> TmaxSubs.delayMs = ms.toLong().coerceIn(0L, 10000L) }
 
     /** Pone la capa de subtítulos de T-Max sobre los reproductores que haya en pantalla. */
     Function("subsAttach") {

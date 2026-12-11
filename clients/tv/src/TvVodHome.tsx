@@ -22,6 +22,7 @@ import Poster, { TONES } from '@shared/ui/Poster';
 import { vodHiddenSources } from './listPrefs';
 import { visibleVod } from './parental';
 import { makeHold, setCapture, useRemote } from './remote';
+import { forgetWatchNext } from './homeScreen';
 import { FocusTrap } from './ui';
 import { TV } from './tvTheme';
 
@@ -169,6 +170,7 @@ export default function TvVodHome({ kind, version, onOpen, onPlay, onCont, onFoc
   };
   const removeCont = async (u: UserVod) => {
     await (kind === 'movie' ? forgetProgress([u.key]) : forgetSeriesProgress(u.parent_key ?? u.key)).catch(() => {});
+    forgetWatchNext([u.key]); // también de la pantalla de inicio de la TV
     setContV((v) => v + 1);
   };
   useRemote((e) => {

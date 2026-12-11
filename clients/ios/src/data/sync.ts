@@ -15,7 +15,7 @@ import {
 import { fetchHttp } from '../platform/http';
 import { replaceSourceContent, replaceVodContent } from './db';
 import { logEvent } from './diag';
-import { mapM3u, mapProgrammes, mapProviderLive, resolveEpgIds, type ChannelRow } from './mapping';
+import { fillLogosFromEpg, mapM3u, mapProgrammes, mapProviderLive, resolveEpgIds, type ChannelRow } from './mapping';
 import { getSecrets, recordRefresh, sourceSettings, type Source } from './sources';
 import { mapM3uVod, mapVod } from './vod-mapping';
 import { stalkerFor } from './stalker-session';
@@ -167,6 +167,8 @@ export async function refreshSource(source: Source, progress: Progress = () => {
       try {
         const epg = await loadEpg(epgUrl, progress, { ua: own.userAgent, offsetHours: own.epgOffsetHours });
         epgChannels = resolveEpgIds(channels, epg.channels);
+        // Logos de la guía para los canales que la lista manda sin logo.
+        fillLogosFromEpg(channels, epg.channels);
         const wanted = new Set(channels.map((c) => c.epg_id).filter((x): x is string => !!x));
         programmes = mapProgrammes(source.id, epg.programmes, wanted);
       } catch (e) {
