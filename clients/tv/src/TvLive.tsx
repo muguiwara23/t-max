@@ -390,8 +390,12 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
         const sorted = ordered(group.id, chs);
         setChannels(sorted);
         // Otro grupo: se limpia la guía. Misma lista actualizada en segundo plano: se conserva lo que se ve.
+        const switched = progsFor.current !== null && progsFor.current !== group.id;
         if (progsFor.current !== group.id) setProgs(new Map());
         progsFor.current = group.id;
+        // Otro grupo: la lista empieza arriba. Si se quedaba donde iba el grupo anterior (p. ej. hasta abajo), su
+        // primer canal no estaba dibujado y → desde los grupos no tenía a dónde entrar (solo OK funcionaba).
+        if (switched) setTimeout(() => grid.current?.scrollToOffset({ offset: 0, animated: false }), 0);
         // Se pidió entrar a este grupo (OK o →) antes de que llegaran sus canales: ahora sí, al primero.
         if (pendingEnter.current === group.id) {
           pendingEnter.current = null;

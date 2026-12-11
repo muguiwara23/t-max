@@ -7,6 +7,11 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (1.12.2)
+
+- Guía: al pasar a otro grupo, la lista de canales vuelve arriba. Antes conservaba el desplazamiento del grupo
+  anterior; si se había bajado hasta el fondo, el primer canal (destino de →) no estaba dibujado y → no entraba.
+
 ## Estado (1.12.1)
 
 - Pantalla completa: logo del canal en la lista de canales (←) y en la información de abajo (OK / al cambiar).
