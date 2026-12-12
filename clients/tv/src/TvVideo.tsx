@@ -25,6 +25,8 @@ export interface TvVideoStatus {
   info?: string;
   /** Último error de ExoPlayer en este canal (para diagnosticar, p. ej. canales HEVC). */
   exoError?: string;
+  /** Insignias de calidad cuando llegan después (mpv). */
+  badges?: string[];
 }
 
 export interface Track { id: string; label: string; selected: boolean }
@@ -116,21 +118,45 @@ const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, eng
   const mpvMedia = useRef<{ badges: string[]; info: string } | null>(null);
   const readMpvMedia = (format: string) => {
     mpvMedia.current = null;
-    const ask = async () => {
+    const mySeq = seq.current;
+    let tries = 0;
+    const ask = async (): Promise<void> => {
+      if (seq.current !== mySeq) return; // ya es otro canal
+      tries++;
+      let w = 0, h = 0, fps = 0, codec = '', audio = '', kbps = 0, hdr = false, hdrFmt = '';
+      // 1) Lo que mpv sabe del video que está mostrando.
       const m = await mpv.current?.media().catch(() => null);
-      if (!m || !m.height) return false;
-      const fps = m.fps > 1 ? Math.round(m.fps) : 0;
-      const kbps = m.videoBitrate > 0 ? Math.round(m.videoBitrate / 1000) : 0;
+      if (m && m.height > 0) {
+        w = m.width; h = m.height; fps = m.fps; codec = m.videoCodec; audio = m.audioCodec;
+        kbps = m.videoBitrate > 0 ? Math.round(m.videoBitrate / 1000) : 0;
+        hdr = !!m.isHdr; hdrFmt = m.hdrFormat ?? '';
+      } else {
+        // 2) Si todavía no, lo que dice la pista de video del archivo.
+        const t = await mpv.current?.tracks().catch(() => null);
+        const v = t?.find((x) => x.type === 'video' && x.selected) ?? t?.find((x) => x.type === 'video');
+        if (v?.height) {
+          w = v.width ?? 0; h = v.height; fps = v.fps ?? 0; codec = v.codec;
+          audio = t?.find((x) => x.type === 'audio' && x.selected)?.codec ?? '';
+        }
+      }
+      if (seq.current !== mySeq) return;
+      if (!h) {
+        if (tries < 6) setTimeout(() => void ask(), 1500);
+        else logEvent({ kind: 'info', msg: `mpv no informó la resolución (media: ${m ? JSON.stringify({ w: m.width, h: m.height, c: m.videoCodec }) : 'sin respuesta'})` });
+        return;
+      }
+      const f = fps > 1 ? Math.round(fps) : 0;
       mpvMedia.current = {
-        badges: badgesFrom({ width: m.width, height: m.height, fps: m.fps, codec: m.videoCodec, hdr: m.isHdr }),
-        info: ['mpv' + (tolerant ? ' tolerante' : ''), format.toUpperCase(), (m.videoCodec || '').toUpperCase(), `${m.width}×${m.height}`,
-          fps ? `${fps} fps` : '', m.audioCodec ? m.audioCodec.toUpperCase() : '', kbps ? `${(kbps / 1000).toFixed(1)} Mbps` : '',
-          m.isHdr ? `HDR ${m.hdrFormat || ''}`.trim() : ''].filter(Boolean).join(' · '),
+        badges: badgesFrom({ width: w, height: h, fps, codec, hdr }),
+        info: ['mpv' + (tolerant ? ' tolerante' : ''), format.toUpperCase(), codec.toUpperCase(), `${w}×${h}`,
+          f ? `${f} fps` : '', audio ? audio.toUpperCase() : '', kbps ? `${(kbps / 1000).toFixed(1)} Mbps` : '',
+          hdr ? `HDR ${hdrFmt}`.trim() : ''].filter(Boolean).join(' · '),
       };
-      return true;
+      // Se avisa a la pantalla: las insignias salen aunque la información ya estuviera a la vista.
+      statusRef.current?.({ engine: 'mpv', state: 'playing', info: mpvMedia.current.info, badges: mpvMedia.current.badges });
     };
-    // mpv tarda un momento en conocer el video: se pregunta a los 0.8 s y otra vez a los 3 s.
-    setTimeout(() => void ask().then((ok) => { if (!ok) setTimeout(() => void ask(), 2200); }), 800);
+    // mpv tarda un momento en conocer el video: se pregunta a los 0.8 s y luego cada 1.5 s (hasta 6 veces).
+    setTimeout(() => void ask(), 800);
   };
   const statusRef = useRef(onStatus);
   statusRef.current = onStatus;

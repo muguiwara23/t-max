@@ -1441,6 +1441,11 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
             onStatus={(s) => {
               setStatus(s);
               if (s.exoError) setExoErr(s.exoError);
+              // mpv: la calidad llega un momento después de arrancar.
+              if (s.badges) {
+                setBadges(s.badges);
+                if (s.info) setTech(s.info);
+              }
               // Automático: si este canal solo abrió con mpv, se recuerda para abrirlo directo la próxima vez.
               if (s.engine === 'mpv' && s.state === 'playing' && prefs.engine === 'auto' && !chanPref(channel.key).engine) void learnEngine(channel.key, 'mpv');
               if (ts && s.state === 'error') {
