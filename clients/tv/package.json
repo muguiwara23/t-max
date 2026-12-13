@@ -1,6 +1,6 @@
 {
   "name": "t-max-tv",
-  "version": "1.12.4",
+  "version": "1.12.5",
   "private": true,
   "license": "GPL-3.0-only",
   "main": "index.ts",
@@ -28,6 +28,7 @@
     "expo-sqlite": "~57.0.5",
     "expo-status-bar": "~57.0.1",
     "expo-video": "^57.0.5",
+    "qrcode-generator": "2.0.4",
     "react": "19.2.3",
     "react-native": "npm:react-native-tvos@0.86.3-0",
     "react-native-safe-area-context": "~5.7.0",

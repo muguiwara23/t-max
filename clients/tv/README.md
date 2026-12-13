@@ -7,6 +7,11 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (1.12.5)
+
+- Trakt: al conectar, código QR (qrcode-generator, MIT) que abre `trakt.tv/activate?code=…` en el celular, junto al
+  código de 8 dígitos. Si Trakt no rellena el código desde la dirección, se escribe a mano como antes.
+
 ## Estado (1.12.4)
 
 - mpv: la calidad ya no depende del aviso de arranque (`onStarted`). Al usar mpv en un canal, un efecto pregunta

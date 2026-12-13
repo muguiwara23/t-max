@@ -6,6 +6,7 @@ import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { getSetting, setSetting } from '@shared/data/db';
 import { SKIP_LABEL, getSkipMode, setSkipMode, type SkipMode } from '@shared/data/introdb';
 import { setTraktApp, traktDisconnect, traktPollConnect, traktStartConnect, traktStatus, type DeviceCode, type TraktStatus } from '@shared/data/trakt';
+import QrCode from './QrCode';
 import { META_LABEL, getMetaPrefs, setMetaPrefs, testAddon, testTmdbKey, type MetaPrefs, type MetaSource } from '@shared/data/meta';
 import { colors, font, radius } from '@shared/theme';
 import { T } from '@shared/ui/kit';
@@ -218,9 +219,15 @@ function TraktCard() {
         </>
       ) : code ? (
         <>
-          <T kind="body">En el celular o la compu entra a <T kind="body" weight="bold">{code.url}</T> y escribe:</T>
-          <T kind="display" weight="bold" color={colors.accent}>{code.userCode}</T>
-          <T kind="caption" color={colors.textSecondary}>Esperando a que lo autorices…</T>
+          <View style={{ flexDirection: 'row', gap: 24, alignItems: 'center' }}>
+            {/* El QR abre la página de activación de Trakt (con el código, por si Trakt lo rellena solo). */}
+            <QrCode value={`${code.url}?code=${encodeURIComponent(code.userCode)}`} size={170} />
+            <View style={{ flex: 1, gap: 6 }}>
+              <T kind="body">Escanea el código con la cámara del celular, o entra a <T kind="body" weight="bold">{code.url}</T>, y escribe:</T>
+              <T kind="display" weight="bold" color={colors.accent}>{code.userCode}</T>
+              <T kind="caption" color={colors.textSecondary}>Esperando a que lo autorices…</T>
+            </View>
+          </View>
           <View style={styles.row}>
             <Opt label="Cancelar" onPress={() => setCode(null)} />
           </View>

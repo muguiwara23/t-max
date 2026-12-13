@@ -85,3 +85,11 @@ specific language governing permissions and limitations under the License.
 - **Para qué:** letra de los subtítulos en T-Max TV (elegible en Ajustes → Películas y series → Subtítulos).
 - **Dónde:** `clients/tv/modules/tmax-tv/android/src/main/assets/fonts/` (`NotoSans-Medium.ttf`, `NotoSans-SemiBold.ttf`),
   con la licencia completa en `OFL.txt` junto a ellas. Sin cambios en las fuentes.
+
+## qrcode-generator (QR Code Generator for JavaScript) — MIT
+
+- **Origen:** paquete npm `qrcode-generator` 2.0.4, de github.com/kazuhikoarase/qrcode-generator.
+  "Copyright (c) 2009 Kazuhiko Arase" — licencia MIT (declarada en el paquete y en la cabecera de `dist/qrcode.js`;
+  verificada el 2026-12-13). "QR Code" es marca registrada de DENSO WAVE INCORPORATED.
+- **Para qué:** el código QR de la pantalla para conectar Trakt en T-Max TV (abre la página de activación).
+- **Dónde:** dependencia de `clients/tv` (sin cambios); se dibuja con react-native-svg en `clients/tv/src/QrCode.tsx`.
