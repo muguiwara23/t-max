@@ -116,48 +116,7 @@ const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, eng
   const mpvPaused = useRef(false);
   // Con mpv, la calidad se pregunta (asíncrono) al arrancar y se guarda aquí para las insignias y la info.
   const mpvMedia = useRef<{ badges: string[]; info: string } | null>(null);
-  const readMpvMedia = (format: string) => {
-    mpvMedia.current = null;
-    const mySeq = seq.current;
-    let tries = 0;
-    const ask = async (): Promise<void> => {
-      if (seq.current !== mySeq) return; // ya es otro canal
-      tries++;
-      let w = 0, h = 0, fps = 0, codec = '', audio = '', kbps = 0, hdr = false, hdrFmt = '';
-      // 1) Lo que mpv sabe del video que está mostrando.
-      const m = await mpv.current?.media().catch(() => null);
-      if (m && m.height > 0) {
-        w = m.width; h = m.height; fps = m.fps; codec = m.videoCodec; audio = m.audioCodec;
-        kbps = m.videoBitrate > 0 ? Math.round(m.videoBitrate / 1000) : 0;
-        hdr = !!m.isHdr; hdrFmt = m.hdrFormat ?? '';
-      } else {
-        // 2) Si todavía no, lo que dice la pista de video del archivo.
-        const t = await mpv.current?.tracks().catch(() => null);
-        const v = t?.find((x) => x.type === 'video' && x.selected) ?? t?.find((x) => x.type === 'video');
-        if (v?.height) {
-          w = v.width ?? 0; h = v.height; fps = v.fps ?? 0; codec = v.codec;
-          audio = t?.find((x) => x.type === 'audio' && x.selected)?.codec ?? '';
-        }
-      }
-      if (seq.current !== mySeq) return;
-      if (!h) {
-        if (tries < 6) setTimeout(() => void ask(), 1500);
-        else logEvent({ kind: 'info', msg: `mpv no informó la resolución (media: ${m ? JSON.stringify({ w: m.width, h: m.height, c: m.videoCodec }) : 'sin respuesta'})` });
-        return;
-      }
-      const f = fps > 1 ? Math.round(fps) : 0;
-      mpvMedia.current = {
-        badges: badgesFrom({ width: w, height: h, fps, codec, hdr }),
-        info: ['mpv' + (tolerant ? ' tolerante' : ''), format.toUpperCase(), codec.toUpperCase(), `${w}×${h}`,
-          f ? `${f} fps` : '', audio ? audio.toUpperCase() : '', kbps ? `${(kbps / 1000).toFixed(1)} Mbps` : '',
-          hdr ? `HDR ${hdrFmt}`.trim() : ''].filter(Boolean).join(' · '),
-      };
-      // Se avisa a la pantalla: las insignias salen aunque la información ya estuviera a la vista.
-      statusRef.current?.({ engine: 'mpv', state: 'playing', info: mpvMedia.current.info, badges: mpvMedia.current.badges });
-    };
-    // mpv tarda un momento en conocer el video: se pregunta a los 0.8 s y luego cada 1.5 s (hasta 6 veces).
-    setTimeout(() => void ask(), 800);
-  };
+  const mpvFormat = useRef('');
   const statusRef = useRef(onStatus);
   statusRef.current = onStatus;
 
@@ -310,6 +269,72 @@ const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, eng
     };
   }, [active, channel.key, override?.url]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // ---- mpv: calidad del video (insignias y línea técnica) ----
+  // No depende del aviso "ya reproduce" de mpv: al usar mpv en un canal se le pregunta cada 1.5 s (hasta 10 veces)
+  // qué video muestra; si no lo sabe, se toma de la pista de video. Lo que pase queda en Diagnóstico.
+  useEffect(() => {
+    if (active !== 'mpv') return;
+    mpvMedia.current = null;
+    let alive = true;
+    let tries = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let lastSeen = '';
+    const tick = async () => {
+      if (!alive) return;
+      tries++;
+      let w = 0, h = 0, fps = 0, codec = '', audio = '', kbps = 0, hdr = false, hdrFmt = '';
+      let how = '';
+      try {
+        const m = await mpv.current?.media();
+        lastSeen = m ? `media ${m.width}x${m.height} ${m.videoCodec || '?'}` : 'media vacía';
+        if (m && m.height > 0) {
+          w = m.width; h = m.height; fps = m.fps; codec = m.videoCodec; audio = m.audioCodec;
+          kbps = m.videoBitrate > 0 ? Math.round(m.videoBitrate / 1000) : 0;
+          hdr = !!m.isHdr; hdrFmt = m.hdrFormat ?? '';
+          how = 'media';
+        }
+      } catch (e) {
+        lastSeen = `media error: ${e instanceof Error ? e.message : String(e)}`;
+      }
+      if (!h) {
+        try {
+          const t = await mpv.current?.tracks();
+          const v = t?.find((x) => x.type === 'video' && x.selected) ?? t?.find((x) => x.type === 'video');
+          lastSeen += ` · pista ${v ? `${v.width ?? 0}x${v.height ?? 0} ${v.codec}` : 'sin video'}`;
+          if (v?.height) {
+            w = v.width ?? 0; h = v.height; fps = v.fps ?? 0; codec = v.codec;
+            audio = t?.find((x) => x.type === 'audio' && x.selected)?.codec ?? '';
+            how = 'pista';
+          }
+        } catch (e) {
+          lastSeen += ` · pista error: ${e instanceof Error ? e.message : String(e)}`;
+        }
+      }
+      if (!alive) return;
+      if (!h) {
+        if (tries < 10) timer = setTimeout(() => void tick(), 1500);
+        else logEvent({ kind: 'info', channel: channel.name, msg: `mpv no informó la calidad (${lastSeen})` });
+        return;
+      }
+      const f = fps > 1 ? Math.round(fps) : 0;
+      const fmt = mpvFormat.current;
+      mpvMedia.current = {
+        badges: badgesFrom({ width: w, height: h, fps, codec, hdr }),
+        info: ['mpv' + (tolerant ? ' tolerante' : ''), fmt.toUpperCase(), codec.toUpperCase(), `${w}×${h}`,
+          f ? `${f} fps` : '', audio ? audio.toUpperCase() : '', kbps ? `${(kbps / 1000).toFixed(1)} Mbps` : '',
+          hdr ? `HDR ${hdrFmt}`.trim() : ''].filter(Boolean).join(' · '),
+      };
+      logEvent({ kind: 'info', channel: channel.name, msg: `mpv calidad (${how}, intento ${tries}): ${mpvMedia.current.badges.join(' ') || 'sin insignias'}` });
+      // Se avisa a la pantalla: las insignias salen aunque la información ya estuviera a la vista.
+      statusRef.current?.({ engine: 'mpv', state: 'playing', info: mpvMedia.current.info, badges: mpvMedia.current.badges });
+    };
+    timer = setTimeout(() => void tick(), 1000);
+    return () => {
+      alive = false;
+      if (timer) clearTimeout(timer);
+    };
+  }, [active, channel.key, override?.url]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // ---- mpv: aplicar el buffer elegido ----
   useEffect(() => {
     if (active !== 'mpv') return;
@@ -377,11 +402,11 @@ const TvVideo = forwardRef<TvVideoHandle, Props>(function TvVideo({ channel, eng
           bare
           muted={muted}
           style={StyleSheet.absoluteFill}
-          onState={(s) => (mpvPaused.current = s === 'paused', statusRef.current?.({ engine: 'mpv', state: s === 'playing' ? 'playing' : s === 'paused' ? 'paused' : 'loading', info: 'mpv' }))}
+          onState={(s) => (mpvPaused.current = s === 'paused', statusRef.current?.({ engine: 'mpv', state: s === 'playing' ? 'playing' : s === 'paused' ? 'paused' : 'loading', info: mpvMedia.current?.info ?? 'mpv', badges: mpvMedia.current?.badges }))}
           // Modo tolerante (Ajustes → Reproducción): se pone antes de abrir cada canal; apagado, se quita.
           extraMpv={mpvTolerant(tolerant)}
           onStarted={(_ms, format) => {
-            readMpvMedia(format);
+            mpvFormat.current = format;
             statusRef.current?.({ engine: 'mpv', state: 'playing', info: `mpv${tolerant ? ' tolerante' : ''} · ${format.toUpperCase()}` });
           }}
           onFatal={(msg) => statusRef.current?.({ engine: 'mpv', state: 'error', message: `Tampoco abrió con mpv: ${msg}` })}

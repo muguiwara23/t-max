@@ -7,6 +7,12 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
+## Estado (1.12.4)
+
+- mpv: la calidad ya no depende del aviso de arranque (`onStarted`). Al usar mpv en un canal, un efecto pregunta
+  cada 1.5 s (hasta 10 veces) `getMediaInfo` y, si falta, la pista de video (`getTrackList`). Cada resultado (o el
+  motivo de que no llegue) queda en Diagnóstico como «mpv calidad…» / «mpv no informó la calidad…».
+
 ## Estado (1.12.3)
 
 - mpv: insignias de calidad más robustas. Se pregunta a mpv (getMediaInfo) a los 0.8 s y luego cada 1.5 s hasta 6
