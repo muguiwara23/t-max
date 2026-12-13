@@ -5,6 +5,7 @@ import { Image, ScrollView, StyleSheet, View } from 'react-native';
 
 import { humanError } from '../data/sync';
 import { stalkerInfo, stalkerMovieStream } from '../data/stalkerVod';
+import { traktHistory } from '../data/trakt';
 import { movieDetail, setWatched, toggleVodFavorite, userVodFor, type UserVod, type VodItem, type VodPlayRequest } from '../data/vod';
 import { clock, humanDuration, resumeFrom } from '../data/vod-mapping';
 import { colors, radius } from '../theme';
@@ -65,7 +66,7 @@ export default function MovieDetailView({ item, dataVersion, onBack, onPlay }: P
         key: item.key, kind: 'movie', sourceId: item.source_id,
         ...(stalkerInfo(item) ? stalkerMovieStream(item) : { streamId: item.source_item_id, ext: d?.containerExtension ?? item.ext }),
         title, subtitle: [d?.year ?? item.year, humanDuration(durationSec)].filter(Boolean).join(' · ') || null,
-        poster, durationSec,
+        poster, durationSec, tmdb: item.tmdb ?? d?.tmdbId ?? null,
       }],
       index: 0,
       startAt: from,
@@ -77,6 +78,7 @@ export default function MovieDetailView({ item, dataVersion, onBack, onPlay }: P
   };
 
   const toggleWatched = async () => {
+    void traktHistory(!u?.completed, [{ kind: 'movie', tmdb: item.tmdb ?? d?.tmdbId }]);
     await setWatched(item.key, 'movie', !u?.completed, { title, poster });
     setVersion((v) => v + 1);
   };

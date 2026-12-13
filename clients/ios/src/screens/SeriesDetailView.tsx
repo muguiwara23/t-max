@@ -7,6 +7,7 @@ import Pressable from '../ui/Press';
 
 import { humanError } from '../data/sync';
 import { stalkerEpisodeStream, stalkerInfo, stalkerSeriesDetail } from '../data/stalkerVod';
+import { traktHistory } from '../data/trakt';
 import { seriesDetail, setWatched, toggleVodFavorite, userVodFor, type UserVod, type VodItem, type VodPlayItem, type VodPlayRequest } from '../data/vod';
 import { clock, continueEpisode, episodeKey, episodeLabel, humanDuration, orderEpisodes, resumeFrom } from '../data/vod-mapping';
 import { colors, radius } from '../theme';
@@ -83,6 +84,9 @@ export default function SeriesDetailView({ item, dataVersion, onBack, onPlay }: 
     poster,
     parentKey: item.key,
     durationSec: e.durationSec,
+    tmdb: item.tmdb ?? d?.summary.tmdbId ?? null,
+    season: e.season,
+    episode: e.episode,
   });
 
   const play = (e: Episode, from: number | null) => {
@@ -103,7 +107,15 @@ export default function SeriesDetailView({ item, dataVersion, onBack, onPlay }: 
   const toggleWatched = async (e: Episode) => {
     const p = progress.get(keyOf(e));
     const pi = playItem(e);
+    void traktHistory(!p?.completed, [{ kind: 'episode', tmdb: pi.tmdb, season: e.season, episode: e.episode }]);
     await setWatched(pi.key, 'episode', !p?.completed, { title, subtitle: pi.subtitle, parentKey: item.key, poster });
+    setVersion((v) => v + 1);
+  };
+  /** Toda la temporada vista / no vista (también en Trakt si está conectado). */
+  const markSeason = async (eps: Episode[], on: boolean) => {
+    const items = eps.map(playItem);
+    void traktHistory(on, items.map((pi, i) => ({ kind: 'episode' as const, tmdb: pi.tmdb, season: eps[i]!.season, episode: eps[i]!.episode })));
+    await Promise.all(items.map((pi) => setWatched(pi.key, 'episode', on, { title, subtitle: pi.subtitle, parentKey: item.key, poster })));
     setVersion((v) => v + 1);
   };
 
@@ -140,6 +152,14 @@ export default function SeriesDetailView({ item, dataVersion, onBack, onPlay }: 
               {seasons.map((x) => <Chip key={x.number} label={x.name} active={x.number === shownSeason} onPress={() => setSeason(x.number)} />)}
             </ScrollView>
           )}
+          {list.length > 0 && (() => {
+            const seen = list.every((e) => progress.get(keyOf(e))?.completed);
+            return (
+              <View style={{ flexDirection: 'row', paddingHorizontal: 12, marginBottom: 8 }}>
+                <Chip label={seen ? '✓ Temporada vista' : 'Marcar temporada vista'} active={seen} onPress={() => void markSeason(list, !seen)} />
+              </View>
+            );
+          })()}
           <FlatList
             data={list}
             keyExtractor={(e) => e.sourceItemId}

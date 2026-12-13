@@ -20,7 +20,8 @@ import { useIsCompact } from '../ui/layout';
 import { FIT_LABEL, FITS, fitFor, mpvFitProps, setFit, type Fit } from '../data/fit';
 import { hhmm, type ProgrammeRow } from '../data/mapping';
 import { setSleep, sleepUntil } from '../data/sleep';
-import { markWatched, programmesFor, toggleFavorite, type ChannelItem } from '../data/queries';
+import { markWatched, programmesFor, renameChannel, toggleFavorite, type ChannelItem } from '../data/queries';
+import RenameModal from '../ui/RenameModal';
 import { colors, radius } from '../theme';
 import Icon from '../ui/Icon';
 import { Chip, T } from '../ui/kit';
@@ -64,6 +65,10 @@ export default function PlayerScreen({ list, startIndex, onClose, autoRecord, on
   const channel = list[index]!;
   // Favoritos cambiados aquí (la lista llega de fuera y no se vuelve a leer mientras se ve).
   const [favs, setFavs] = useState<Record<string, boolean>>({});
+  // Nombres propios puestos aquí (se ven al momento; la lista se actualiza al volver).
+  const [names, setNames] = useState<Record<string, string>>({});
+  const [renaming, setRenaming] = useState(false);
+  const nameOf = (c: ChannelItem) => names[c.key] ?? c.name;
   const isFav = (c: ChannelItem): boolean => favs[c.key] ?? c.favorite;
   const toggleFav = async () => {
     const v = !isFav(channel);
@@ -319,6 +324,14 @@ export default function PlayerScreen({ list, startIndex, onClose, autoRecord, on
         onBeforeReconnect={beforeReconnect}
       />
       <Pressable style={StyleSheet.absoluteFill} onPress={() => (overlay ? (setOverlay(false), setPanel('none')) : poke())} />
+      <RenameModal visible={renaming} current={nameOf(channel)} original={channel.original_name ?? channel.name}
+        onClose={() => setRenaming(false)}
+        onSave={(name) => {
+          setRenaming(false);
+          const key = channel.key;
+          setNames((n) => ({ ...n, [key]: name?.trim() || channel.original_name || channel.name }));
+          void renameChannel(key, name).catch(() => {});
+        }} />
 
       {overlay && (
         <>
@@ -327,8 +340,11 @@ export default function PlayerScreen({ list, startIndex, onClose, autoRecord, on
           <View style={styles.top} pointerEvents="box-none">
             <Pressable accessibilityLabel="Volver" onPress={() => { void stopRec(); leave(); }} style={styles.round}><Icon name="back" size={20} /></Pressable>
             <View style={{ flex: 1, marginLeft: 12 }}>
-              <T kind="title" weight="bold" lines={1}>{channel.number ?? ''} · {channel.name}</T>
+              <T kind="title" weight="bold" lines={1}>{channel.number ?? ''} · {nameOf(channel)}</T>
             </View>
+            <Pressable accessibilityLabel="Cambiar nombre del canal" onPress={() => setRenaming(true)} style={styles.round}>
+              <T>✏️</T>
+            </Pressable>
             <Pressable accessibilityLabel={isFav(channel) ? 'Quitar de favoritos' : 'Agregar a favoritos'} onPress={() => void toggleFav()}
               style={[styles.round, isFav(channel) && { backgroundColor: colors.accentSoft }]}>
               <Icon name={isFav(channel) ? 'starFilled' : 'star'} size={20} color={isFav(channel) ? colors.accent : colors.text} />
@@ -358,7 +374,7 @@ export default function PlayerScreen({ list, startIndex, onClose, autoRecord, on
                     <Pressable onPress={() => { if (recRef.current && i !== index) void stopRec(); setIndex(i); poke(); }} style={[styles.sideRow, i === index && { backgroundColor: '#FFFFFF1F' }]}>
                       <T kind="label" color={colors.textSecondary} style={{ width: 34, textAlign: 'right' }}>{item.number ?? ''}</T>
                       <View style={{ flex: 1 }}>
-                        <T weight={i === index ? 'bold' : 'medium'} lines={1} color={i === index ? colors.accent : colors.text}>{item.name}</T>
+                        <T weight={i === index ? 'bold' : 'medium'} lines={1} color={i === index ? colors.accent : colors.text}>{nameOf(item)}</T>
                         <T kind="caption" lines={1} color={colors.textSecondary}>{p ? `${hhmm(p.start)} · ${p.title}` : 'Sin guía'}</T>
                       </View>
                     </Pressable>

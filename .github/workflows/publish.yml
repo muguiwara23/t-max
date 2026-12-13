@@ -1,7 +1,9 @@
-name: Publicar versión (iOS, Android y Roku)
+name: Publicar versión (todas las apps)
 
-# Solo manual. Compila las tres apps y crea un Release en este repositorio con los archivos
-# y un versions.json: las apps lo leen (una vez al día) para avisar que salió una versión nueva.
+# Solo manual. Un solo botón: compila iPhone/iPad (.ipa sin firmar), Android celular, Android TV y Roku, y crea un
+# Release con los archivos y un versions.json (lo leen las apps del celular para avisar que hay versión nueva).
+# La TV, además, publica su propio aviso (tv-latest) para "Buscar actualización", igual que con su workflow suelto.
+# Cada publicación necesita subir antes la versión del celular (clients/ios/app.json): no se repite un número.
 on:
   workflow_dispatch:
     inputs:
@@ -21,10 +23,13 @@ jobs:
     uses: ./.github/workflows/ios.yml
   roku:
     uses: ./.github/workflows/roku.yml
+  tv:
+    uses: ./.github/workflows/android-tv.yml
+    secrets: inherit
 
   release:
     name: Crear el Release
-    needs: [android, ios, roku]
+    needs: [android, ios, roku, tv]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -50,10 +55,12 @@ jobs:
           cp art/T-Max-apk/T-Max-android.apk out/T-Max-android.apk
           cp art/T-Max-ipa-sin-firmar/*.ipa out/T-Max-ios.ipa
           cp art/T-Max-Roku/T-Max-Roku.zip out/T-Max-Roku.zip
+          cp art/T-Max-TV-apk/T-Max-TV.apk out/T-Max-TV.apk
+          TV=$(node -p "require('./clients/tv/app.json').expo.version")
           BASE="https://github.com/$REPO/releases/download/$TAG"
-          APP="$APP" ROKU="$ROKU" BASE="$BASE" PAGE="https://github.com/$REPO/releases/tag/$TAG" node -e '
+          APP="$APP" ROKU="$ROKU" TV="$TV" BASE="$BASE" PAGE="https://github.com/$REPO/releases/tag/$TAG" node -e '
             const e = process.env;
-            const v = { app: e.APP, roku: e.ROKU, date: new Date().toISOString().slice(0, 10), notes: e.NOTES || "",
+            const v = { app: e.APP, roku: e.ROKU, tv: e.TV, tvApk: e.BASE + "/T-Max-TV.apk", date: new Date().toISOString().slice(0, 10), notes: e.NOTES || "",
               page: e.PAGE, android: e.BASE + "/T-Max-android.apk", ios: e.BASE + "/T-Max-ios.ipa", rokuZip: e.BASE + "/T-Max-Roku.zip" };
             require("fs").writeFileSync("out/versions.json", JSON.stringify(v, null, 2));'
           cat out/versions.json
@@ -61,11 +68,12 @@ jobs:
           echo "TAG=$TAG" >> "$GITHUB_ENV"
           echo "APP=$APP" >> "$GITHUB_ENV"
           echo "ROKU=$ROKU" >> "$GITHUB_ENV"
+          echo "TV=$TV" >> "$GITHUB_ENV"
       - name: Crear el Release
         env:
           GH_TOKEN: ${{ github.token }}
           NOTES: ${{ inputs.notes }}
         run: |
-          BODY="T-Max $APP para iPhone/iPad (.ipa sin firmar), Android y Android TV (.apk) · T-Max $ROKU para Roku (.zip)."
+          BODY="T-Max $APP para iPhone/iPad (.ipa sin firmar) y Android (.apk) · T-Max TV $TV para Android TV (.apk; la TV también se actualiza sola) · T-Max $ROKU para Roku (.zip)."
           if [ -n "$NOTES" ]; then BODY="$NOTES"$'\n\n'"$BODY"; fi
           gh release create "$TAG" out/* --title "T-Max $APP" --notes "$BODY" --latest --target "$GITHUB_SHA"

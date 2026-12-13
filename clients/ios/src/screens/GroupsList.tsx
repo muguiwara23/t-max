@@ -9,6 +9,7 @@ import { moveItem, type GroupSortMode } from '../data/mapping';
 import {
   listGroups,
   saveManualOrder,
+  renameGroup,
   setGroupHidden,
   setGroupSortMode,
   type GroupItem,
@@ -20,6 +21,7 @@ import { currentProfile } from '../data/profiles';
 import { colors, radius } from '../theme';
 import { canEditLocks } from '../ui/family';
 import Icon from '../ui/Icon';
+import RenameModal from '../ui/RenameModal';
 import { Button, Chip, Switch, T } from '../ui/kit';
 
 type Row =
@@ -41,6 +43,7 @@ const MODES: { id: GroupSortMode; label: string }[] = [
 
 export default function GroupsList({ filter, dataVersion, onOpen, onChanged }: Props) {
   const [editing, setEditing] = useState(false);
+  const [renaming, setRenaming] = useState<GroupItem | null>(null);
   const [data, setData] = useState<{ pinned: GroupItem[]; all: GroupItem; sections: SourceSection[] } | null>(null);
 
   // Lo bloqueado con PIN no se ve (ni al editar) hasta escribir el PIN.
@@ -93,6 +96,14 @@ export default function GroupsList({ filter, dataVersion, onOpen, onChanged }: P
         <T kind="caption" color={colors.textSecondary} style={{ marginHorizontal: 12, marginBottom: 8 }}>
           Lo que ocultes y el orden manual se conservan aunque actualices la fuente.
         </T>
+        <RenameModal visible={!!renaming} current={renaming?.name ?? ''} original={renaming?.original_name ?? renaming?.name ?? ''}
+          onClose={() => setRenaming(null)}
+          onSave={async (name) => {
+            const g = renaming;
+            setRenaming(null);
+            if (g) await renameGroup(g.source_id!, g.source_group_id!, name);
+            after();
+          }} />
         <FlatList
           data={groups}
           keyExtractor={(g) => g.id}
@@ -102,6 +113,9 @@ export default function GroupsList({ filter, dataVersion, onOpen, onChanged }: P
                 await setGroupHidden(section.sourceId, item.source_group_id!, !v);
                 after();
               }} />
+              <Pressable accessibilityLabel={`Cambiar nombre de ${item.name}`} onPress={() => setRenaming(item)} style={styles.arrow}>
+                <T>✏️</T>
+              </Pressable>
               <View style={{ flex: 1 }}>
                 <T weight="semibold" lines={1} color={item.hidden ? colors.textTertiary : colors.text}>{item.name}</T>
                 <T kind="caption" color={colors.textTertiary}>{item.count} canales{item.hidden ? ' · oculto' : ''}</T>

@@ -170,3 +170,9 @@ Ver ADR-0005. Antes de cada commit se revisa que no haya credenciales, dominios 
   (`SYSTEM_ALERT_WINDOW`), que da la persona (Ajustes de Android o una vez por adb).
 - **Búsqueda por voz:** la escucha la app de voz del sistema (en Android TV, de Google), que procesa el audio según
   sus propias reglas; T-Max no graba audio ni pide el permiso de micrófono, solo recibe el texto.
+
+## iPhone/iPad y Android 1.2: saltar intro y Trakt
+
+- Lo mismo que en la TV (sección anterior): TheIntroDB apagado por defecto; Trakt opcional con la app de Trakt de la
+  persona, llaves y tokens en el almacén seguro del equipo. Al conectar, el código de Trakt se copia al portapapeles
+  del equipo (para pegarlo en trakt.tv/activate) y se abre esa página en el navegador.

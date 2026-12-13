@@ -4,6 +4,18 @@ App React Native (Expo SDK 57) con reproducción por **libmpv** (`expo-mpv` / MP
 
 **Todo corre en el dispositivo:** fuentes, canales y guía en SQLite local; contraseñas y MAC en el Keychain. El iPad habla directo con las fuentes del usuario. No hay cuentas, servidores de T-Max ni telemetría.
 
+## v1.2.0 (más de T-Max TV, en iPhone/iPad y Android)
+
+- **Trakt** (opcional, Ajustes → Películas y series): con la app de Trakt de la persona (Client ID/Secret). Sin QR:
+  «Conectar» copia el código (expo-clipboard) y abre `trakt.tv/activate` en el navegador; el código también se ve
+  grande. Scrobble en el reproductor de películas/series y visto/no visto a mano.
+- **Saltar intro y créditos** (TheIntroDB; apagado / botón / saltar solo), en el reproductor de películas/series.
+- **Visto / no visto** por temporada completa (además de película y episodio, que ya estaban).
+- **Cambiar nombre** de canales (✏️ en pantalla completa; «Cambiar nombre» en el panel del iPad) y de grupos
+  (Editar grupos → ✏️). Se conserva al actualizar la lista.
+- **Idioma de audio recordado:** el último que elegiste va primero (por perfil).
+- Lo compartido con TV 1.12: grupos que abren más rápido (conteos guardados), logos de la guía.
+
 ## v1.1.0 (lo de T-Max TV, en iPhone/iPad y Android)
 
 - **mpv tolerante** (Ajustes → Reproductor y subtítulos; encendido): mismas opciones que en la TV. Si el servidor corta,

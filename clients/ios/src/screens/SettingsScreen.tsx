@@ -7,6 +7,9 @@ import Pressable from '../ui/Press';
 import { SORT_LABEL } from '../data/channelSort';
 import { getSetting, setSetting } from '../data/db';
 import { getListView, setDefaultSort, setNumbering, type ListView } from '../data/listView';
+import * as Clipboard from 'expo-clipboard';
+import { SKIP_LABEL, getSkipMode, setSkipMode, type SkipMode } from '../data/introdb';
+import { setTraktApp, traktDisconnect, traktPollConnect, traktStartConnect, traktStatus, type DeviceCode, type TraktStatus } from '../data/trakt';
 import { META_LABEL, getMetaPrefs, setMetaPrefs, testAddon, testTmdbKey, type MetaPrefs, type MetaSource } from '../data/meta';
 import { AUDIO_LABEL, SUB_LABEL, getLangs, getTolerant, setLangs, setTolerant, type AudioLang, type SubLang } from '../data/playerPrefs';
 import { deriveStalkerDeviceIds } from '@tmax/core';
@@ -356,7 +359,13 @@ export default function SettingsScreen({ onDataChanged, startWithAdd, onPickProf
             </>
           )}
 
-          {cat === 'vod' && <MetaSettings />}
+          {cat === 'vod' && (
+            <>
+              <MetaSettings />
+              <SkipSettings />
+              <TraktSettings />
+            </>
+          )}
 
           {cat === 'backup' && (
             <>
@@ -753,6 +762,133 @@ function MetaSettings() {
       {msg ? <T kind="label" color={colors.accent}>{msg}</T> : null}
       <T kind="caption" color={colors.textTertiary}>Se aplica al volver a abrir Películas o Series.</T>
       <T kind="caption" color={colors.textTertiary}>This product uses the TMDB API but is not endorsed or certified by TMDB.</T>
+    </>
+  );
+}
+
+/** Saltar intro, resumen y créditos con TheIntroDB. Apagado por defecto: encendido, manda qué título ves. */
+function SkipSettings() {
+  const [m, setM] = useState<SkipMode | null>(null);
+  useEffect(() => {
+    void getSkipMode().then(setM);
+  }, []);
+  if (!m) return null;
+  return (
+    <>
+      <T kind="title" weight="bold" style={{ marginTop: 12 }}>Saltar intro y créditos</T>
+      <T color={colors.textSecondary}>
+        Usa TheIntroDB, una base de datos gratuita que arma la comunidad. Encendido, al abrir una película o un episodio se
+        le pide a theintrodb.org dónde empieza y termina la intro: para eso se manda el número de TMDB del título (y la
+        temporada y el episodio). TheIntroDB ve eso y la IP de tu casa. Solo funciona con títulos que traen su número de TMDB.
+      </T>
+      <View style={[styles.card, { flexWrap: 'wrap' }]}>
+        {(['off', 'button', 'auto'] as const).map((v) => (
+          <Chip key={v} label={SKIP_LABEL[v]} active={m === v} onPress={() => { setM(v); void setSkipMode(v); }} />
+        ))}
+      </View>
+    </>
+  );
+}
+
+/**
+ * Trakt (opcional) en el celular: sin QR, con un link que abre la página de activación en el navegador (el código se
+ * copia solo para pegarlo). T-Max no trae llave (repositorio público): se usa la de tu propia app de Trakt.
+ */
+function TraktSettings() {
+  const [st, setSt] = useState<TraktStatus | null>(null);
+  const [id, setId] = useState('');
+  const [secret, setSecret] = useState('');
+  const [code, setCode] = useState<DeviceCode | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const reload = () => void traktStatus().then(setSt);
+  useEffect(reload, []);
+  useEffect(() => {
+    if (!code) return;
+    let alive = true;
+    let wait = code.interval * 1000;
+    const until = Date.now() + code.expiresIn * 1000;
+    let t: ReturnType<typeof setTimeout>;
+    const tick = async () => {
+      if (!alive) return;
+      if (Date.now() > until) {
+        setCode(null);
+        setMsg('El código venció. Vuelve a tocar «Conectar».');
+        return;
+      }
+      const r = await traktPollConnect(code);
+      if (!alive) return;
+      if (r === 'ok') {
+        setCode(null);
+        setMsg('¡Conectado!');
+        reload();
+        return;
+      }
+      if (r === 'fail') {
+        setCode(null);
+        setMsg('Trakt no autorizó la conexión. Vuelve a intentarlo.');
+        return;
+      }
+      if (r === 'slow') wait += 2000;
+      t = setTimeout(() => void tick(), wait);
+    };
+    t = setTimeout(() => void tick(), wait);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [code]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!st) return null;
+  const openLink = async (c: DeviceCode) => {
+    await Clipboard.setStringAsync(c.userCode).catch(() => false);
+    await Linking.openURL(`${c.url}?code=${encodeURIComponent(c.userCode)}`).catch(() => {});
+  };
+  const connect = async () => {
+    Keyboard.dismiss();
+    try {
+      setMsg('Pidiendo el código a Trakt…');
+      if (id.trim() && secret.trim()) await setTraktApp(id, secret);
+      const c = await traktStartConnect();
+      setCode(c);
+      setMsg(null);
+      await openLink(c);
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : String(e));
+    }
+  };
+  return (
+    <>
+      <T kind="title" weight="bold" style={{ marginTop: 12 }}>Trakt (opcional)</T>
+      <T color={colors.textSecondary}>
+        Conectado, T-Max avisa a tu cuenta de Trakt qué película o episodio ves (por su número de TMDB) y hasta dónde
+        llegaste; al terminar lo marca como visto. Solo se manda a tu cuenta.
+      </T>
+      {st.connected ? (
+        <View style={[styles.card, { flexWrap: 'wrap' }]}>
+          <T weight="bold" color={colors.accent} style={{ flex: 1, minWidth: 160 }}>Conectado{st.user ? ` como ${st.user}` : ''}</T>
+          <Button label="Desconectar" onPress={() => void traktDisconnect().then(() => { setMsg('Desconectado.'); reload(); })} />
+        </View>
+      ) : code ? (
+        <View style={[styles.card, { flexDirection: 'column', alignItems: 'stretch', gap: 8 }]}>
+          <T>Se abrió la página de Trakt y el código ya está copiado: pégalo ahí y acepta.</T>
+          <T kind="display" weight="bold" color={colors.accent} style={{ textAlign: 'center' }}>{code.userCode}</T>
+          <Button variant="primary" label="Abrir trakt.tv/activate" onPress={() => void openLink(code)} />
+          <T kind="caption" color={colors.textSecondary}>Esperando a que lo autorices… (también puedes hacerlo desde otro equipo)</T>
+          <Button label="Cancelar" onPress={() => setCode(null)} />
+        </View>
+      ) : (
+        <View style={[styles.card, { flexDirection: 'column', alignItems: 'stretch', gap: 8 }]}>
+          <T kind="caption" color={colors.textSecondary}>
+            1) En trakt.tv → Settings → Your API Apps → New Application (Redirect uri: urn:ietf:wg:oauth:2.0:oob).
+            2) Pega aquí su Client ID y Client Secret. 3) Conectar. Se guardan solo en este equipo.
+          </T>
+          <TextInput value={id} onChangeText={setId} placeholder={st.hasApp ? 'Client ID (ya guardado)' : 'Client ID'} placeholderTextColor={colors.textTertiary}
+            autoCapitalize="none" autoCorrect={false} style={styles.input} />
+          <TextInput value={secret} onChangeText={setSecret} placeholder={st.hasApp ? 'Client Secret (ya guardado)' : 'Client Secret'} placeholderTextColor={colors.textTertiary}
+            autoCapitalize="none" autoCorrect={false} secureTextEntry style={styles.input} />
+          <Button variant="primary" label="Conectar" onPress={() => void connect()} />
+        </View>
+      )}
+      {msg ? <T kind="label" color={colors.accent}>{msg}</T> : null}
     </>
   );
 }

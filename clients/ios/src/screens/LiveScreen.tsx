@@ -24,6 +24,7 @@ import {
   listGroups,
   programmesFor,
   searchChannels,
+  renameChannel,
   toggleFavorite,
   type ChannelItem,
   type GroupItem,
@@ -38,6 +39,7 @@ import { isStale } from '../data/settings-model';
 import { refreshSource } from '../data/sync';
 import { colors, font, radius } from '../theme';
 import Icon from '../ui/Icon';
+import RenameModal from '../ui/RenameModal';
 import { Button, Chip, T } from '../ui/kit';
 import Video from '../ui/Video';
 import { useBack } from '../ui/back';
@@ -315,6 +317,15 @@ export default function LiveScreen({ dataVersion, previewEnabled, onFullscreen, 
     ]);
   };
 
+  const [renaming, setRenaming] = useState(false);
+  const saveName = async (name: string | null) => {
+    setRenaming(false);
+    if (!selected) return;
+    await renameChannel(selected.key, name).catch(() => {});
+    setSelected({ ...selected, name: name?.trim() || selected.original_name || selected.name });
+    setLocalVersion((v) => v + 1);
+  };
+
   const fav = async () => {
     if (!selected) return;
     await toggleFavorite(selected.key, !selected.favorite);
@@ -560,7 +571,10 @@ export default function LiveScreen({ dataVersion, previewEnabled, onFullscreen, 
                   <Button icon="dvr" label="Grabar" onPress={() => recordNow(selected, sel.current)} />
                   <Button icon={selected.favorite ? 'starFilled' : 'star'} label={selected.favorite ? 'En favoritos' : 'Favorito'} onPress={fav} />
                   <Button icon="list" label={listHidden ? 'Mostrar canales' : 'Ocultar canales'} onPress={() => setListHidden((v) => !v)} />
+                  <Button label="Cambiar nombre" onPress={() => setRenaming(true)} />
                 </View>
+                <RenameModal visible={renaming} current={selected.name} original={selected.original_name ?? selected.name}
+                  onClose={() => setRenaming(false)} onSave={(n) => void saveName(n)} />
               </View>
             ) : (
               <View style={[styles.panel, { padding: 16 }]}>

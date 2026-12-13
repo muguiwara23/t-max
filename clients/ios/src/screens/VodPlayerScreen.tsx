@@ -15,7 +15,10 @@ import { subStyleToMpv, type SubStyle } from '../data/settings-model';
 import { SubStyleEditor } from './SourceSettings';
 import { setSleep, sleepUntil } from '../data/sleep';
 import { resolveVod } from '../data/stalkerVod';
-import { saveProgress, userVodFor, type VodPlayItem, type VodPlayRequest } from '../data/vod';
+import { getVodItem, saveProgress, userVodFor, type VodPlayItem, type VodPlayRequest } from '../data/vod';
+import { activeSkip, fetchSkips, getSkipMode, type SkipMode, type SkipSeg } from '../data/introdb';
+import { traktScrobble } from '../data/trakt';
+import { getSetting, setSetting } from '../data/db';
 import { clock, resumeFrom } from '../data/vod-mapping';
 import { colors, radius } from '../theme';
 import Icon, { type IconName } from '../ui/Icon';
@@ -83,6 +86,52 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
   const live = useRef({ pos: 0, dur: 0, item, lastSave: 0 });
   live.current.item = item;
 
+  // Número de TMDB del título (saltar intro y Trakt). Desde "Continuar viendo" puede faltar: se busca en el catálogo.
+  const tmdbCache = useRef(new Map<string, string | null>());
+  const tmdbFor = async (it: VodPlayItem): Promise<string | null> => {
+    if (it.tmdb) return it.tmdb;
+    const k = it.parentKey ?? it.key;
+    if (!tmdbCache.current.has(k)) tmdbCache.current.set(k, (await getVodItem(k).catch(() => null))?.tmdb ?? null);
+    return tmdbCache.current.get(k) ?? null;
+  };
+  /** Trakt (si se conectó en Ajustes): qué se ve y el avance. Sin repetir lo mismo ni avisar a cada rato. */
+  const lastScrobble = useRef({ action: '', at: 0, key: '' });
+  const scrobble = (action: 'start' | 'pause' | 'stop', pct?: number) => {
+    const { pos: p, dur: d, item: it } = live.current;
+    if (it.key.startsWith('cu:')) return;
+    const last = lastScrobble.current;
+    if (last.key === it.key && last.action === action) return;
+    if (action !== 'stop' && last.key === it.key && Date.now() - last.at < 5000) return;
+    lastScrobble.current = { action, at: Date.now(), key: it.key };
+    const progress = pct ?? (d > 0 ? (p / d) * 100 : 0);
+    void tmdbFor(it)
+      .then((tmdb) => traktScrobble(action, { kind: it.kind, tmdb, season: it.season, episode: it.episode }, progress))
+      .catch(() => {});
+  };
+
+  // Saltar intro / créditos (TheIntroDB; apagado salvo que se encienda en Ajustes → Películas y series).
+  const [skipMode, setSkipModeState] = useState<SkipMode>('off');
+  const [segs, setSegs] = useState<SkipSeg[]>([]);
+  const skipped = useRef<Set<SkipSeg>>(new Set());
+  useEffect(() => {
+    void getSkipMode().then(setSkipModeState);
+  }, []);
+  useEffect(() => {
+    setSegs([]);
+    skipped.current = new Set();
+    if (skipMode === 'off' || item.key.startsWith('cu:')) return;
+    let alive = true;
+    (async () => {
+      const tmdb = await tmdbFor(item);
+      if (item.kind === 'episode' && (item.season == null || item.episode == null)) return;
+      const list = await fetchSkips({ tmdb, season: item.kind === 'episode' ? item.season : null, episode: item.kind === 'episode' ? item.episode : null, durationSec: item.durationSec });
+      if (alive) setSegs(list);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [index, skipMode]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const save = useCallback(async (ended = false) => {
     const { pos: p, dur: d, item: it } = live.current;
     // Los programas pasados no se guardan en "Continuar viendo".
@@ -131,7 +180,12 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
       await m?.setPropertyString('sub-delay', '0').catch(() => {});
       setSubDelay(0);
       // Idioma preferido del perfil y formato de imagen de películas/series.
-      for (const [k, v] of await mpvLangProps().catch(() => [])) await m?.setPropertyString(k, v).catch(() => {});
+      // El idioma de audio que se eligió la última vez (por perfil) va primero; luego el de Ajustes.
+      const lastAudio = await getSetting('vodAudioLast').catch(() => null);
+      for (const [k, v] of await mpvLangProps().catch(() => [] as [string, string][])) {
+        const val = k === 'alang' && lastAudio ? [lastAudio, ...v.split(',').filter((x) => x && x !== lastAudio)].join(',') : v;
+        await m?.setPropertyString(k, val).catch(() => {});
+      }
       // mpv tolerante (Ajustes → Reproductor): reconecta solo si el servidor corta.
       for (const [k, v] of mpvTolerant(await getTolerant().catch(() => true))) await m?.setPropertyString(k, v).catch(() => {});
       await loadFits().catch(() => {});
@@ -173,9 +227,28 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
   }, [poke]);
 
   const close = async () => {
+    scrobble('stop');
     await save();
     onClose();
   };
+
+  // ---------- saltar intro / créditos ----------
+  const seg = skipMode !== 'off' ? activeSkip(segs, pos, dur) : null;
+  const skipLabel = (x: SkipSeg) =>
+    x.kind === 'intro' ? 'Saltar intro' : x.kind === 'recap' ? 'Saltar resumen' : next ? 'Siguiente episodio' : 'Saltar créditos';
+  const doSkip = (x: SkipSeg) => {
+    skipped.current.add(x);
+    if (x.kind === 'credits' && next) {
+      void goNext();
+      return;
+    }
+    const to = x.end ?? Math.max(0, (dur || item.durationSec || 0) - 2);
+    if (to > 0) mpv.current?.seekTo(to).catch(() => {});
+  };
+  // "Saltar solo": una vez por parte (si se regresa, ya no vuelve a saltar).
+  useEffect(() => {
+    if (skipMode === 'auto' && seg && !skipped.current.has(seg) && state === 'playing') doSkip(seg);
+  }, [seg, skipMode, state]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (panel !== 'none') {
@@ -190,6 +263,7 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
 
   const goNext = async () => {
     if (!next) return;
+    scrobble('stop');
     await save();
     setAttempt(0);
     setIndex((i) => i + 1);
@@ -291,6 +365,8 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
         onPlaybackStateChange={({ nativeEvent }) => {
           setState(nativeEvent.state);
           if (nativeEvent.state === 'paused') void save();
+          if (nativeEvent.state === 'playing') scrobble('start');
+          else if (nativeEvent.state === 'paused') scrobble('pause');
           if (nativeEvent.state === 'paused' || nativeEvent.state === 'ended') setOverlay(true);
         }}
         onProgress={({ nativeEvent }) => {
@@ -305,6 +381,7 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
         }}
         onEnd={({ nativeEvent }) => {
           if (nativeEvent.reason !== 'ended') return;
+          scrobble('stop', 100);
           void save(true).then(() => {
             if (next && noAutoNext !== item.key) {
               setAttempt(0);
@@ -320,6 +397,12 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
         }}
       />
       <Pressable style={StyleSheet.absoluteFill} onPress={() => (overlay ? (setOverlay(false), setPanel('none')) : poke())} />
+
+      {seg && skipMode === 'button' && panel === 'none' ? (
+        <Pressable onPress={() => doSkip(seg)} style={styles.skip} accessibilityLabel={skipLabel(seg)}>
+          <T weight="bold" color={colors.onAccent}>{skipLabel(seg)}</T>
+        </Pressable>
+      ) : null}
 
       {(busy || error) && (
         <View style={styles.center} pointerEvents="box-none">
@@ -387,7 +470,14 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
                 </Pressable>
               )}
               {(panel === 'audio' ? audio : subs).map((t) => (
-                <Pressable key={t.id} style={styles.trackRow} onPress={() => { panel === 'audio' ? mpv.current?.setAudioTrack(t.id) : mpv.current?.setSubtitleTrack(t.id); setPanel('none'); }}>
+                <Pressable key={t.id} style={styles.trackRow} onPress={() => {
+                  if (panel === 'audio') {
+                    mpv.current?.setAudioTrack(t.id);
+                    // Se recuerda el idioma para las siguientes películas y episodios (por perfil).
+                    if (t.lang) void setSetting('vodAudioLast', t.lang);
+                  } else mpv.current?.setSubtitleTrack(t.id);
+                  setPanel('none');
+                }}>
                   <T weight={t.selected ? 'bold' : 'medium'} color={t.selected ? colors.accent : colors.text}>{label(t)}</T>
                 </Pressable>
               ))}
@@ -473,6 +563,7 @@ function Ctl({ compact, icon, label, onPress, big, caption }: { compact?: boolea
 }
 
 const styles = StyleSheet.create({
+  skip: { position: 'absolute', right: 24, bottom: 120, paddingHorizontal: 18, paddingVertical: 12, borderRadius: radius.pill, backgroundColor: colors.accent },
   root: { ...StyleSheet.absoluteFill, backgroundColor: '#000' },
   center: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', padding: 24 },
   topScrim: { position: 'absolute', left: 0, right: 0, top: 0, height: 140, backgroundColor: '#00000080' },
