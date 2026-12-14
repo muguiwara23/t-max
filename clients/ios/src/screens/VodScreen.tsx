@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, FlatList, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
+import { IS_PRO } from '../edition';
 import Pressable from '../ui/Press';
 
 import { getSetting, setSetting } from '../data/db';
@@ -280,7 +281,7 @@ export default function VodScreen({ kind, dataVersion, progressVersion, onPlay, 
           <T color={colors.textSecondary} style={{ marginTop: 6, marginBottom: 16, textAlign: 'center', maxWidth: 520 }}>
             Aparecen al actualizar una fuente Xtream o una lista M3U que las tenga. Los portales Stalker se consultan al momento.
           </T>
-          <Button variant="primary" icon="refresh" label="Ir a Ajustes → Fuentes" onPress={onOpenSettings} />
+          {!IS_PRO && <Button variant="primary" icon="refresh" label="Ir a Ajustes → Fuentes" onPress={onOpenSettings} />}
         </View>
       </View>
     );

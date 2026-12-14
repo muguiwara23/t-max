@@ -14,6 +14,7 @@ import { onSleep, setSleep, sleepUntil } from './src/data/sleep';
 import { invalidatePlaybackCache } from './src/data/playback';
 import { getChannelByKey, type ChannelItem } from './src/data/queries';
 import { needsAutoRefresh } from './src/data/settings-model';
+import { ensureProSources } from './src/edition';
 import { listSources, sourceSettings } from './src/data/sources';
 import { refreshSource } from './src/data/sync';
 import type { VodPlayRequest } from './src/data/vod';
@@ -175,6 +176,8 @@ export default function App() {
   useEffect(() => {
     (async () => {
       await getDb();
+      // T-MaxPro: deja las listas integradas en su lugar antes de ver si hay fuentes.
+      await ensureProSources().catch(() => {});
       const prof = await loadCurrentProfile().catch(() => null);
       if (prof) setProfileId(prof.id);
       await loadLocks().catch(() => {});

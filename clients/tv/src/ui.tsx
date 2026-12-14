@@ -1,4 +1,5 @@
 // Piezas de interfaz de T-Max TV.
+import { IS_PRO } from '@shared/edition';
 import { useCallback, useState } from 'react';
 import { Pressable, StyleSheet, TVFocusGuideView, View, type StyleProp, type ViewStyle } from 'react-native';
 
@@ -30,7 +31,8 @@ export interface Nav {
   multi: (c: import('@shared/data/queries').ChannelItem) => void;
 }
 
-const ITEMS: { id: Section | 'refresh' | 'add' | 'settings'; icon: IconName; label: string }[] = [
+type RailItem = { id: Section | 'refresh' | 'add' | 'settings'; icon: IconName; label: string };
+const ITEMS: RailItem[] = ([] as RailItem[]).concat([
   { id: 'search', icon: 'search', label: 'Buscar' },
   { id: 'live', icon: 'live', label: 'TV en vivo' },
   { id: 'movies', icon: 'movies', label: 'Películas' },
@@ -39,7 +41,7 @@ const ITEMS: { id: Section | 'refresh' | 'add' | 'settings'; icon: IconName; lab
   { id: 'refresh', icon: 'refresh', label: 'Actualizar listas' },
   { id: 'add', icon: 'plus', label: 'Agregar lista' },
   { id: 'settings', icon: 'settings', label: 'Ajustes' },
-];
+]).filter((x) => !(IS_PRO && x.id === 'add')); // T-MaxPro: no se agregan listas
 
 /** Barra de íconos de la izquierda: todo junto arriba, para llegar rápido a cualquier sección. */
 export function TvRail({ active, nav, onFocusItem }: { active: Section; nav: Nav; onFocusItem?: (label: string) => void }) {

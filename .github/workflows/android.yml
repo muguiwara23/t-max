@@ -4,9 +4,14 @@ name: App Android (T-Max)
 on:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      pro:
+        description: 'T-MaxPro: con las listas del secreto TMAX_PRO_LISTAS (no se publica)'
+        type: boolean
+        default: false
 
 concurrency:
-  group: android-app-${{ github.ref }}
+  group: android-app-${{ github.ref }}-${{ inputs.pro && 'pro' || 'normal' }}
   cancel-in-progress: true
 
 permissions:
@@ -36,6 +41,12 @@ jobs:
           distribution: temurin
           java-version: 17
       - run: npm ci
+      - name: T-MaxPro (listas integradas desde el secreto TMAX_PRO_LISTAS)
+        if: ${{ inputs.pro }}
+        working-directory: .
+        env:
+          TMAX_PRO_LISTAS: ${{ secrets.TMAX_PRO_LISTAS }}
+        run: node --experimental-strip-types scripts/pro-edition.ts ios
       - run: npm run typecheck
       - run: npm test
       - name: Preparar proyecto Android (expo prebuild)
@@ -75,6 +86,14 @@ jobs:
           cp android/app/build/outputs/apk/release/app-release.apk ../../dist/T-Max-android.apk
           ls -la ../../dist
       - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.pro }}
         with:
           name: T-Max-apk
           path: dist/T-Max-android.apk
+      # T-MaxPro lleva las listas adentro: solo como archivo del Action que se borra en 1 día (nunca en un Release).
+      - uses: actions/upload-artifact@v4
+        if: ${{ inputs.pro }}
+        with:
+          name: T-MaxPro-android-apk
+          path: dist/T-Max-android.apk
+          retention-days: 1

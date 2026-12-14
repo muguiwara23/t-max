@@ -1,6 +1,7 @@
 // "Configurar desde el celular": página que sirve el módulo nativo en la red local (con PIN)
 // y lo que se hace con el formulario que llega. Nunca se muestran datos ya guardados.
 import { getSetting, setSetting } from '@shared/data/db';
+import { IS_PRO } from '@shared/edition';
 import { listSources, saveSource, type SourceType } from '@shared/data/sources';
 import { refreshSource } from '@shared/data/sync';
 import { invalidatePlaybackCache } from '@shared/data/playback';
@@ -153,9 +154,16 @@ document.getElementById('ff').onchange=function(e){
 document.getElementById('send').onclick=function(){var v=document.getElementById('txt').value.trim();if(v)post('/text','text='+encodeURIComponent(v))};
 </script></main></body></html>`;
 
+// T-MaxPro: la página del celular solo lleva al control remoto (las listas ya vienen puestas).
+const PRO_PAGE = `<!doctype html><html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>T-MaxPro</title>
+<style>body{font-family:system-ui,sans-serif;background:#0b0d12;color:#eef;margin:0;padding:32px;text-align:center}
+a{display:inline-block;margin-top:24px;padding:16px 28px;border-radius:14px;background:#4C8DFF;color:#fff;text-decoration:none;font-size:20px}</style>
+</head><body><h1>T-MaxPro</h1><p>Usa tu celular como control remoto de la TV.</p><a href="/control">Abrir el control</a></body></html>`;
+
 export function startPhoneServer(pin: string): { ok: boolean; ip: string } {
   if (!TmaxTv) return { ok: false, ip: '' };
-  const ok = TmaxTv.startServer(PHONE_PORT, pin, PAGE);
+  const ok = TmaxTv.startServer(PHONE_PORT, pin, IS_PRO ? PRO_PAGE : PAGE);
   try {
     TmaxTv.setRemotePage?.(REMOTE);
     void remoteTokens().then((t) => TmaxTv?.setRemoteTokens?.(t));

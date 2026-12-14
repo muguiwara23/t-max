@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { Alert, BackHandler, Dimensions, FlatList, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { invalidatePlaybackCache } from '@shared/data/playback';
+import { IS_PRO } from '@shared/edition';
 import { deleteSource, getSecrets, listSources, saveSource, setSourceEnabled, type Source } from '@shared/data/sources';
 import { refreshSource } from '@shared/data/sync';
 import { hiddenChannels, listGroups, setChannelHidden, setGroupHidden, type ChannelItem, type GroupItem } from '@shared/data/queries';
@@ -213,15 +214,15 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
 
       <View style={styles.card}>
         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-          <T kind="title" weight="bold" style={{ flex: 1 }}>Fuentes</T>
-          <Opt label="Agregar con el control" onPress={onAdd} />
+          <T kind="title" weight="bold" style={{ flex: 1 }}>{IS_PRO ? 'Listas' : 'Fuentes'}</T>
+          {!IS_PRO && <Opt label="Agregar con el control" onPress={onAdd} />}
         </View>
         {sources.length === 0 && <T color={colors.textSecondary}>Todavía no hay fuentes.</T>}
         {sources.map((s) => (
           <View key={s.id}>
             <View style={styles.src}>
               <View style={{ flex: 1, gap: 2 }}>
-                <T weight="bold" color={s.enabled ? colors.text : colors.textTertiary}>{s.name}  <T kind="caption" color={colors.textTertiary}>{s.type.toUpperCase()}{s.enabled ? '' : ' · DESACTIVADA'}</T></T>
+                <T weight="bold" color={s.enabled ? colors.text : colors.textTertiary}>{s.name}  {!IS_PRO && <T kind="caption" color={colors.textTertiary}>{s.type.toUpperCase()}{s.enabled ? '' : ' · DESACTIVADA'}</T>}</T>
                 <T kind="caption" color={colors.textSecondary}>
                   {busy[s.id] ?? `Actualizada ${ago(s.lastRefresh)}${s.stats ? ` · ${s.stats.channels} canales · ${s.stats.groups} grupos · guía: ${s.stats.programmes} programas` : ''}`}
                 </T>
@@ -232,7 +233,7 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
                   </T>
                 ) : null}
               </View>
-              <Opt label="Opciones" onPress={() => setOptFor(s)} />
+              {!IS_PRO && <Opt label="Opciones" onPress={() => setOptFor(s)} />}
               <Opt label="Actualizar" onPress={() => void refresh(s)} />
             </View>
           </View>
@@ -348,10 +349,10 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
       <View style={styles.card}>
         <T kind="title" weight="bold">Acerca de</T>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          <T color={colors.textSecondary} style={{ flex: 1 }}>Versión {tvVersion}. Se revisa sola una vez al día si hay una nueva.</T>
-          <Opt label="Buscar actualización" first={aimUpdate} onFocus={() => aimUpdate && onUpdateAimed?.()} onPress={onCheckUpdate} />
+          <T color={colors.textSecondary} style={{ flex: 1 }}>Versión {tvVersion}.{IS_PRO ? ' Las listas vienen incluidas.' : ' Se revisa sola una vez al día si hay una nueva.'}</T>
+          {!IS_PRO && <Opt label="Buscar actualización" first={aimUpdate} onFocus={() => aimUpdate && onUpdateAimed?.()} onPress={onCheckUpdate} />}
         </View>
-        <T color={colors.textSecondary}>T-Max TV {tvVersion} · Software libre (GPL-3.0). Todo corre en esta TV: sin cuentas ni servidores de T-Max.</T>
+        <T color={colors.textSecondary}>{IS_PRO ? 'T-MaxPro TV' : 'T-Max TV'} {tvVersion} · Software libre (GPL-3.0). Todo corre en esta TV: sin cuentas ni servidores de T-Max.</T>
       </View>
     </ScrollView>
     {showHiddenC && (
@@ -491,7 +492,7 @@ function HomeScreenCard() {
             </View>
             <T kind="caption" color={colors.textTertiary}>
               Si tu TV no trae esa opción, una sola vez desde la computadora (con «Depuración por red» o USB):
-              adb shell appops set com.muguiwara23.tmax.tv SYSTEM_ALERT_WINDOW allow
+              adb shell appops set {IS_PRO ? 'com.muguiwara23.tmax.tv.pro' : 'com.muguiwara23.tmax.tv'} SYSTEM_ALERT_WINDOW allow
             </T>
             {note ? <T kind="caption" color={colors.accent}>{note}</T> : null}
           </>

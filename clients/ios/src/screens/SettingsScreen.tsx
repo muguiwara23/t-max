@@ -14,6 +14,7 @@ import { META_LABEL, getMetaPrefs, setMetaPrefs, testAddon, testTmdbKey, type Me
 import { AUDIO_LABEL, SUB_LABEL, getLangs, getTolerant, setLangs, setTolerant, type AudioLang, type SubLang } from '../data/playerPrefs';
 import { deriveStalkerDeviceIds } from '@tmax/core';
 
+import { IS_PRO } from '../edition';
 import { exportBackup, pickBackup, restoreBackup } from '../data/backup';
 import { clearLog, logAsText, readLog, type DiagEvent } from '../data/diag';
 import { invalidatePlaybackCache } from '../data/playback';
@@ -55,6 +56,9 @@ const CATS: { id: Cat | 'soon'; name: string }[] = [
   { id: 'soon', name: 'Apariencia' },
   { id: 'about', name: 'Acerca de' },
 ];
+// T-MaxPro: las listas vienen puestas; no se pueden ver ni cambiar, ni respaldar, ni actualizar la app desde aquí.
+const PRO_HIDDEN = new Set<Cat | 'soon'>(['sources', 'backup', 'updates']);
+const SHOWN_CATS = IS_PRO ? CATS.filter((c) => !PRO_HIDDEN.has(c.id)) : CATS;
 
 function ago(ms: number | null): string {
   if (!ms) return 'nunca';
@@ -70,7 +74,7 @@ export default function SettingsScreen({ onDataChanged, startWithAdd, onPickProf
   const isPhone = useIsPhone();
   const isCompact = useIsCompact();
   const phone = isPhone || isCompact;
-  const [cat, setCat] = useState<Cat>('sources');
+  const [cat, setCat] = useState<Cat>(IS_PRO ? 'channels' : 'sources');
   const [sources, setSources] = useState<Source[]>([]);
   const [busy, setBusy] = useState<Record<string, string>>({});
   const [editing, setEditing] = useState<Source | 'new' | null>(startWithAdd ? 'new' : null);
@@ -231,11 +235,11 @@ export default function SettingsScreen({ onDataChanged, startWithAdd, onPickProf
       <View style={{ flex: 1, flexDirection: phone ? 'column' : 'row', gap: phone ? 6 : 12 }}>
         {phone && (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }}>
-            {CATS.filter((c) => c.id !== 'soon').map((c) => <Chip key={c.name} label={c.name} active={c.id === cat} onPress={() => setCat(c.id as Cat)} />)}
+            {SHOWN_CATS.filter((c) => c.id !== 'soon').map((c) => <Chip key={c.name} label={c.name} active={c.id === cat} onPress={() => setCat(c.id as Cat)} />)}
           </ScrollView>
         )}
         <View style={[styles.panel, styles.cats, phone && { display: 'none' }]}>
-          {CATS.map((c) => {
+          {SHOWN_CATS.map((c) => {
             const active = c.id === cat;
             return (
               <Pressable key={c.name} disabled={c.id === 'soon'} onPress={() => c.id !== 'soon' && setCat(c.id)}
@@ -248,7 +252,7 @@ export default function SettingsScreen({ onDataChanged, startWithAdd, onPickProf
         </View>
 
         <ScrollView style={[styles.panel, { flex: 1 }]} contentContainerStyle={{ padding: phone ? 12 : 20, gap: 14 }}>
-          {cat === 'sources' && (
+          {cat === 'sources' && !IS_PRO && (
             <>
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                 <T kind="title" weight="bold" style={{ flex: 1 }}>Fuentes</T>
@@ -367,7 +371,7 @@ export default function SettingsScreen({ onDataChanged, startWithAdd, onPickProf
             </>
           )}
 
-          {cat === 'backup' && (
+          {cat === 'backup' && !IS_PRO && (
             <>
               <T kind="title" weight="bold">Respaldo</T>
               <T color={colors.textSecondary}>
@@ -418,7 +422,7 @@ export default function SettingsScreen({ onDataChanged, startWithAdd, onPickProf
             </>
           )}
 
-          {cat === 'updates' && (
+          {cat === 'updates' && !IS_PRO && (
             <>
               <T kind="title" weight="bold">Actualizaciones</T>
               <T>Tienes T-Max {APP_VERSION}.</T>

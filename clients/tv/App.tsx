@@ -23,6 +23,7 @@ import { listReminders, type Reminder } from '@shared/data/reminders';
 import { loadTvPrefs, onTvPrefs } from './src/tvPrefs';
 import type { Nav, Section } from './src/ui';
 import { invalidatePlaybackCache } from '@shared/data/playback';
+import { IS_PRO, ensureProSources } from '@shared/edition';
 import { listSources, sourceSettings } from '@shared/data/sources';
 import { afterRefresh, getListPrefs } from './src/listPrefs';
 import { cleanupOnStart } from './src/storage';
@@ -132,6 +133,8 @@ export default function App() {
     const t = setTimeout(() => setFontsTimeout(true), 8000);
     setStep('base de datos');
     getDb()
+      // T-MaxPro: deja las listas integradas en su lugar antes de mostrar nada.
+      .then(() => ensureProSources().catch(() => false))
       .then(() => setDbReady(true))
       .catch((e: unknown) => setFatal({ message: `Base de datos: ${e instanceof Error ? e.message : String(e)}`, stack: e instanceof Error ? e.stack : undefined }));
     return () => clearTimeout(t);
@@ -198,6 +201,12 @@ export default function App() {
       setPhone({ ok: false, ip: '', pin });
     }
     const sub = TmaxTv?.addListener('onPhoneForm', (form) => {
+      // T-MaxPro: desde el celular solo control remoto, texto y fuentes de subtítulos (nada de listas ni respaldos).
+      if (IS_PRO && form.action !== 'pair' && form.action !== 'font' && form.action !== 'text') {
+        setNotice('En T-MaxPro las listas ya vienen puestas.');
+        setTimeout(() => setNotice(null), 4000);
+        return;
+      }
       if (form.action === 'backup') {
         void buildBackup()
           .then((j) => {
@@ -450,7 +459,7 @@ export default function App() {
       },
       refresh: () => void refreshAll(),
       add: () =>
-        guarded(() => {
+        IS_PRO ? undefined : guarded(() => {
           addFrom.current = section.current;
           setScreen('add');
         }),

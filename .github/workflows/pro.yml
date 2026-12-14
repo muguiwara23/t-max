@@ -1,0 +1,59 @@
+name: T-MaxPro (listas integradas)
+
+# Solo manual. Compila T-MaxPro: igual que T-Max, pero con las listas del secreto TMAX_PRO_LISTAS ya puestas
+# y sin poder agregar, editar ni ver listas. Ver docs/t-maxpro.md.
+# Como la app lleva las listas adentro, NUNCA se publica en un Release: queda como archivo del Action y se
+# borra solo en 1 día. Quien haga un fork compila con su propio secreto (sin secreto, falla con un aviso claro).
+on:
+  workflow_dispatch:
+    inputs:
+      apps:
+        description: '¿Qué compilar?'
+        type: choice
+        default: todas
+        options: [todas, android-tv, android, ios]
+
+permissions:
+  contents: read
+
+jobs:
+  revisar:
+    name: Revisar el secreto
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: El secreto TMAX_PRO_LISTAS existe y está bien escrito
+        env:
+          TMAX_PRO_LISTAS: ${{ secrets.TMAX_PRO_LISTAS }}
+        run: node --experimental-strip-types scripts/pro-edition.ts ios
+
+  tv:
+    needs: revisar
+    # El flujo de la TV pide permiso de escritura (lo usa para publicar T-Max TV normal). En T-MaxPro ese
+    # paso se salta, pero GitHub exige dar el mismo permiso al llamarlo.
+    permissions:
+      contents: write
+    if: ${{ inputs.apps == 'todas' || inputs.apps == 'android-tv' }}
+    uses: ./.github/workflows/android-tv.yml
+    with:
+      pro: true
+    secrets: inherit
+
+  android:
+    needs: revisar
+    if: ${{ inputs.apps == 'todas' || inputs.apps == 'android' }}
+    uses: ./.github/workflows/android.yml
+    with:
+      pro: true
+    secrets: inherit
+
+  ios:
+    needs: revisar
+    if: ${{ inputs.apps == 'todas' || inputs.apps == 'ios' }}
+    uses: ./.github/workflows/ios.yml
+    with:
+      pro: true
+    secrets: inherit

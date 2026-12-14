@@ -41,6 +41,7 @@ import { colors, font, radius } from '../theme';
 import Icon from '../ui/Icon';
 import RenameModal from '../ui/RenameModal';
 import { Button, Chip, T } from '../ui/kit';
+import { IS_PRO } from '../edition';
 import { VideoSlot } from '../ui/VideoStage';
 import { useBack } from '../ui/back';
 import { canEditLocks } from '../ui/family';
@@ -383,11 +384,17 @@ export default function LiveScreen({ dataVersion, previewEnabled, onFullscreen, 
 
       {empty ? (
         <View style={[styles.panel, styles.center]}>
-          <T kind="title" weight="bold">Agrega tu primera fuente</T>
-          <T color={colors.textSecondary} style={{ marginTop: 6, marginBottom: 16, textAlign: 'center' }}>
-            Xtream, lista M3U o portal Stalker. Todo se guarda solo en este {DEVICE}.
-          </T>
-          <Button variant="primary" icon="plus" label="Ir a Ajustes → Fuentes" onPress={onOpenSettings} />
+          {IS_PRO ? (
+            <T kind="title" weight="bold">Preparando tus canales…</T>
+          ) : (
+            <>
+              <T kind="title" weight="bold">Agrega tu primera fuente</T>
+              <T color={colors.textSecondary} style={{ marginTop: 6, marginBottom: 16, textAlign: 'center' }}>
+                Xtream, lista M3U o portal Stalker. Todo se guarda solo en este {DEVICE}.
+              </T>
+              <Button variant="primary" icon="plus" label="Ir a Ajustes → Fuentes" onPress={onOpenSettings} />
+            </>
+          )}
         </View>
       ) : mode === 'guide' ? (
         <View style={{ flex: 1, gap: 12 }}>

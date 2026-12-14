@@ -3,6 +3,7 @@
 // envía ningún dato. Android puede bajar e instalar el .apk; iPhone/iPad solo avisan; y desde el
 // celular se puede mandar la versión nueva a un Roku de la misma red Wi-Fi.
 import * as FileSystem from 'expo-file-system/legacy';
+import { IS_PRO } from '../edition';
 import * as IntentLauncher from 'expo-intent-launcher';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
@@ -27,6 +28,7 @@ async function fetchWithTimeout(url: string, init: RequestInit, ms: number): Pro
 }
 
 export async function cachedUpdate(): Promise<UpdateInfo | null> {
+  if (IS_PRO) return null; // T-MaxPro no se actualiza desde los Releases públicos (sería la app normal).
   const raw = await getSetting('updateInfo');
   if (!raw) return null;
   try {
@@ -38,6 +40,7 @@ export async function cachedUpdate(): Promise<UpdateInfo | null> {
 
 /** Revisa si salió una versión (máx. una vez al día salvo force). Devuelve lo último conocido. */
 export async function checkForUpdate(force = false): Promise<UpdateInfo | null> {
+  if (IS_PRO) return null;
   const last = Number((await getSetting('updateLastCheck')) ?? 0) || null;
   if (!force && !shouldCheck(last, Date.now())) return cachedUpdate();
   const r = await fetchWithTimeout(LATEST, { headers: { Accept: 'application/json' }, cache: 'no-store' }, 15000);

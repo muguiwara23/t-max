@@ -4,9 +4,14 @@ name: App iOS (T-Max)
 on:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      pro:
+        description: 'T-MaxPro: con las listas del secreto TMAX_PRO_LISTAS (no se publica)'
+        type: boolean
+        default: false
 
 concurrency:
-  group: ios-app-${{ github.ref }}
+  group: ios-app-${{ github.ref }}-${{ inputs.pro && 'pro' || 'normal' }}
   cancel-in-progress: true
 
 permissions:
@@ -59,6 +64,12 @@ jobs:
           xcodebuild -version
 
       - run: npm ci
+      - name: T-MaxPro (listas integradas desde el secreto TMAX_PRO_LISTAS)
+        if: ${{ inputs.pro }}
+        working-directory: .
+        env:
+          TMAX_PRO_LISTAS: ${{ secrets.TMAX_PRO_LISTAS }}
+        run: node --experimental-strip-types scripts/pro-edition.ts ios
 
       - name: Restaurar caché de MPVKit
         uses: actions/cache@v4
@@ -105,15 +116,25 @@ jobs:
           cp -R build/Build/Products/Release-iphoneos/*.app Payload/
           SHORT_SHA=$(git rev-parse --short HEAD)
           VERSION=$(node -p "require('./app.json').expo.version")
-          zip -qry "T-Max-${VERSION}-${SHORT_SHA}.ipa" Payload
+          NAME=T-Max; [ "${{ inputs.pro }}" = "true" ] && NAME=T-MaxPro
+          zip -qry "${NAME}-${VERSION}-${SHORT_SHA}.ipa" Payload
           ls -lh *.ipa
 
       - name: Subir .ipa
+        if: ${{ !inputs.pro }}
         uses: actions/upload-artifact@v4
         with:
           name: T-Max-ipa-sin-firmar
           path: clients/ios/*.ipa
           retention-days: 14
+      # T-MaxPro lleva las listas adentro: solo como archivo del Action que se borra en 1 día (nunca en un Release).
+      - name: Subir .ipa (T-MaxPro)
+        if: ${{ inputs.pro }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: T-MaxPro-ipa-sin-firmar
+          path: clients/ios/*.ipa
+          retention-days: 1
 
       - name: Subir log de compilación si falla
         if: failure()

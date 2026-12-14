@@ -4,9 +4,14 @@ name: App Android TV (T-Max TV)
 on:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      pro:
+        description: 'T-MaxPro: con las listas del secreto TMAX_PRO_LISTAS (no se publica)'
+        type: boolean
+        default: false
 
 concurrency:
-  group: android-tv-app-${{ github.ref }}
+  group: android-tv-app-${{ github.ref }}-${{ inputs.pro && 'pro' || 'normal' }}
   cancel-in-progress: true
 
 permissions:
@@ -37,6 +42,12 @@ jobs:
           distribution: temurin
           java-version: 17
       - run: npm ci
+      - name: T-MaxPro (listas integradas desde el secreto TMAX_PRO_LISTAS)
+        if: ${{ inputs.pro }}
+        working-directory: .
+        env:
+          TMAX_PRO_LISTAS: ${{ secrets.TMAX_PRO_LISTAS }}
+        run: node --experimental-strip-types scripts/pro-edition.ts tv
       - run: npm run typecheck
       - name: Preparar proyecto Android (expo prebuild)
         run: npx expo prebuild --platform android --no-install
@@ -75,13 +86,21 @@ jobs:
           cp android/app/build/outputs/apk/release/app-release.apk ../../dist/T-Max-TV.apk
           ls -la ../../dist
       - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.pro }}
         with:
           name: T-Max-TV-apk
           path: dist/T-Max-TV.apk
+      # T-MaxPro lleva las listas adentro: solo como archivo del Action que se borra en 1 día (nunca en un Release).
+      - uses: actions/upload-artifact@v4
+        if: ${{ inputs.pro }}
+        with:
+          name: T-MaxPro-TV-apk
+          path: dist/T-Max-TV.apk
+          retention-days: 1
       - name: Publicar para que la TV se actualice sola
         # Solo al lanzarlo a mano y con la llave propia (si no, la TV no podría instalarla encima).
         # Release marcado como "prerelease": no cambia el "latest" que usan el celular y el Roku.
-        if: ${{ github.event_name == 'workflow_dispatch' }}
+        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.pro }}
         working-directory: .
         env:
           GH_TOKEN: ${{ github.token }}

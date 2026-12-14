@@ -1,6 +1,7 @@
 // Actualizar T-Max TV desde la propia TV, sin servidor propio: el flujo "App Android TV (T-Max TV)"
 // publica en el repositorio público un aviso (tv.json, en el Release "tv-latest") y el .apk firmado
 // con la llave de T-Max. La TV solo lee ese aviso (una vez al día o al pedirlo) — no envía ningún dato.
+import { IS_PRO } from '@shared/edition';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as IntentLauncher from 'expo-intent-launcher';
 
@@ -27,6 +28,7 @@ function parse(raw: unknown): TvUpdate | null {
 
 /** Devuelve la versión nueva si la hay (null si ya está al día). Sin `force`, revisa máx. una vez al día. */
 export async function checkTvUpdate(force = false): Promise<TvUpdate | null> {
+  if (IS_PRO) return null; // T-MaxPro no se actualiza desde los Releases públicos (sería la app normal).
   const last = Number((await getSetting('tvUpdateCheck')) ?? 0);
   let info: TvUpdate | null = null;
   if (force || Date.now() - last > DAY) {
