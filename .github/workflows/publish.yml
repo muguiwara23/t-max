@@ -64,6 +64,45 @@ jobs:
               page: e.PAGE, android: e.BASE + "/T-Max-android.apk", ios: e.BASE + "/T-Max-ios.ipa", rokuZip: e.BASE + "/T-Max-Roku.zip" };
             require("fs").writeFileSync("out/versions.json", JSON.stringify(v, null, 2));'
           cat out/versions.json
+          # Fuente con formato AltStore (también la leen FlareStore, SideStore, Feather…): el iPad/iPhone ve la versión
+          # nueva e instala desde ahí. Dirección fija: https://github.com/<repo>/releases/latest/download/altstore.json
+          IPA_SIZE=$(stat -c %s out/T-Max-ios.ipa)
+          BUILD=$(node -p "require('./clients/ios/app.json').expo.ios.buildNumber")
+          APP="$APP" BUILD="$BUILD" SIZE="$IPA_SIZE" REPO="$REPO" IPA="$BASE/T-Max-ios.ipa" node -e '
+            const e = process.env;
+            const raw = "https://raw.githubusercontent.com/" + e.REPO + "/main/clients/ios/assets/icon.png";
+            const src = {
+              name: "T-Max",
+              identifier: "com.muguiwara23.tmax.source",
+              subtitle: "Reproductor de IPTV para la familia",
+              description: "T-Max para iPhone y iPad (IPA sin firmar: tu app de instalación lo firma con tu certificado).",
+              iconURL: raw,
+              website: "https://github.com/" + e.REPO,
+              tintColor: "#4C8DFF",
+              apps: [{
+                name: "T-Max",
+                bundleIdentifier: "com.muguiwara23.tmax",
+                developerName: "Arturo",
+                subtitle: "Reproductor de IPTV",
+                localizedDescription: "Reproductor de IPTV (Xtream, M3U y Stalker) con guía, películas y series, para uso familiar.",
+                iconURL: raw,
+                tintColor: "#4C8DFF",
+                category: "entertainment",
+                versions: [{
+                  version: e.APP,
+                  buildVersion: e.BUILD,
+                  date: new Date().toISOString().slice(0, 10),
+                  localizedDescription: e.NOTES || ("T-Max " + e.APP),
+                  downloadURL: e.IPA,
+                  size: Number(e.SIZE),
+                  minOSVersion: "16.4"
+                }],
+                appPermissions: { entitlements: [], privacy: {} }
+              }],
+              news: []
+            };
+            require("fs").writeFileSync("out/altstore.json", JSON.stringify(src, null, 2));'
+          cat out/altstore.json
           ls -la out
           echo "TAG=$TAG" >> "$GITHUB_ENV"
           echo "APP=$APP" >> "$GITHUB_ENV"
