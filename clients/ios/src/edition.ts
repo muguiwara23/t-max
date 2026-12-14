@@ -2,11 +2,11 @@
 // edition.json lo reemplaza el Action "T-MaxPro" al compilar (desde el secreto TMAX_PRO_LISTAS).
 import { getDb, getSetting, setSetting } from './data/db';
 import { deleteSource, listSources, saveSource } from './data/sources';
-import { proSourceId, readEdition } from './edition-model';
-import editionJson from './edition.json';
+import { PRO } from './edition-flag';
+import { proSourceId } from './edition-model';
+import { rebuildLineup } from './data/lineup';
 
-export const PRO = readEdition(editionJson);
-export const IS_PRO = PRO !== null;
+export { IS_PRO, PRO } from './edition-flag';
 
 /**
  * Deja las listas de T-MaxPro tal cual vienen en la app. Se llama al abrir, antes de mirar las fuentes.
@@ -15,6 +15,10 @@ export const IS_PRO = PRO !== null;
 export async function ensureProSources(): Promise<boolean> {
   if (!PRO) return false;
   const current = await listSources();
+  // Si ya hay canales pero las secciones están vacías (p. ej. versión anterior de T-MaxPro), se arman.
+  const db0 = await getDb();
+  const filled = await db0.getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM auto_names');
+  if (!filled?.n) await rebuildLineup().catch(() => {});
   const same = (await getSetting('proFingerprint')) === PRO.fingerprint
     && current.length === PRO.lists.length
     && PRO.lists.every((l, i) => current.some((c) => c.id === proSourceId(i) && c.type === l.type));

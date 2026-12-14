@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { FlatList, StyleSheet, View } from 'react-native';
 
+import { IS_PRO } from '../edition';
 import Pressable from '../ui/Press';
 
 import { moveItem, type GroupSortMode } from '../data/mapping';
@@ -158,7 +159,7 @@ export default function GroupsList({ filter, dataVersion, onOpen, onChanged }: P
     <View style={{ flex: 1 }}>
       <View style={styles.head}>
         <T kind="title" weight="bold" style={{ flex: 1 }}>Grupos</T>
-        {currentProfile().kid ? null : filter ? (
+        {currentProfile().kid || IS_PRO ? null : filter ? (
           <Button compact icon="edit" label="Editar" onPress={() => setEditing(true)} />
         ) : data.sections.length > 1 ? (
           <T kind="caption" color={colors.textTertiary}>Elige una fuente para editar</T>

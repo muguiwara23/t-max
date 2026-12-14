@@ -12,6 +12,8 @@ export interface SourceConfig {
   username?: string;
   epgUrl?: string;
   timezone?: string;
+  /** T-MaxPro: país de la lista para los canales que no lo dicen (MX, LATAM, US, ES, UK). */
+  country?: string;
   /** Ajustes propios de esta fuente (formato, User-Agent, guía, subtítulos…). */
   settings?: SourceSettings;
 }

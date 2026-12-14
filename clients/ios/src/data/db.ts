@@ -70,6 +70,13 @@ const MIGRATIONS: string[] = [
    UPDATE groups SET ch_count = (SELECT COUNT(*) FROM channels c WHERE c.group_id = groups.id);
    ALTER TABLE user_channels ADD COLUMN custom_name TEXT;
    ALTER TABLE user_groups ADD COLUMN custom_name TEXT;`,
+  // v9: T-MaxPro acomoda solo los canales en secciones (México, Latinoamérica, Deportes, Entretenimiento).
+  // Se rehace al actualizar las listas. En T-Max normal quedan vacías.
+  `CREATE TABLE IF NOT EXISTS auto_sections (
+     section TEXT NOT NULL, key TEXT NOT NULL, sort INTEGER NOT NULL, PRIMARY KEY (section, key));
+   CREATE INDEX IF NOT EXISTS idx_auto_sort ON auto_sections(section, sort);
+   CREATE TABLE IF NOT EXISTS auto_names (
+     key TEXT PRIMARY KEY NOT NULL, clean_name TEXT NOT NULL, quality INTEGER NOT NULL DEFAULT 0, alts TEXT);`,
 ];
 
 export function getDb(): Promise<SQLite.SQLiteDatabase> {
@@ -91,7 +98,7 @@ export function getDb(): Promise<SQLite.SQLiteDatabase> {
 }
 
 /** Inserta muchas filas en lotes (pocas llamadas al puente nativo). */
-async function insertMany<T extends object>(db: SQLite.SQLiteDatabase, table: string, cols: (keyof T & string)[], rows: T[]): Promise<void> {
+export async function insertMany<T extends object>(db: SQLite.SQLiteDatabase, table: string, cols: (keyof T & string)[], rows: T[]): Promise<void> {
   const per = Math.max(1, Math.floor(900 / cols.length));
   for (let i = 0; i < rows.length; i += per) {
     const batch = rows.slice(i, i + per);
@@ -160,5 +167,6 @@ export async function setSetting(key: string, value: string): Promise<void> {
 export async function wipeAll(): Promise<void> {
   const db = await getDb();
   await db.execAsync('DELETE FROM programmes; DELETE FROM channels; DELETE FROM groups; DELETE FROM sources; DELETE FROM user_channels; DELETE FROM user_groups; DELETE FROM settings; ' +
-      'DELETE FROM vod_categories; DELETE FROM vod_items; DELETE FROM user_vod; DELETE FROM reminders; DELETE FROM recordings;');
+      'DELETE FROM vod_categories; DELETE FROM vod_items; DELETE FROM user_vod; DELETE FROM reminders; DELETE FROM recordings; ' +
+      'DELETE FROM auto_sections; DELETE FROM auto_names;');
 }

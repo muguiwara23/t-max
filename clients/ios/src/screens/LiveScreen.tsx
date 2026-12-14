@@ -361,7 +361,7 @@ export default function LiveScreen({ dataVersion, previewEnabled, onFullscreen, 
         {!phone && !compact && <T kind="title" weight="semibold" style={{ fontVariant: ['tabular-nums'] }}>{hhmm(now)}</T>}
       </View>
 
-      {sources.length > 1 && (
+      {!IS_PRO && sources.length > 1 && (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: 4 }}>
           {sources.map((src) => (
             <SourceTab key={src.id} label={src.name} active={filter === src.id} onPress={() => setFilter(src.id)} />

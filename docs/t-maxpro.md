@@ -7,6 +7,7 @@ T-MaxPro es la misma app que T-Max, pero:
 - no busca actualizaciones en los Releases públicos (instalaría la app normal);
 - tiene otro nombre e identificador (`com.muguiwara23.tmax.pro`, `com.muguiwara23.tmax.tv.pro`), así que puede
   convivir con T-Max en el mismo aparato.
+- **acomoda solos los canales** de todas las listas en 4 secciones (ver abajo).
 
 Las listas **nunca** están en el repositorio: viven en un secreto de GitHub y solo se meten en la copia que compila el
 Action. En el repositorio, `clients/ios/src/edition.json` siempre dice `{ "pro": null }` (una prueba lo revisa).
@@ -72,6 +73,7 @@ Puedes poner una o varias listas. Los datos de ejemplo son inventados (`*.test`)
 | `portal`, `mac` | Stalker |
 | `epg` | Guía XMLTV propia (opcional) |
 | `formato` | `hls`, `ts` o `auto` (opcional; si no, el de la app) |
+| `pais` | País de la lista para los canales que no dicen de dónde son: `MX`, `LATAM`, `US`, `ES` o `UK` (opcional) |
 | `actualizar_horas` | Cada cuántas horas se actualizan solas las listas al abrir (0 = nunca; 24 si no se pone) |
 
 Si el secreto falta o está mal escrito, el Action falla al principio con un aviso que dice qué campo falta (sin
@@ -82,3 +84,22 @@ mostrar nunca tus datos).
 Al abrir, la app compara sus listas con las que trae adentro. Si compilaste con un secreto distinto, las reemplaza
 y las vuelve a descargar. Los favoritos y nombres propios de los canales se conservan mientras la lista siga en la
 misma posición dentro de `listas`.
+
+## Canales acomodados solos
+
+Cada vez que se actualiza una lista, T-MaxPro junta los canales de **todas** las listas y arma:
+
+| Sección | Qué lleva |
+|---|---|
+| **México** | Todo lo de México, incluidos los deportes |
+| **Latinoamérica** | Todo lo latino (y de cada país latinoamericano), incluidos los deportes |
+| **Deportes** | Solo deportes de México, EE. UU., España y Reino Unido |
+| **Entretenimiento** | Lo de México y Latinoamérica que no es deporte |
+
+- Un canal puede salir en dos secciones (un deporte mexicano va en México y en Deportes).
+- Lo que no entra en ninguna sección no se muestra.
+- El país se lee del nombre del canal ("US |", "MX:", "[ES]", "USA ESPN"…) y, si no lo trae, del nombre del grupo, en
+  cualquier idioma (Mexico, Mexican, Mexique, MX, Latino, Latin, LatinAmerica…). Si tampoco, se usa `pais` de la lista.
+- Los nombres se limpian ("US | ESPN HD" → "ESPN") y los repetidos se juntan: se queda la mejor calidad.
+- Las reglas están en `clients/ios/src/data/lineup-model.ts` (con pruebas en `clients/ios/test/lineup.test.ts`).
+- T-Max normal no cambia: esto solo existe en T-MaxPro.

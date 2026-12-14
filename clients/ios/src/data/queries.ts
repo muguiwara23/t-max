@@ -1,5 +1,7 @@
 // Lecturas para las pantallas. Solo fuentes activas; los grupos ocultos por el usuario no aparecen.
+import { IS_PRO } from '../edition-flag';
 import { getDb, getSetting, setSetting } from './db';
+import { SECTIONS } from './lineup-model';
 import { sortGroups, type ChannelRow, type GroupSortMode, type ProgrammeRow } from './mapping';
 
 export const FAVORITES = '__fav';
@@ -39,8 +41,13 @@ export interface ChannelItem extends ChannelRow {
 /** `null` = todas las fuentes. */
 export type SourceFilter = string | null;
 
-const srcCond = (f: SourceFilter, alias = 'c') => (f ? ` AND ${alias}.source_id = ?` : '');
-const srcParam = (f: SourceFilter) => (f ? [f] : []);
+// T-MaxPro: las listas se ven juntas (acomodadas en secciones), así que nunca se filtra por lista.
+const srcCond = (f: SourceFilter, alias = 'c') => (f && !IS_PRO ? ` AND ${alias}.source_id = ?` : '');
+const srcParam = (f: SourceFilter) => (f && !IS_PRO ? [f] : []);
+/** Grupos virtuales de T-MaxPro: "auto:mx", "auto:latam", "auto:sports", "auto:ent". */
+export const AUTO_PREFIX = 'auto:';
+/** T-MaxPro: solo los canales que entraron en alguna sección (lo demás se esconde). */
+const IN_LINEUP = () => (IS_PRO ? ' AND an.key IS NOT NULL' : '');
 
 const HIDDEN_JOIN = `LEFT JOIN groups gg ON gg.id = c.group_id
   LEFT JOIN user_groups ug ON ug.source_id = gg.source_id AND ug.source_group_id = gg.source_group_id`;
@@ -56,6 +63,7 @@ export async function setGroupSortMode(sourceId: string, mode: GroupSortMode): P
 }
 
 export async function listGroups(filter: SourceFilter, opts: { includeHidden?: boolean } = {}): Promise<{ pinned: GroupItem[]; all: GroupItem; sections: SourceSection[] }> {
+  if (IS_PRO) return listAutoGroups();
   const db = await getDb();
   // El número de canales de cada grupo se guarda al actualizar la lista (ch_count): antes se contaban aquí todos
   // los canales de todas las listas (más de 50 mil) cada vez que se abría la app. Si falta (base vieja), se cuenta.
@@ -109,13 +117,47 @@ export async function listGroups(filter: SourceFilter, opts: { includeHidden?: b
   };
 }
 
-const CHANNEL_COLS = `c.*, s.type AS source_type, COALESCE(u.favorite, 0) AS favorite, u.manual_sort AS manual_sort, u.custom_name AS custom_name`;
+const CHANNEL_COLS = `c.*, s.type AS source_type, COALESCE(u.favorite, 0) AS favorite, u.manual_sort AS manual_sort, u.custom_name AS custom_name, an.clean_name AS clean_name`;
 /** Canales que el usuario no ocultó. */
 const CH_VISIBLE = `COALESCE(u.hidden, 0) = 0`;
-const CHANNEL_FROM = `FROM channels c JOIN sources s ON s.id = c.source_id AND s.enabled = 1 LEFT JOIN user_channels u ON u.key = c.key ${HIDDEN_JOIN}`;
+const CHANNEL_FROM = `FROM channels c JOIN sources s ON s.id = c.source_id AND s.enabled = 1 LEFT JOIN user_channels u ON u.key = c.key ${HIDDEN_JOIN}
+  LEFT JOIN auto_names an ON an.key = c.key`;
 
-function fix(rows: (Omit<ChannelItem, 'favorite'> & { favorite: number; custom_name?: string | null })[]): ChannelItem[] {
-  return rows.map(({ custom_name, ...r }) => ({ ...r, favorite: !!r.favorite, original_name: r.name, name: custom_name || r.name }));
+// Nombre que se ve: el propio de la persona; si no, el limpio de T-MaxPro; si no, el de la lista.
+function fix(rows: (Omit<ChannelItem, 'favorite'> & { favorite: number; custom_name?: string | null; clean_name?: string | null })[]): ChannelItem[] {
+  return rows.map(({ custom_name, clean_name, ...r }) => ({ ...r, favorite: !!r.favorite, original_name: r.name, name: custom_name || clean_name || r.name }));
+}
+
+/** T-MaxPro: las 4 secciones automáticas como una sola "lista". */
+async function listAutoGroups(): Promise<{ pinned: GroupItem[]; all: GroupItem; sections: SourceSection[] }> {
+  const db = await getDb();
+  const counts = await db.getAllAsync<{ section: string; n: number }>(
+    `SELECT a.section, COUNT(*) AS n FROM auto_sections a
+       JOIN channels c ON c.key = a.key JOIN sources s ON s.id = c.source_id AND s.enabled = 1
+       LEFT JOIN user_channels u ON u.key = a.key
+      WHERE COALESCE(u.hidden, 0) = 0 GROUP BY a.section`,
+  );
+  const n = new Map(counts.map((r) => [r.section, r.n]));
+  const groups: GroupItem[] = SECTIONS.filter((x) => (n.get(x.id) ?? 0) > 0)
+    .map((x, i) => ({ id: AUTO_PREFIX + x.id, name: x.name, count: n.get(x.id)!, providerSort: i }));
+  const total = await db.getFirstAsync<{ n: number }>(
+    `SELECT COUNT(*) AS n FROM auto_names an JOIN channels c ON c.key = an.key JOIN sources s ON s.id = c.source_id AND s.enabled = 1
+       LEFT JOIN user_channels u ON u.key = an.key WHERE COALESCE(u.hidden, 0) = 0`,
+  );
+  const fav = await db.getFirstAsync<{ n: number }>(
+    `SELECT COUNT(*) AS n FROM user_channels u JOIN channels c ON c.key = u.key JOIN sources s ON s.id = c.source_id AND s.enabled = 1 WHERE u.favorite = 1`,
+  );
+  const rec = await db.getFirstAsync<{ n: number }>(
+    `SELECT COUNT(*) AS n FROM user_channels u JOIN channels c ON c.key = u.key JOIN sources s ON s.id = c.source_id AND s.enabled = 1 WHERE u.last_watched IS NOT NULL`,
+  );
+  return {
+    pinned: [
+      { id: FAVORITES, name: 'Favoritos', count: fav?.n ?? 0, special: true },
+      { id: RECENTS, name: 'Recientes', count: Math.min(rec?.n ?? 0, 30), special: true },
+    ],
+    all: { id: ALL, name: 'Todos', count: total?.n ?? 0, special: true },
+    sections: groups.length ? [{ sourceId: 'pro', sourceName: 'T-MaxPro', mode: 'provider', groups }] : [],
+  };
 }
 
 export async function channelsIn(groupId: string, filter: SourceFilter): Promise<ChannelItem[]> {
@@ -128,7 +170,16 @@ export async function channelsIn(groupId: string, filter: SourceFilter): Promise
     return fix(await db.getAllAsync(`SELECT ${CHANNEL_COLS} ${CHANNEL_FROM} WHERE u.last_watched IS NOT NULL ${srcCond(filter)} ORDER BY u.last_watched DESC LIMIT 30`, p));
   }
   if (groupId === ALL) {
+    if (IS_PRO) return fix(await db.getAllAsync(`SELECT ${CHANNEL_COLS} ${CHANNEL_FROM} WHERE an.key IS NOT NULL AND ${CH_VISIBLE} ORDER BY an.clean_name LIMIT 5000`));
     return fix(await db.getAllAsync(`SELECT ${CHANNEL_COLS} ${CHANNEL_FROM} WHERE ${NOT_HIDDEN} AND ${CH_VISIBLE} ${srcCond(filter)} ORDER BY s.sort, c.sort LIMIT 5000`, p));
+  }
+  if (groupId.startsWith(AUTO_PREFIX)) {
+    return fix(await db.getAllAsync(
+      `SELECT ${CHANNEL_COLS} FROM auto_sections a JOIN channels c ON c.key = a.key JOIN sources s ON s.id = c.source_id AND s.enabled = 1
+         LEFT JOIN user_channels u ON u.key = c.key LEFT JOIN auto_names an ON an.key = c.key
+        WHERE a.section = ? AND ${CH_VISIBLE} ORDER BY a.sort`,
+      [groupId.slice(AUTO_PREFIX.length)],
+    ));
   }
   return fix(await db.getAllAsync(`SELECT ${CHANNEL_COLS} ${CHANNEL_FROM} WHERE c.group_id = ? AND ${CH_VISIBLE} ORDER BY c.sort`, [groupId]));
 }
@@ -138,9 +189,9 @@ export async function searchChannels(q: string, filter: SourceFilter): Promise<C
   const t = q.trim();
   if (!t) return [];
   if (/^\d+$/.test(t)) {
-    return fix(await db.getAllAsync(`SELECT ${CHANNEL_COLS} ${CHANNEL_FROM} WHERE c.number = ? AND ${NOT_HIDDEN} ${srcCond(filter)} ORDER BY s.sort LIMIT 50`, [Number(t), ...srcParam(filter)]));
+    return fix(await db.getAllAsync(`SELECT ${CHANNEL_COLS} ${CHANNEL_FROM} WHERE c.number = ? AND ${NOT_HIDDEN}${IN_LINEUP()} ${srcCond(filter)} ORDER BY s.sort LIMIT 50`, [Number(t), ...srcParam(filter)]));
   }
-  return fix(await db.getAllAsync(`SELECT ${CHANNEL_COLS} ${CHANNEL_FROM} WHERE (c.name LIKE ? OR u.custom_name LIKE ?) AND ${NOT_HIDDEN} ${srcCond(filter)} ORDER BY s.sort, c.sort LIMIT 200`, [`%${t}%`, `%${t}%`, ...srcParam(filter)]));
+  return fix(await db.getAllAsync(`SELECT ${CHANNEL_COLS} ${CHANNEL_FROM} WHERE (c.name LIKE ? OR u.custom_name LIKE ? OR an.clean_name LIKE ?) AND ${NOT_HIDDEN}${IN_LINEUP()} ${srcCond(filter)} ORDER BY s.sort, c.sort LIMIT 200`, [`%${t}%`, `%${t}%`, `%${t}%`, ...srcParam(filter)]));
 }
 
 export async function setGroupHidden(sourceId: string, sourceGroupId: string, hidden: boolean): Promise<void> {

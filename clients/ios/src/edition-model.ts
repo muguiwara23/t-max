@@ -7,7 +7,7 @@ export type ProType = 'xtream' | 'm3u' | 'stalker';
 export interface ProList {
   name: string;
   type: ProType;
-  config: { server?: string; username?: string; epgUrl?: string; settings?: { autoRefreshHours?: number; format?: 'auto' | 'ts' | 'm3u8' } };
+  config: { server?: string; username?: string; epgUrl?: string; country?: string; settings?: { autoRefreshHours?: number; format?: 'auto' | 'ts' | 'm3u8' } };
   secrets: { password?: string; m3uUrl?: string; mac?: string };
 }
 
@@ -49,22 +49,24 @@ export function parseProConfig(raw: unknown): ProEdition {
     const fmt = s(r.formato ?? r.format).toLowerCase();
     const format: 'auto' | 'ts' | 'm3u8' | undefined = fmt === 'hls' || fmt === 'm3u8' ? 'm3u8' : fmt === 'ts' ? 'ts' : fmt === 'auto' ? 'auto' : undefined;
     const settings: ProList['config']['settings'] = { autoRefreshHours: hours, ...(format ? { format } : {}) };
+    // País de la lista para los canales que no dicen de dónde son (MX, LATAM, US, ES, UK). Opcional.
+    const country = s(r.pais ?? r['país'] ?? r.country).toUpperCase() || undefined;
     if (type === 'xtream') {
       const server = s(r.servidor ?? r.server);
       const username = s(r.usuario ?? r.username);
       const password = s(r.contrasena ?? r['contraseña'] ?? r.password);
       if (!server || !username || !password) throw new Error(`Lista ${n} (xtream): faltan "servidor", "usuario" o "contrasena".`);
-      return { name, type, config: { server, username, epgUrl: epg, settings }, secrets: { password } };
+      return { name, type, config: { server, username, epgUrl: epg, country, settings }, secrets: { password } };
     }
     if (type === 'm3u') {
       const url = s(r.url ?? r.m3u ?? r.m3uUrl);
       if (!url) throw new Error(`Lista ${n} (m3u): falta "url".`);
-      return { name, type, config: { epgUrl: epg, settings }, secrets: { m3uUrl: url } };
+      return { name, type, config: { epgUrl: epg, country, settings }, secrets: { m3uUrl: url } };
     }
     const server = s(r.portal ?? r.servidor ?? r.server);
     const mac = s(r.mac).toUpperCase();
     if (!server || !/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(mac)) throw new Error(`Lista ${n} (stalker): faltan "portal" o una "mac" válida (00:1A:79:…).`);
-    return { name, type, config: { server, epgUrl: epg, settings }, secrets: { mac } };
+    return { name, type, config: { server, epgUrl: epg, country, settings }, secrets: { mac } };
   });
 
   return { lists, fingerprint: fingerprintOf(JSON.stringify(lists)) };

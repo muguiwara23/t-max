@@ -12,6 +12,8 @@ import {
   type Programme,
 } from '@tmax/core';
 
+import { IS_PRO } from '../edition-flag';
+import { rebuildLineup } from './lineup';
 import { fetchHttp } from '../platform/http';
 import { replaceSourceContent, replaceVodContent } from './db';
 import { logEvent } from './diag';
@@ -220,6 +222,11 @@ export async function refreshSource(source: Source, progress: Progress = () => {
         ...(vodCounts ?? {}),
       },
     });
+    // T-MaxPro: rehacer las secciones automáticas con los canales nuevos.
+    if (IS_PRO) {
+      progress('Acomodando canales…');
+      await rebuildLineup().catch(() => {});
+    }
     progress(result === 'ok' ? 'Listo' : epgError ? 'Listo (sin guía)' : 'Listo (sin películas/series)');
   } catch (e) {
     const msg = redact(humanError(e), secretList);
