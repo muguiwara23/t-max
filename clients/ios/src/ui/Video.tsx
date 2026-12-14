@@ -127,6 +127,11 @@ const Video = forwardRef<VideoHandle, Props>(function Video({ channel, style, on
     }
   };
 
+  // Diagnóstico: si al agrandar aparece otra vez "Reproductor creado", el video se volvió a crear (no debería).
+  useEffect(() => {
+    if (!bare) logEvent({ kind: 'info', msg: 'Reproductor creado' });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Avisar qué conexión está en uso (el DVR no abre otra si el proveedor solo permite una).
   const token = useRef(Math.random().toString(36).slice(2));
   useEffect(() => {

@@ -16,6 +16,13 @@ AltStore, SideStore, Feather…). Dirección fija, siempre apunta a la última v
 
 La IPA va sin firmar: la app de instalación la firma con el certificado de la persona.
 
+## v1.2.2
+
+- Reproductor único: el contenedor del video ya no cambia de "forma" al agrandar (React Native podía mover la vista de
+  mpv de lugar y el video recargaba).
+- Diagnóstico: anota "Reproductor creado" y "Pantalla completa con el mismo video" para confirmar que no recarga.
+- Sin probar todavía en dispositivo.
+
 ## v1.2.1
 
 - **Sin "Todas las listas":** TV en vivo siempre muestra una sola lista (la última que usaste, o la primera).

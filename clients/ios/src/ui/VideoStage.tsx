@@ -8,6 +8,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useSyncExternalStor
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import type { PlaybackState, ProgressEvent } from 'expo-mpv';
 
+import { logEvent } from '../data/diag';
 import type { ChannelItem } from '../data/queries';
 import Video, { type VideoHandle } from './Video';
 
@@ -65,14 +66,16 @@ export function VideoStageHost() {
   const channel = currentChannel();
   const slot = activeSlot();
   const r = slot?.rect;
-  const box: StyleProp<ViewStyle> = full
-    ? StyleSheet.absoluteFill
+  // Siempre las MISMAS propiedades (solo cambian los números): si el contenedor cambiara de "forma", React Native
+  // podría aplanarlo o desaplanarlo y mover la vista de mpv a otro padre al agrandar (y el video recargaría).
+  const box: ViewStyle = full
+    ? { position: 'absolute', left: 0, top: 0, width: '100%', height: '100%', borderRadius: 0, overflow: 'hidden', opacity: 1 }
     : channel && r && r.w > 0 && r.h > 0
-      ? { position: 'absolute', left: r.x, top: r.y, width: r.w, height: r.h, borderRadius: slot!.radius, overflow: 'hidden' }
-      : styles.hidden;
+      ? { position: 'absolute', left: r.x, top: r.y, width: r.w, height: r.h, borderRadius: slot!.radius, overflow: 'hidden', opacity: 1 }
+      : { position: 'absolute', left: 0, top: 0, width: 1, height: 1, borderRadius: 0, overflow: 'hidden', opacity: 0 };
   return (
     <>
-      <View style={box} pointerEvents="none">
+      <View style={box} pointerEvents="none" collapsable={false}>
         <Video
           ref={(h) => { player.current = h; }}
           channel={channel}
@@ -179,6 +182,7 @@ export const FullVideo = forwardRef<VideoHandle, FullProps>(function FullVideo(p
     full = props;
     handoff = null;
     bump();
+    logEvent({ kind: 'info', channel: props.channel.name, msg: last?.key === props.channel.key ? 'Pantalla completa con el mismo video (sin recargar)' : 'Pantalla completa: canal nuevo' });
     // Si el video ya estaba corriendo (venía de la ventanita), la pantalla completa se entera de cómo va.
     const key = props.channel.key;
     const t = setTimeout(() => {
@@ -202,6 +206,3 @@ export const FullVideo = forwardRef<VideoHandle, FullProps>(function FullVideo(p
   return null;
 });
 
-const styles = StyleSheet.create({
-  hidden: { position: 'absolute', left: 0, top: 0, width: 0, height: 0, opacity: 0 },
-});
