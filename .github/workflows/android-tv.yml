@@ -93,7 +93,16 @@ jobs:
           URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/$TAG/T-Max-TV.apk"
           node -e "require('fs').writeFileSync('dist/tv.json', JSON.stringify({tv: process.argv[1], apk: process.argv[2], date: new Date().toISOString().slice(0, 10)}))" "$V" "$URL"
           cat dist/tv.json
-          gh release delete "$TAG" --cleanup-tag -y 2>/dev/null || true
-          gh release create "$TAG" dist/T-Max-TV.apk dist/tv.json --title "T-Max TV $V" --notes "App para Android TV. Se instala sola desde T-Max TV (Ajustes → Buscar actualización)." --prerelease --latest=false --target "$GITHUB_SHA"
-          gh release delete tv-latest --cleanup-tag -y 2>/dev/null || true
-          gh release create tv-latest dist/tv.json --title "T-Max TV · aviso de versión" --notes "Lo lee T-Max TV para saber si hay versión nueva. Apunta a $TAG." --prerelease --latest=false --target "$GITHUB_SHA"
+          # Nunca se borra nada antes de tener lo nuevo: si la publicación ya existe, solo se reemplazan sus archivos
+          # (sin crear etiquetas). Así, si algo falla, lo anterior sigue funcionando.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/T-Max-TV.apk dist/tv.json --clobber
+          else
+            gh release create "$TAG" dist/T-Max-TV.apk dist/tv.json --title "T-Max TV $V" --notes "App para Android TV. Se instala sola desde T-Max TV (Ajustes → Buscar actualización)." --prerelease --latest=false --target "$GITHUB_SHA"
+          fi
+          if gh release view tv-latest >/dev/null 2>&1; then
+            gh release upload tv-latest dist/tv.json --clobber
+            gh release edit tv-latest --notes "Lo lee T-Max TV para saber si hay versión nueva. Apunta a $TAG."
+          else
+            gh release create tv-latest dist/tv.json --title "T-Max TV · aviso de versión" --notes "Lo lee T-Max TV para saber si hay versión nueva. Apunta a $TAG." --prerelease --latest=false --target "$GITHUB_SHA"
+          fi
