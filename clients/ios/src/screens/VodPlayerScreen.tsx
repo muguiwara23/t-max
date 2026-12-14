@@ -5,6 +5,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { PanResponder, Platform, ScrollView, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 
+import Scrim from '../ui/Scrim';
 import Pressable from '../ui/Press';
 import { redact } from '@tmax/core';
 
@@ -429,8 +430,8 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
 
       {overlay && (
         <>
-          <View style={styles.topScrim} pointerEvents="none" />
-          <View style={styles.bottomScrim} pointerEvents="none" />
+          <Scrim edge="top" strength={0.75} style={{ top: 0, height: 150 }} />
+          <Scrim edge="bottom" style={{ bottom: 0, height: compact ? '75%' : '50%' }} />
           <View style={styles.top} pointerEvents="box-none">
             <Pressable accessibilityLabel="Volver" onPress={close} style={styles.round}><Icon name="back" size={20} /></Pressable>
             <View style={{ flex: 1, marginLeft: 12 }}>
@@ -566,13 +567,12 @@ const styles = StyleSheet.create({
   skip: { position: 'absolute', right: 24, bottom: 120, paddingHorizontal: 18, paddingVertical: 12, borderRadius: radius.pill, backgroundColor: colors.accent },
   root: { ...StyleSheet.absoluteFill, backgroundColor: '#000' },
   center: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', padding: 24 },
-  topScrim: { position: 'absolute', left: 0, right: 0, top: 0, height: 140, backgroundColor: '#00000080' },
-  bottomScrim: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 220, backgroundColor: '#00000066' },
   top: { position: 'absolute', left: 12, right: 12, top: 12, flexDirection: 'row', alignItems: 'center', gap: 10 },
   round: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.overlayPanel, alignItems: 'center', justifyContent: 'center' },
   tracks: { position: 'absolute', zIndex: 20, elevation: 20, maxHeight: '60%', right: 24, bottom: 200, width: 360, maxWidth: '85%', borderRadius: radius.xl, backgroundColor: colors.overlayPanel, padding: 16, gap: 4 },
   trackRow: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 6, borderRadius: radius.sm },
-  bottom: { position: 'absolute', left: 12, right: 12, bottom: 12, borderRadius: radius.xl, backgroundColor: colors.overlayPanel, paddingHorizontal: 24, paddingVertical: 18, gap: 14 },
+  // Sin caja: los textos van directo sobre el degradado (Scrim).
+  bottom: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 36, paddingTop: 18, paddingBottom: 24, gap: 14 },
   timeRow: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   time: { width: 72, textAlign: 'center', fontVariant: ['tabular-nums'] },
   barHit: { flex: 1, height: 36, justifyContent: 'center' },
@@ -586,7 +586,7 @@ const styles = StyleSheet.create({
   sideCompact: { top: 8, bottom: 8, left: 8 },
   tracksCompact: { top: 8, bottom: undefined, right: 8, maxHeight: '94%', padding: 12 },
   playBtnCompact: { width: 56, height: 56, borderRadius: 28 },
-  bottomCompact: { paddingVertical: 10, paddingHorizontal: 16, gap: 8, left: 8, right: 8, bottom: 8 },
+  bottomCompact: { paddingTop: 10, paddingBottom: 10, paddingHorizontal: 20, gap: 8 },
   playBtn: { width: 76, height: 76, borderRadius: 38, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   upNext: { position: 'absolute', zIndex: 30, elevation: 30, right: 24, bottom: 24, width: 300, maxWidth: '80%', borderRadius: radius.lg, backgroundColor: colors.overlayPanel, padding: 14, gap: 2 },

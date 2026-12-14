@@ -16,6 +16,17 @@ AltStore, SideStore, Feather…). Dirección fija, siempre apunta a la última v
 
 La IPA va sin firmar: la app de instalación la firma con el certificado de la persona.
 
+## v1.2.1
+
+- **Sin "Todas las listas":** TV en vivo siempre muestra una sola lista (la última que usaste, o la primera).
+  Las listas ya no se mezclan al abrir la app.
+- **Un solo reproductor:** la ventanita y la pantalla completa son el mismo video (`ui/VideoStage.tsx`), así que
+  agrandar o regresar ya no vuelve a cargar el canal. Con Stalker también evita pedirle al portal dos enlaces
+  seguidos, que algunos portales rechazan.
+- **Degradado en lugar de caja:** en pantalla completa (TV en vivo, películas y series) la información va sobre un
+  degradado negro de lado a lado (`ui/Scrim.tsx`, con react-native-svg; sin librerías nuevas).
+- Sin probar todavía en dispositivo.
+
 ## v1.2.0 (más de T-Max TV, en iPhone/iPad y Android)
 
 - **Trakt** (opcional, Ajustes → Películas y series): con la app de Trakt de la persona (Client ID/Secret). Sin QR:

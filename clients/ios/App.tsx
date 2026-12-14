@@ -24,6 +24,7 @@ import LiveScreen from './src/screens/LiveScreen';
 import MultiScreen from './src/screens/MultiScreen';
 import MyProgramsScreen from './src/screens/MyProgramsScreen';
 import PlayerScreen from './src/screens/PlayerScreen';
+import { VideoStageHost } from './src/ui/VideoStage';
 import ProfilePicker from './src/screens/ProfilePicker';
 import SettingsScreen from './src/screens/SettingsScreen';
 import VodPlayerScreen from './src/screens/VodPlayerScreen';
@@ -237,6 +238,8 @@ export default function App() {
           </View>
         </View>
       </SafeAreaView>
+      {/* Reproductor único de TV en vivo: la ventanita y la pantalla completa son el mismo (no recarga al agrandar). */}
+      <VideoStageHost />
       <DvrEngine onChange={() => setDvrVersion((v) => v + 1)} />
       <UpdateBanner hidden={!!player || !!vodPlayer || !!multi || !!picking} />
       {vodPlayer && <VodPlayerScreen request={vodPlayer} onClose={() => { setVodPlayer(null); setProgressVersion((v) => v + 1); }} />}

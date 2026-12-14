@@ -22,10 +22,12 @@ import { hhmm, type ProgrammeRow } from '../data/mapping';
 import { setSleep, sleepUntil } from '../data/sleep';
 import { markWatched, programmesFor, renameChannel, toggleFavorite, type ChannelItem } from '../data/queries';
 import RenameModal from '../ui/RenameModal';
+import Scrim from '../ui/Scrim';
 import { colors, radius } from '../theme';
 import Icon from '../ui/Icon';
 import { Chip, T } from '../ui/kit';
-import Video, { type VideoHandle } from '../ui/Video';
+import { type VideoHandle } from '../ui/Video';
+import { FullVideo } from '../ui/VideoStage';
 import { permissionPath } from '../platform/device';
 
 interface Props {
@@ -314,10 +316,10 @@ export default function PlayerScreen({ list, startIndex, onClose, autoRecord, on
   return (
     <View style={styles.root}>
       <StatusBar hidden />
-      <Video
+      {/* El video lo dibuja el reproductor único de la app (ui/VideoStage), debajo de esta pantalla. */}
+      <FullVideo
         ref={video}
         channel={channel}
-        style={StyleSheet.absoluteFill}
         onState={setState}
         onStarted={(ms, format) => setStartMs({ ms, format })}
         onProgress={onProgress}
@@ -335,8 +337,8 @@ export default function PlayerScreen({ list, startIndex, onClose, autoRecord, on
 
       {overlay && (
         <>
-          <View style={styles.topScrim} pointerEvents="none" />
-          <View style={styles.bottomScrim} pointerEvents="none" />
+          <Scrim edge="top" strength={0.75} style={{ top: 0, height: compact ? 96 : 150 }} />
+          <Scrim edge="bottom" style={{ bottom: 0, height: compact ? '78%' : '58%' }} />
           <View style={styles.top} pointerEvents="box-none">
             <Pressable accessibilityLabel="Volver" onPress={() => { void stopRec(); leave(); }} style={styles.round}><Icon name="back" size={20} /></Pressable>
             <View style={{ flex: 1, marginLeft: 12 }}>
@@ -478,9 +480,8 @@ function Ctl({ compact, icon, label, onPress, big, active }: { compact?: boolean
 }
 
 const styles = StyleSheet.create({
-  root: { ...StyleSheet.absoluteFill, backgroundColor: '#000' },
-  topScrim: { position: 'absolute', left: 0, right: 0, top: 0, height: 120, backgroundColor: '#00000080' },
-  bottomScrim: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 310, backgroundColor: '#00000066' },
+  // Transparente: el video está debajo (reproductor único).
+  root: { ...StyleSheet.absoluteFill },
   top: { position: 'absolute', left: 12, right: 12, top: 12, flexDirection: 'row', alignItems: 'center', gap: 10 },
   round: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.overlayPanel, alignItems: 'center', justifyContent: 'center' },
   pill: { height: 34, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: colors.overlayPanel, flexDirection: 'row', alignItems: 'center', gap: 8 },
@@ -489,15 +490,16 @@ const styles = StyleSheet.create({
   sideRow: { height: 66, marginBottom: 2, borderRadius: radius.md, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 10 },
   tracks: { position: 'absolute', zIndex: 20, elevation: 20, maxHeight: '60%', right: 24, bottom: 300, width: 360, maxWidth: '85%', borderRadius: radius.xl, backgroundColor: colors.overlayPanel, padding: 16, gap: 4 },
   trackRow: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 6, borderRadius: radius.sm },
-  bottom: { position: 'absolute', left: 12, right: 12, bottom: 12, borderRadius: radius.xl, backgroundColor: colors.overlayPanel, paddingHorizontal: 24, paddingVertical: 20, gap: 14 },
-  bar: { height: 6, borderRadius: 3, backgroundColor: '#34394380', overflow: 'hidden' },
+  // Sin caja: los textos van directo sobre el degradado (Scrim).
+  bottom: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 36, paddingTop: 20, paddingBottom: 24, gap: 14 },
+  bar: { height: 6, borderRadius: 3, backgroundColor: '#FFFFFF33', overflow: 'hidden' },
   barFill: { height: 6, backgroundColor: colors.accent },
   controls: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 12 },
-  ctl: { backgroundColor: '#FFFFFF14', alignItems: 'center', justifyContent: 'center' },
+  ctl: { backgroundColor: '#FFFFFF1F', alignItems: 'center', justifyContent: 'center' },
   sideCompact: { top: 8, bottom: 8, left: 8 },
   tracksCompact: { top: 8, bottom: undefined, right: 8, maxHeight: '94%', padding: 12 },
   playBtnCompact: { width: 56, height: 56, borderRadius: 28 },
-  bottomCompact: { paddingVertical: 10, paddingHorizontal: 16, gap: 8, left: 8, right: 8, bottom: 8 },
+  bottomCompact: { paddingTop: 10, paddingBottom: 10, paddingHorizontal: 20, gap: 8 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   playBtn: { width: 76, height: 76, borderRadius: 38, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
 });

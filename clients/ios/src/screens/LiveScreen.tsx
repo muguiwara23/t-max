@@ -41,7 +41,7 @@ import { colors, font, radius } from '../theme';
 import Icon from '../ui/Icon';
 import RenameModal from '../ui/RenameModal';
 import { Button, Chip, T } from '../ui/kit';
-import Video from '../ui/Video';
+import { VideoSlot } from '../ui/VideoStage';
 import { useBack } from '../ui/back';
 import { canEditLocks } from '../ui/family';
 import { useIsCompact, useIsPhone } from '../ui/layout';
@@ -163,9 +163,8 @@ export default function LiveScreen({ dataVersion, previewEnabled, onFullscreen, 
       const list = (await listSources()).filter((x) => x.enabled);
       setSources(list);
       const saved = await getSetting('liveSource');
-      // Con una sola fuente no hay pestañas: se trabaja directo sobre ella (así se pueden editar sus grupos).
-      if (list.length === 1) setFilterState(list[0]!.id);
-      else setFilterState(saved && list.some((x) => x.id === saved) ? saved : null);
+      // Siempre se trabaja sobre UNA lista (nunca todas revueltas): la última que se usó, o la primera.
+      setFilterState(list.length === 0 ? null : saved && list.some((x) => x.id === saved) ? saved : list[0]!.id);
     })().catch(() => {});
   }, [dataVersion]);
 
@@ -363,7 +362,6 @@ export default function LiveScreen({ dataVersion, previewEnabled, onFullscreen, 
 
       {sources.length > 1 && (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: 4 }}>
-          <SourceTab label="Todas" active={filter === null} onPress={() => setFilter(null)} />
           {sources.map((src) => (
             <SourceTab key={src.id} label={src.name} active={filter === src.id} onPress={() => setFilter(src.id)} />
           ))}
@@ -394,7 +392,7 @@ export default function LiveScreen({ dataVersion, previewEnabled, onFullscreen, 
       ) : mode === 'guide' ? (
         <View style={{ flex: 1, gap: 12 }}>
           <View style={[styles.guideTop, phone && { height: undefined, minHeight: 120 }, compact && { display: 'none' }]}>
-            {!phone && <Video channel={previewEnabled ? (guideSelected?.c ?? selected) : null} style={styles.guideVideo} />}
+            {!phone && <VideoSlot channel={previewEnabled ? (guideSelected?.c ?? selected) : null} style={styles.guideVideo} />}
             <View style={[styles.panel, { flex: 1, padding: 16, gap: 6 }]}>
               {guideSelected ? (
                 <>
@@ -534,10 +532,9 @@ export default function LiveScreen({ dataVersion, previewEnabled, onFullscreen, 
             )}
           </View>
 
-          <ScrollView style={compact ? { display: 'none' } : phone ? { flexGrow: 0, display: selected ? 'flex' : 'none' } : { flex: 1 }}
-            contentContainerStyle={{ gap: phone ? 8 : 12 }} scrollEnabled={!phone} showsVerticalScrollIndicator={false}>
-            <View>
-              <Video channel={previewEnabled ? selected : null} style={[styles.preview, phone && { borderRadius: radius.md }]} />
+          <View style={compact ? { display: 'none' } : phone ? { flexGrow: 0, display: selected ? 'flex' : 'none' } : { flex: 1, gap: 12 }}>
+            {/* La ventanita queda fija (fuera del scroll): el reproductor único se dibuja encima de este hueco. */}
+            <VideoSlot channel={previewEnabled ? selected : null} style={[styles.preview, phone && { borderRadius: radius.md }]}>
               {selected && (
                 <View style={styles.previewBadges} pointerEvents="box-none">
                   <View style={styles.badge}><T kind="label" weight="semibold" lines={1}>{selected.number ?? ''} · {selected.name}</T></View>
@@ -550,8 +547,10 @@ export default function LiveScreen({ dataVersion, previewEnabled, onFullscreen, 
                   <Icon name="expand" size={20} />
                 </Pressable>
               )}
-            </View>
-            {phone ? null : selected ? (
+            </VideoSlot>
+            {!phone && (
+          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: 12 }} showsVerticalScrollIndicator={false}>
+            {selected ? (
               <View style={[styles.panel, { padding: 16, gap: 8 }]}>
                 {sel.current ? (
                   <>
@@ -599,6 +598,8 @@ export default function LiveScreen({ dataVersion, previewEnabled, onFullscreen, 
               </View>
             )}
           </ScrollView>
+            )}
+          </View>
         </View>
       )}
     </View>
