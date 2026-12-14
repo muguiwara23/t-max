@@ -57,7 +57,18 @@ jobs:
           TMAX_KEYSTORE_PASSWORD: ${{ secrets.TMAX_KEYSTORE_PASSWORD }}
           TMAX_KEY_ALIAS: ${{ secrets.TMAX_KEY_ALIAS }}
           TMAX_KEY_PASSWORD: ${{ secrets.TMAX_KEY_PASSWORD }}
-        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=armeabi-v7a,arm64-v8a
+        # Si falla por la red (Gradle no pudo bajar un complemento o una dependencia), se espera y se intenta una
+        # vez más. Un error de código no se reintenta: falla igual que antes.
+        run: |
+          set -o pipefail
+          if ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=armeabi-v7a,arm64-v8a 2>&1 | tee /tmp/gradle.log; then exit 0; fi
+          if grep -qiE "could not resolve|was not found in any of the following sources|Could not (GET|HEAD)|timed out|Connection (reset|refused)|Received status code (429|5[0-9][0-9])" /tmp/gradle.log; then
+            echo "::warning::Falla de red al bajar dependencias de Gradle; se reintenta en 30 s."
+            sleep 30
+            ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=armeabi-v7a,arm64-v8a
+          else
+            exit 1
+          fi
       - name: Renombrar
         run: |
           mkdir -p ../../dist
