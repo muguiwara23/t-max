@@ -4,6 +4,18 @@ App React Native (Expo SDK 57) con reproducción por **libmpv** (`expo-mpv` / MP
 
 **Todo corre en el dispositivo:** fuentes, canales y guía en SQLite local; contraseñas y MAC en el Keychain. El iPad habla directo con las fuentes del usuario. No hay cuentas, servidores de T-Max ni telemetría.
 
+## Instalar y actualizar desde FlareStore o AltStore
+
+`Publicar versión (todas las apps)` deja en el Release una fuente con formato AltStore (la leen FlareStore,
+AltStore, SideStore, Feather…). Dirección fija, siempre apunta a la última versión publicada:
+
+    https://github.com/muguiwara23/t-max/releases/latest/download/altstore.json
+
+- **FlareStore:** pestaña de repositorios → agregar repositorio → pegar la dirección.
+- **AltStore / SideStore:** Fuentes → + → pegar la dirección.
+
+La IPA va sin firmar: la app de instalación la firma con el certificado de la persona.
+
 ## v1.2.0 (más de T-Max TV, en iPhone/iPad y Android)
 
 - **Trakt** (opcional, Ajustes → Películas y series): con la app de Trakt de la persona (Client ID/Secret). Sin QR:
