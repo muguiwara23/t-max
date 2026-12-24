@@ -5,20 +5,55 @@
     "noUncheckedIndexedAccess": true,
     "allowImportingTsExtensions": true,
     "noEmit": true,
-    "types": ["node"],
+    "types": [
+      "node"
+    ],
     "paths": {
-      "@tmax/core": ["../../packages/core/src/index.ts"],
-      "@shared/*": ["../ios/src/*"],
-      "expo-sqlite": ["./shims/expo-sqlite.ts"],
-      "expo-secure-store": ["./shims/expo-secure-store.ts"],
-      "expo-file-system": ["./shims/expo-file-system.ts"],
-      "expo-sharing": ["./shims/expo-sharing.ts"],
-      "expo-notifications": ["./shims/expo-notifications.ts"],
-      "expo-media-library": ["./shims/expo-media-library.ts"],
-      "expo-media-library/legacy": ["./shims/expo-media-library.ts"],
-      "expo-intent-launcher": ["./shims/expo-intent-launcher.ts"],
-      "expo-mpv": ["./shims/expo-mpv/index.tsx"]
+      "@tmax/core": [
+        "../../packages/core/src/index.ts"
+      ],
+      "@shared/*": [
+        "../ios/src/*"
+      ],
+      "expo-sqlite": [
+        "./shims/expo-sqlite.ts"
+      ],
+      "expo-secure-store": [
+        "./shims/expo-secure-store.ts"
+      ],
+      "expo-file-system": [
+        "./shims/expo-file-system.ts"
+      ],
+      "expo-sharing": [
+        "./shims/expo-sharing.ts"
+      ],
+      "expo-notifications": [
+        "./shims/expo-notifications.ts"
+      ],
+      "expo-media-library": [
+        "./shims/expo-media-library.ts"
+      ],
+      "expo-media-library/legacy": [
+        "./shims/expo-media-library.ts"
+      ],
+      "expo-intent-launcher": [
+        "./shims/expo-intent-launcher.ts"
+      ],
+      "expo-mpv": [
+        "./shims/expo-mpv/index.tsx"
+      ],
+      "*": [
+        "./node_modules/@types/*",
+        "./node_modules/*"
+      ]
     }
   },
-  "include": ["index.ts", "pc", "shims", "src", "../ios/App.tsx", "../ios/src"]
+  "include": [
+    "index.ts",
+    "pc",
+    "shims",
+    "src",
+    "../ios/App.tsx",
+    "../ios/src"
+  ]
 }
