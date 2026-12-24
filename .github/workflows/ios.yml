@@ -42,8 +42,10 @@ jobs:
   build-ios:
     name: Compilar .ipa sin firmar (macOS)
     needs: check
-    runs-on: macos-15
-    timeout-minutes: 75
+    # Mac Intel: las Mac con chip Apple de GitHub suelen estar llenas y el trabajo se cancelaba sin empezar.
+    # La IPA sale igual (se compila para el iPhone/iPad, no para la Mac).
+    runs-on: macos-15-intel
+    timeout-minutes: 120
     env:
       EXPO_NO_TELEMETRY: '1'
     steps:

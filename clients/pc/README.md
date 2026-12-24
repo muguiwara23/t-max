@@ -45,7 +45,7 @@ GitHub → **Actions → "App PC (T-Max)" → Run workflow**. Instaladores en **
 | Sistema | Archivo | Notas |
 |---|---|---|
 | Windows | `T-Max PC_…_x64-setup.exe` (o `.msi`) | mpv ya incluido |
-| Mac (chip Apple) | `.dmg` | instala mpv con `brew install mpv`; si no sale el video, usa VLC |
+| Mac | `.dmg` (hecho para Mac Intel; en Mac con chip Apple corre con Rosetta) | instala mpv con `brew install mpv`; si no sale el video, usa VLC |
 | Linux | `.deb` o `.AppImage` | necesita `libmpv2` (`sudo apt install libmpv2`) |
 
 No están firmados: en Windows "Más información → Ejecutar de todas formas"; en Mac
