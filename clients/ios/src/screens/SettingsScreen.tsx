@@ -14,6 +14,7 @@ import { META_LABEL, getMetaPrefs, setMetaPrefs, testAddon, testTmdbKey, type Me
 import { AUDIO_LABEL, SUB_LABEL, getLangs, getTolerant, setLangs, setTolerant, type AudioLang, type SubLang } from '../data/playerPrefs';
 import { deriveStalkerDeviceIds } from '@tmax/core';
 
+import { IS_PC, PC_ACTIONS, keyLabel, pc, pcGet, pcKeys, pcSet, type PcAction } from '../platform/pc';
 import { IS_PRO } from '../edition';
 import { exportBackup, pickBackup, restoreBackup } from '../data/backup';
 import { clearLog, logAsText, readLog, type DiagEvent } from '../data/diag';
@@ -43,7 +44,7 @@ import { DEVICE, SECURE_STORE } from '../platform/device';
 
 
 
-type Cat = 'sources' | 'family' | 'channels' | 'player' | 'vod' | 'backup' | 'updates' | 'diag' | 'about';
+type Cat = 'sources' | 'pc' | 'family' | 'channels' | 'player' | 'vod' | 'backup' | 'updates' | 'diag' | 'about';
 const CATS: { id: Cat | 'soon'; name: string }[] = [
   { id: 'sources', name: 'Fuentes' },
   { id: 'family', name: 'Perfiles y control parental' },
@@ -58,7 +59,10 @@ const CATS: { id: Cat | 'soon'; name: string }[] = [
 ];
 // T-MaxPro: las listas vienen puestas; no se pueden ver ni cambiar, ni respaldar, ni actualizar la app desde aquí.
 const PRO_HIDDEN = new Set<Cat | 'soon'>(['sources', 'backup', 'updates']);
-const SHOWN_CATS = IS_PRO ? CATS.filter((c) => !PRO_HIDDEN.has(c.id)) : CATS;
+const SHOWN_CATS = IS_PC
+  // T-Max PC: su propia sección (motor de video, teclado, exportar para la TV) y sin "Actualizaciones" del celular.
+  ? [CATS[0]!, { id: 'pc' as const, name: 'Computadora' }, ...CATS.slice(1).filter((c) => c.id !== 'updates')]
+  : IS_PRO ? CATS.filter((c) => !PRO_HIDDEN.has(c.id)) : CATS;
 
 function ago(ms: number | null): string {
   if (!ms) return 'nunca';
@@ -284,7 +288,7 @@ export default function SettingsScreen({ onDataChanged, startWithAdd, onPickProf
                 </View>
               ))}
               <T kind="caption" color={colors.textSecondary}>
-                Las contraseñas y MAC se guardan cifradas en {SECURE_STORE} de este {DEVICE}. T-Max no tiene servidores ni cuentas: el {DEVICE} habla directo con tus fuentes.
+                {IS_PC ? 'Las contraseñas y MAC se guardan solo en esta computadora (sin cifrar, igual que en el respaldo).' : `Las contraseñas y MAC se guardan cifradas en ${SECURE_STORE} de este ${DEVICE}.`} T-Max no tiene servidores ni cuentas: el {DEVICE} habla directo con tus fuentes.
               </T>
             </>
           )}
@@ -464,6 +468,7 @@ export default function SettingsScreen({ onDataChanged, startWithAdd, onPickProf
             </>
           )}
 
+          {cat === 'pc' && IS_PC && <PcSettings />}
           {cat === 'about' && (
             <>
               <T kind="title" weight="bold">Acerca de</T>
@@ -771,6 +776,97 @@ function MetaSettings() {
 }
 
 /** Saltar intro, resumen y créditos con TheIntroDB. Apagado por defecto: encendido, manda qué título ves. */
+/** T-Max PC: lo que solo existe en la computadora (todo se guarda en esta PC, no en el respaldo). */
+function PcSettings() {
+  const [engine, setEngine] = useState(pcGet('pcEngine', 'mpv'));
+  const [hw, setHw] = useState(pcGet('pcHwdec', 'auto-safe'));
+  const [secs, setSecs] = useState(pcGet('pcCacheSecs', ''));
+  const [extra, setExtra] = useState(pcGet('pcMpvExtra', ''));
+  const [full, setFull] = useState(pcGet('pcAutoFull') === '1');
+  const [keys, setKeys] = useState(pcKeys());
+  const [waiting, setWaiting] = useState<PcAction | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!waiting) return;
+    const onKey = (e: KeyboardEvent) => {
+      e.preventDefault();
+      const next = { ...keys, [waiting]: e.key };
+      setKeys(next);
+      pcSet('pcKeys', JSON.stringify(next));
+      setWaiting(null);
+    };
+    window.addEventListener('keydown', onKey, { once: true });
+    return () => window.removeEventListener('keydown', onKey);
+  }, [waiting, keys]);
+
+  const applyMpv = () => void pc()?.applyMpvSettings().then(() => setMsg('Ajustes de mpv aplicados.'));
+
+  return (
+    <>
+      <T kind="title" weight="bold">Motor de video</T>
+      <T color={colors.textSecondary}>
+        mpv va dentro de la ventana (el mismo motor del iPad). Si un canal no abre, prueba con VLC o con mpv en su propia
+        ventana: tienen que estar instalados en esta computadora.
+      </T>
+      <View style={[styles.card, { flexWrap: 'wrap' }]}>
+        {([['mpv', 'mpv (dentro de T-Max)'], ['vlc', 'VLC (ventana aparte)'], ['mpv-ext', 'mpv (ventana aparte)']] as const).map(([v, l]) => (
+          <Chip key={v} label={l} active={engine === v} onPress={() => { setEngine(v); pcSet('pcEngine', v); }} />
+        ))}
+      </View>
+
+      <T kind="title" weight="bold" style={{ marginTop: 12 }}>Opciones de mpv</T>
+      <T color={colors.textSecondary}>Decodificación por hardware:</T>
+      <View style={[styles.card, { flexWrap: 'wrap' }]}>
+        {([['auto-safe', 'Automática'], ['no', 'Apagada (CPU)'], ['d3d11va', 'D3D11 (Windows)'], ['nvdec', 'NVIDIA'], ['vaapi', 'VA-API (Linux)'], ['videotoolbox', 'Mac']] as const).map(([v, l]) => (
+          <Chip key={v} label={l} active={hw === v} onPress={() => { setHw(v); pcSet('pcHwdec', v); applyMpv(); }} />
+        ))}
+      </View>
+      <View style={{ gap: 6 }}>
+        <T color={colors.textSecondary}>Segundos de buffer (vacío = el normal):</T>
+        <TextInput value={secs} onChangeText={(v) => { const n = v.replace(/[^0-9]/g, ''); setSecs(n); pcSet('pcCacheSecs', n); }} onBlur={applyMpv}
+          placeholder="Por ejemplo 20" placeholderTextColor={colors.textTertiary} style={[styles.input, { maxWidth: 240 }]} />
+      </View>
+      <View style={{ gap: 6, marginTop: 8 }}>
+        <T color={colors.textSecondary}>Opciones extra de mpv, una por línea (nombre=valor). Para quien sabe lo que hace:</T>
+        <TextInput value={extra} onChangeText={(v) => { setExtra(v); pcSet('pcMpvExtra', v); }} onBlur={applyMpv} multiline
+          placeholder={'demuxer-lavf-o=reconnect=1\nvolume-max=150'} placeholderTextColor={colors.textTertiary}
+          style={[styles.input, { height: 120, paddingTop: 10, textAlignVertical: 'top' }]} />
+      </View>
+      {msg && <T color={colors.textSecondary}>{msg}</T>}
+
+      <T kind="title" weight="bold" style={{ marginTop: 12 }}>Pantalla</T>
+      <View style={[styles.card, { flexWrap: 'wrap' }]}>
+        <Chip label={full ? 'Pantalla completa al abrir un canal: sí' : 'Pantalla completa al abrir un canal: no'} active={full}
+          onPress={() => { setFull(!full); pcSet('pcAutoFull', full ? '0' : '1'); }} />
+      </View>
+
+      <T kind="title" weight="bold" style={{ marginTop: 12 }}>Atajos de teclado</T>
+      <T color={colors.textSecondary}>Toca un atajo y luego presiona la tecla que quieras.</T>
+      <View style={{ gap: 6 }}>
+        {PC_ACTIONS.map((a) => (
+          <View key={a.id} style={styles.card}>
+            <T style={{ flex: 1 }}>{a.label}</T>
+            <Chip label={waiting === a.id ? 'Presiona una tecla…' : keyLabel(keys[a.id])} active={waiting === a.id} onPress={() => setWaiting(a.id)} />
+          </View>
+        ))}
+        <Button label="Volver a los atajos de fábrica" style={{ alignSelf: 'flex-start' }} onPress={() => { pcSet('pcKeys', '{}'); setKeys(pcKeys()); }} />
+      </View>
+
+      <T kind="title" weight="bold" style={{ marginTop: 12 }}>Pasar la configuración a otros aparatos</T>
+      <T color={colors.textSecondary}>
+        Guarda un archivo con tus listas, grupos, canales, favoritos y ajustes. En la TV: abre en esta PC la página de
+        "Configurar desde el celular" de la TV y usa Restaurar. En iPhone, iPad o Android: Ajustes → Respaldo → Restaurar
+        (el archivo de "Respaldo" de aquí mismo).
+      </T>
+      <View style={[styles.card, { flexWrap: 'wrap' }]}>
+        <Button variant="primary" label="Exportar para la TV…" onPress={() => void pc()?.exportTv().then((p) => p && setMsg(`Guardado: ${p}`)).catch((e) => setMsg(String(e)))} />
+      </View>
+      <T color={colors.textTertiary}>T-Max PC {pc()?.version ?? ''}</T>
+    </>
+  );
+}
+
 function SkipSettings() {
   const [m, setM] = useState<SkipMode | null>(null);
   useEffect(() => {

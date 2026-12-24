@@ -241,6 +241,7 @@ const Video = forwardRef<VideoHandle, Props>(function Video({ channel, style, on
 export default Video;
 
 const styles = StyleSheet.create({
-  box: { backgroundColor: '#000', overflow: 'hidden' },
+  // En T-Max PC el video se dibuja detrás de la página: la caja tiene que ser transparente.
+  box: { backgroundColor: Platform.OS === 'web' ? 'transparent' : '#000', overflow: 'hidden' },
   status: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', padding: 16 },
 });

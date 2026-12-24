@@ -1,11 +1,30 @@
-// T-Max PC: solo un cascarón. Todo lo demás (listas, grupos, respaldos) está en TypeScript (../src).
-// Plugins: http (pedir listas sin las restricciones del navegador), dialog y fs (abrir/guardar respaldos).
+// T-Max PC: cascarón en Rust. La app es la misma del iPad (react-native-web); aquí solo van las piezas que el
+// navegador no tiene: base de datos SQLite, archivos, abrir VLC/mpv externos y el video con mpv (plugin libmpv).
+mod db;
+mod files;
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_libmpv::init())
+        .manage(db::Dbs::default())
+        .invoke_handler(tauri::generate_handler![
+            db::db_open,
+            db::db_exec,
+            db::db_run,
+            db::db_all,
+            files::app_dirs,
+            files::fs_stat,
+            files::fs_remove,
+            files::fs_mkdir,
+            files::fs_write_text,
+            files::fs_read_text,
+            files::fs_copy,
+            files::copy_to_videos,
+            files::open_external,
+        ])
         .run(tauri::generate_context!())
         .expect("no se pudo abrir T-Max PC");
 }

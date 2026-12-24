@@ -93,3 +93,22 @@ specific language governing permissions and limitations under the License.
   verificada el 2026-12-13). "QR Code" es marca registrada de DENSO WAVE INCORPORATED.
 - **Para qué:** el código QR de la pantalla para conectar Trakt en T-Max TV (abre la página de activación).
 - **Dónde:** dependencia de `clients/tv` (sin cambios); se dibuja con react-native-svg en `clients/tv/src/QrCode.tsx`.
+
+## tauri-plugin-libmpv — MPL-2.0 (dependencia de T-Max PC)
+
+- **Origen:** https://github.com/nini22P/tauri-plugin-libmpv (licencia verificada en el repositorio: Mozilla Public License 2.0).
+- **Qué se usa:** se instala como dependencia (crate de Rust y paquete `tauri-plugin-libmpv-api`), sin modificarlo. Mete el
+  video de mpv en la ventana de T-Max PC.
+- **Dónde:** `clients/pc/src-tauri/Cargo.toml`, `clients/pc/package.json`, `clients/pc/shims/expo-mpv/index.tsx`.
+
+## libmpv-wrapper — LGPL-2.1 (binario incluido en T-Max PC)
+
+- **Origen:** https://github.com/nini22P/libmpv-wrapper (licencia verificada en el repositorio: GNU LGPL 2.1).
+- **Qué se usa:** la librería compilada (`libmpv-wrapper.dll/.so/.dylib`) que descarga el Action al compilar y va junto al
+  programa. No se modifica.
+
+## mpv (libmpv) — LGPL-2.1+ (binario incluido en T-Max PC para Windows)
+
+- **Origen:** https://mpv.io — en Windows se incluye `libmpv-2.dll` de las compilaciones "lgpl" de
+  https://github.com/zhongfly/mpv-winbuild, que descarga el Action al compilar. En Mac y Linux se usa el mpv instalado en
+  el sistema. No se modifica.

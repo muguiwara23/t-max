@@ -1,27 +1,56 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "T-Max PC",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "com.muguiwara23.tmax.pc",
   "build": {
     "frontendDist": "../dist",
-    "devUrl": "http://localhost:5173",
-    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:8081",
+    "beforeDevCommand": "npm run web",
     "beforeBuildCommand": "npm run build"
   },
   "app": {
     "windows": [
-      { "label": "main", "title": "T-Max PC", "width": 1280, "height": 820, "minWidth": 980, "minHeight": 620 }
+      {
+        "label": "main",
+        "title": "T-Max PC",
+        "width": 1366,
+        "height": 820,
+        "minWidth": 1024,
+        "minHeight": 640,
+        "transparent": true,
+        "backgroundColor": "#0A0B0D00",
+        "center": true
+      }
     ],
-    "security": { "csp": null }
+    "security": {
+      "csp": null
+    },
+    "macOSPrivateApi": true
   },
   "bundle": {
     "active": true,
     "targets": "all",
     "category": "Utility",
-    "shortDescription": "Configurador de listas de T-Max",
-    "longDescription": "Configura listas, grupos y canales en la computadora y exporta el respaldo para T-Max en la TV, el iPad, el iPhone y Android.",
+    "shortDescription": "T-Max para computadora",
+    "longDescription": "Reproductor de IPTV T-Max (la misma app de la TV y el iPad) para Windows, Mac y Linux, con video por mpv.",
     "license": "GPL-3.0-only",
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"]
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "resources": {
+      "lib/*": "./"
+    },
+    "linux": {
+      "deb": {
+        "depends": [
+          "libmpv2"
+        ]
+      }
+    }
   }
 }

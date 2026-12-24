@@ -25,6 +25,7 @@ import LiveScreen from './src/screens/LiveScreen';
 import MultiScreen from './src/screens/MultiScreen';
 import MyProgramsScreen from './src/screens/MyProgramsScreen';
 import PlayerScreen from './src/screens/PlayerScreen';
+import { IS_PC } from './src/platform/pc';
 import { VideoStageHost } from './src/ui/VideoStage';
 import ProfilePicker from './src/screens/ProfilePicker';
 import SettingsScreen from './src/screens/SettingsScreen';
@@ -210,7 +211,8 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <StatusBar style="light" />
-      <SafeAreaView style={styles.root} edges={['top', 'bottom', 'left', 'right']}>
+      {/* nativeID: en T-Max PC el video (mpv) va detrás de la página y aquí se abre el hueco para verlo. */}
+      <SafeAreaView nativeID="tmax-main" style={styles.root} edges={['top', 'bottom', 'left', 'right']}>
         <View style={[styles.shell, compact && styles.shellCompact, phone && styles.shellPhone]}>
           {phone ? <Rail horizontal section={section} onChange={(s) => void changeSection(s)} /> : <Rail compact={compact} section={section} onChange={(s) => void changeSection(s)} />}
           <View style={{ flex: 1 }}>
@@ -258,7 +260,7 @@ export default function App() {
         }} />
       )}
       {player && <PlayerScreen list={player.list} startIndex={player.index} autoRecord={player.autoRecord}
-        onMulti={phone ? undefined : (c) => { const list = player.list; setPlayer(null); setMulti({ first: c, list }); }} onClose={(last) => { setPlayer(null); setLiveFocus({ channel: last, n: Date.now() }); bump(); }} />}
+        onMulti={phone || IS_PC ? undefined : (c) => { const list = player.list; setPlayer(null); setMulti({ first: c, list }); }} onClose={(last) => { setPlayer(null); setLiveFocus({ channel: last, n: Date.now() }); bump(); }} />}
       {sleepWarn && !asleep && (
         <View style={styles.sleepWarn}>
           <T weight="semibold" style={{ flex: 1 }}>T-Max se va a dormir en 1 minuto.</T>

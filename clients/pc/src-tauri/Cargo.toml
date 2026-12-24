@@ -1,7 +1,7 @@
 [package]
 name = "tmax-pc"
-version = "0.1.0"
-description = "T-Max PC: configurador de listas para T-Max"
+version = "0.2.0"
+description = "T-Max PC"
 edition = "2021"
 license = "GPL-3.0-only"
 
@@ -13,11 +13,16 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["macos-private-api"] }
 # unsafe-headers: Stalker necesita mandar User-Agent y Cookie propios (el navegador normal no los deja poner).
 tauri-plugin-http = { version = "2", features = ["unsafe-headers"] }
 tauri-plugin-dialog = "2"
-tauri-plugin-fs = "2"
+# Video con mpv dentro de la ventana (MPL-2.0, github.com/nini22P/tauri-plugin-libmpv).
+tauri-plugin-libmpv = "0.3.2"
+# Base de datos local (la misma que usa la app en iPad/Android, pero desde Rust).
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 [profile.release]
 codegen-units = 1

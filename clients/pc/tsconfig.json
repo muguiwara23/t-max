@@ -1,23 +1,24 @@
 {
+  "extends": "expo/tsconfig.base",
   "compilerOptions": {
-    "target": "ES2022",
-    "lib": ["ES2022", "DOM", "DOM.Iterable"],
-    "module": "ESNext",
-    "moduleResolution": "Bundler",
-    "jsx": "react-jsx",
     "strict": true,
     "noUncheckedIndexedAccess": true,
-    "skipLibCheck": true,
-    "noEmit": true,
     "allowImportingTsExtensions": true,
-    "resolveJsonModule": true,
-    "isolatedModules": true,
+    "noEmit": true,
     "types": ["node"],
-    "baseUrl": ".",
     "paths": {
       "@tmax/core": ["../../packages/core/src/index.ts"],
-      "@shared/*": ["../ios/src/*"]
+      "@shared/*": ["../ios/src/*"],
+      "expo-sqlite": ["./shims/expo-sqlite.ts"],
+      "expo-secure-store": ["./shims/expo-secure-store.ts"],
+      "expo-file-system": ["./shims/expo-file-system.ts"],
+      "expo-sharing": ["./shims/expo-sharing.ts"],
+      "expo-notifications": ["./shims/expo-notifications.ts"],
+      "expo-media-library": ["./shims/expo-media-library.ts"],
+      "expo-media-library/legacy": ["./shims/expo-media-library.ts"],
+      "expo-intent-launcher": ["./shims/expo-intent-launcher.ts"],
+      "expo-mpv": ["./shims/expo-mpv/index.tsx"]
     }
   },
-  "include": ["src", "vite.config.ts"]
+  "include": ["index.ts", "pc", "shims", "src", "../ios/App.tsx", "../ios/src"]
 }

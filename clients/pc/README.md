@@ -1,54 +1,64 @@
-# T-Max PC (configurador)
+# T-Max PC
 
-App para **Windows, Mac y Linux** para armar tus listas con teclado y mouse y pasarlas a los aparatos con un archivo.
-No reproduce video (por ahora): solo configura.
+**La misma app de la TV y el iPad, para Windows, Mac y Linux.** No es una copia: usa el mismo código de
+`clients/ios` (pantallas, listas, guía, películas y series, TMDB, Trakt, perfiles, Mis programas…). Cada arreglo
+que se haga para el iPad le llega también a la PC.
 
-## Qué hace (0.1.0)
+## Cómo funciona
 
-- **Listas:** agregar, editar, probar y borrar listas Xtream/Dispatcharr, M3U y Stalker (con opciones avanzadas de Stalker).
-- **Grupos:** ocultar/mostrar (uno por uno o todos), cambiar el nombre (doble clic o ✎), ordenar como vienen, por
-  nombre o a mano (↑ ↓).
-- **Canales:** ocultar, cambiar el nombre, ordenar a mano dentro del grupo y marcar favoritos (★), con su orden.
-- **Ajustes de cada lista:** formato (TS/HLS), actualizar sola cada X horas, User-Agent, guía propia y ajuste de hora.
-- **Abrir un respaldo** de la TV o del iPad/iPhone/Android, editarlo y volver a exportarlo.
-- **Exportar** en el formato que ya lee cada app (no hubo que cambiar nada en ellas):
-  - **Para la TV** (`T-Max-TV-config-….json`): en la PC, abre en el navegador la página de "Configurar desde el
-    celular" de la TV (misma red Wi-Fi) → **Restaurar** → elige el archivo.
-  - **Para iPhone, iPad y Android** (`T-Max-config-….json`): pasa el archivo al aparato (AirDrop, Archivos, USB…) →
-    Ajustes → Respaldo → **Restaurar**.
+- **Pantallas:** la app del iPad (React Native) dibujada con *react-native-web* dentro de una ventana de **Tauri**.
+- **Piezas nativas:** lo que en el iPad habla con el sistema tiene su versión de PC en `shims/` (Metro las cambia solo
+  al compilar para web):
+  | En el iPad | En la PC |
+  |---|---|
+  | expo-sqlite | SQLite en Rust (`src-tauri/src/db.rs`) |
+  | expo-mpv | mpv dentro de la ventana (`tauri-plugin-libmpv`), un solo mpv detrás de la página |
+  | expo-file-system / sharing | archivos en Rust + "Guardar como…" |
+  | expo-notifications | avisos del sistema mientras T-Max PC está abierta |
+  | expo-media-library ("guardar en Fotos") | copiar a la carpeta Videos/T-Max |
+  | expo-secure-store | almacenamiento de la ventana (sin cifrar, como el respaldo) |
+- **Red:** todo lo que va a otros servidores sale por Rust (sin las reglas del navegador; con el User-Agent/cookie que
+  Stalker necesita). Directo de la PC a tus servidores: no hay servidores de T-Max.
+- **Lo exclusivo de PC** va detrás de un puente (`clients/ios/src/platform/pc.ts`), para que el código compartido no
+  dependa de Tauri.
 
-Los identificadores de grupo y de canal se calculan con el **mismo código** que usan las apps (`packages/core` +
-`clients/ios/src/data/mapping.ts`), así que lo que se edita aquí coincide exactamente en los aparatos.
+## Lo que la PC tiene de más (Ajustes → Computadora)
 
-La PC guarda tu configuración solo en esta computadora. Las contraseñas y la MAC van tal cual dentro del archivo que
-exportas (igual que el respaldo de las apps): guárdalo en un lugar seguro.
+- **Motor de video:** mpv dentro de T-Max, **VLC** en su ventana o mpv en su ventana (para canales que fallen).
+- **Opciones de mpv:** decodificación por hardware, segundos de buffer y opciones extra (nombre=valor).
+- **Atajos de teclado** a tu gusto (canal arriba/abajo, salir, pantalla completa, silencio, pausa, adelantar…).
+- **Pantalla completa** automática al abrir un canal.
+- **Exportar para la TV** (formato de T-Max TV) además del respaldo normal para iPhone/iPad/Android.
+
+## Por ahora no (en PC)
+
+- Multivista (un solo mpv por ventana).
+- Imagen en ventana (PiP).
+- Video integrado en Mac y Linux: el plugin de mpv solo está probado en Windows; en Mac/Linux, si no sale el video,
+  usa VLC o mpv en su ventana (Ajustes → Computadora).
+- Actualización automática.
 
 ## Compilar
 
-GitHub → **Actions → "App PC (T-Max)" → Run workflow**. Los instaladores quedan en **Artifacts** (14 días):
+GitHub → **Actions → "App PC (T-Max)" → Run workflow**. Instaladores en **Artifacts** (14 días):
 
-| Sistema | Archivo |
-|---|---|
-| Windows | `T-Max PC_…_x64-setup.exe` (o `.msi`) |
-| Mac (chip Apple e Intel) | `T-Max PC_…_universal.dmg` |
-| Linux | `.AppImage` o `.deb` |
+| Sistema | Archivo | Notas |
+|---|---|---|
+| Windows | `T-Max PC_…_x64-setup.exe` (o `.msi`) | mpv ya incluido |
+| Mac (chip Apple) | `.dmg` | instala mpv con `brew install mpv`; si no sale el video, usa VLC |
+| Linux | `.deb` o `.AppImage` | necesita `libmpv2` (`sudo apt install libmpv2`) |
 
-No están firmados:
-- **Windows:** "Windows protegió su PC" → **Más información → Ejecutar de todas formas**.
-- **Mac:** si dice que "está dañada" o "no se puede abrir", en Terminal: `xattr -cr "/Applications/T-Max PC.app"` y
-  ábrela de nuevo (o clic derecho → Abrir).
+No están firmados: en Windows "Más información → Ejecutar de todas formas"; en Mac
+`xattr -cr "/Applications/T-Max PC.app"`.
 
 ## Desarrollo
 
 ```
 cd clients/pc
 npm install
-npm test            # importar/exportar en los dos formatos
-npm run tauri dev   # app de escritorio (necesita Rust)
+npx tauri-plugin-libmpv-api setup-lib   # baja mpv para el video
+npm run tauri dev
 ```
 
-Tecnología: Tauri 2 (cascarón en Rust, ~10 MB) + React + TypeScript. Plugins: `http` (pedir listas sin las reglas del
-navegador y con el User-Agent/cookie que Stalker necesita), `dialog` y `fs` (abrir/guardar respaldos).
-Sin servidores, sin analítica: la PC se conecta directo a tus servidores.
-
-Estado: compilado y probado en Linux (interfaz con una lista de prueba). Sin probar todavía en Windows ni Mac.
+Estado (0.2.0): compilada y probada en Linux sin video (interfaz, base de datos, agregar una lista M3U de prueba,
+grupos, canales y vista previa). Sin probar todavía en Windows ni Mac, ni el video con mpv.

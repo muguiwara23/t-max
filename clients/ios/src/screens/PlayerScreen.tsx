@@ -21,6 +21,8 @@ import { FIT_LABEL, FITS, fitFor, mpvFitProps, setFit, type Fit } from '../data/
 import { hhmm, type ProgrammeRow } from '../data/mapping';
 import { setSleep, sleepUntil } from '../data/sleep';
 import { markWatched, programmesFor, renameChannel, toggleFavorite, type ChannelItem } from '../data/queries';
+import { IS_PC, pc, pcGet } from '../platform/pc';
+import { usePcKeys } from '../platform/usePcKeys';
 import RenameModal from '../ui/RenameModal';
 import Scrim from '../ui/Scrim';
 import { colors, radius } from '../theme';
@@ -240,6 +242,25 @@ export default function PlayerScreen({ list, startIndex, onClose, autoRecord, on
     if (recRef.current) void stopRec();
     setIndex((i) => (i + d + list.length) % list.length);
   };
+  // T-Max PC: atajos de teclado (se cambian en Ajustes → Computadora).
+  const pcMuted = useRef(false);
+  usePcKeys({
+    channelUp: () => go(-1),
+    channelDown: () => go(1),
+    back: () => (panel !== 'none' ? setPanel('none') : leave()),
+    info: () => (overlay ? setOverlay(false) : poke()),
+    guide: () => { setPanel((p) => (p === 'channels' ? 'none' : 'channels')); poke(); },
+    mute: () => {
+      pcMuted.current = !pcMuted.current;
+      void video.current?.setProp('mute', pcMuted.current ? 'yes' : 'no');
+    },
+  });
+  // T-Max PC: pantalla completa de la ventana al abrir un canal (si se eligió en Ajustes → Computadora).
+  useEffect(() => {
+    if (!IS_PC || pcGet('pcAutoFull') !== '1') return;
+    void pc()?.setFullscreen(true);
+    return () => void pc()?.setFullscreen(false);
+  }, []);
   const cur = progs.find((p) => p.start <= now && p.end > now);
   const next = progs.find((p) => p.start >= (cur?.end ?? now));
   const pct = cur ? Math.min(100, ((now - cur.start) / (cur.end - cur.start)) * 100) : 0;

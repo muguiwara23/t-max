@@ -5,6 +5,8 @@ import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { PanResponder, Platform, ScrollView, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 
+import { IS_PC, pc, pcGet } from '../platform/pc';
+import { usePcKeys } from '../platform/usePcKeys';
 import Scrim from '../ui/Scrim';
 import Pressable from '../ui/Press';
 import { redact } from '@tmax/core';
@@ -295,6 +297,21 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
     poke();
   };
   const seekBy = (delta: number) => seekTo(live.current.pos + delta);
+  // T-Max PC: atajos de teclado (se cambian en Ajustes → Computadora).
+  usePcKeys({
+    playPause: () => { state === 'paused' ? mpv.current?.play() : mpv.current?.pause(); poke(); },
+    seekBack: () => { seekBy(-10); poke(); },
+    seekForward: () => { seekBy(10); poke(); },
+    back: () => onClose(),
+    info: () => (overlay ? setOverlay(false) : poke()),
+    mute: () => void mpv.current?.setMuted(!vodMuted.current).then(() => { vodMuted.current = !vodMuted.current; }),
+  });
+  const vodMuted = useRef(false);
+  useEffect(() => {
+    if (!IS_PC || pcGet('pcAutoFull') !== '1') return;
+    void pc()?.setFullscreen(true);
+    return () => void pc()?.setFullscreen(false);
+  }, []);
 
   const openTracks = async (kind: 'audio' | 'subs') => {
     poke();
@@ -565,7 +582,8 @@ function Ctl({ compact, icon, label, onPress, big, caption }: { compact?: boolea
 
 const styles = StyleSheet.create({
   skip: { position: 'absolute', right: 24, bottom: 120, paddingHorizontal: 18, paddingVertical: 12, borderRadius: radius.pill, backgroundColor: colors.accent },
-  root: { ...StyleSheet.absoluteFill, backgroundColor: '#000' },
+  // En T-Max PC el video se dibuja detrás de la página: el fondo tiene que ser transparente.
+  root: { ...StyleSheet.absoluteFill, backgroundColor: Platform.OS === 'web' ? 'transparent' : '#000' },
   center: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', padding: 24 },
   top: { position: 'absolute', left: 12, right: 12, top: 12, flexDirection: 'row', alignItems: 'center', gap: 10 },
   round: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.overlayPanel, alignItems: 'center', justifyContent: 'center' },

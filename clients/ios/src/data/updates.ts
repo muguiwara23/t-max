@@ -28,7 +28,7 @@ async function fetchWithTimeout(url: string, init: RequestInit, ms: number): Pro
 }
 
 export async function cachedUpdate(): Promise<UpdateInfo | null> {
-  if (IS_PRO) return null; // T-MaxPro no se actualiza desde los Releases públicos (sería la app normal).
+  if (IS_PRO || Platform.OS === 'web') return null; // T-MaxPro y T-Max PC no se actualizan desde aquí.
   const raw = await getSetting('updateInfo');
   if (!raw) return null;
   try {
@@ -40,7 +40,7 @@ export async function cachedUpdate(): Promise<UpdateInfo | null> {
 
 /** Revisa si salió una versión (máx. una vez al día salvo force). Devuelve lo último conocido. */
 export async function checkForUpdate(force = false): Promise<UpdateInfo | null> {
-  if (IS_PRO) return null;
+  if (IS_PRO || Platform.OS === 'web') return null;
   const last = Number((await getSetting('updateLastCheck')) ?? 0) || null;
   if (!force && !shouldCheck(last, Date.now())) return cachedUpdate();
   const r = await fetchWithTimeout(LATEST, { headers: { Accept: 'application/json' }, cache: 'no-store' }, 15000);
