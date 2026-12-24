@@ -1,0 +1,77 @@
+name: App PC (T-Max)
+
+# T-Max PC: configurador para Windows, Mac y Linux (Tauri). Solo manual.
+# Deja los instaladores como archivos del Action (Artifacts), abajo en la página de la ejecución.
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pc-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Compilar (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+            args: --bundles nsis,msi
+            files: |
+              clients/pc/src-tauri/target/release/bundle/nsis/*.exe
+              clients/pc/src-tauri/target/release/bundle/msi/*.msi
+          - name: Mac
+            os: macos-latest
+            # Un solo instalador para Mac con chip Apple y Mac Intel.
+            args: --target universal-apple-darwin --bundles dmg
+            files: clients/pc/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          - name: Linux
+            os: ubuntu-22.04
+            args: --bundles appimage,deb
+            files: |
+              clients/pc/src-tauri/target/release/bundle/appimage/*.AppImage
+              clients/pc/src-tauri/target/release/bundle/deb/*.deb
+    defaults:
+      run:
+        working-directory: clients/pc
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: clients/pc/package-lock.json
+      - name: Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.name == 'Mac' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: clients/pc/src-tauri -> target
+      - name: Librerías de Linux
+        if: ${{ matrix.name == 'Linux' }}
+        working-directory: .
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - run: npm ci
+      - name: Tipos y pruebas
+        if: ${{ matrix.name == 'Linux' }}
+        run: |
+          npx tsc --noEmit
+          npm test
+      - name: Compilar
+        run: npx tauri build ${{ matrix.args }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: T-Max-PC-${{ matrix.name }}
+          path: ${{ matrix.files }}
+          retention-days: 14
+          if-no-files-found: error

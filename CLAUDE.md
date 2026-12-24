@@ -28,6 +28,7 @@ Lee esto antes de tocar el repositorio.
 - `clients/ios` — app React Native (Expo) para iPhone/iPad; consume `@tmax/core` vía `file:` y Metro (`metro.config.js`).
 - `clients/tv` — T-Max TV (Android TV; Apple TV después) con React Native TV (`react-native-tvos`). Comparte `clients/ios/src` (datos, reproductor, tipografía) vía Metro (`@shared/…`); pantallas propias para control remoto.
 - `clients/roku` — BrightScript.
+- `clients/pc` — T-Max PC (Windows, Mac, Linux) con Tauri: configurador de listas/grupos/canales que exporta el respaldo para la TV y los celulares. Reutiliza `@tmax/core` y funciones puras de `clients/ios/src` vía Vite (`@shared/…`). Sin reproductor (por ahora).
 - `clients/` — (futuro) `tv-web` (Tizen + webOS).
 
 No crear carpetas vacías para fases futuras.

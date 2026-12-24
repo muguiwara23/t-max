@@ -1,0 +1,26 @@
+[package]
+name = "tmax-pc"
+version = "0.1.0"
+description = "T-Max PC: configurador de listas para T-Max"
+edition = "2021"
+license = "GPL-3.0-only"
+
+[lib]
+name = "tmax_pc_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+# unsafe-headers: Stalker necesita mandar User-Agent y Cookie propios (el navegador normal no los deja poner).
+tauri-plugin-http = { version = "2", features = ["unsafe-headers"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
