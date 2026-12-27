@@ -1,6 +1,7 @@
 // Respaldo de T-Max TV al celular: listas (con sus contraseñas), favoritos, ocultos, orden, avance de
 // películas, perfiles, bloqueos y ajustes. Se descarga desde la página del celular y se restaura subiendo
 // el mismo archivo. No pasa por internet: va directo de la TV al celular por la red de la casa.
+import { pluginsForBackup, restorePlugins, type BackupPlugin } from '@shared/data/plugins';
 import { getDb } from '@shared/data/db';
 import { getSecrets, listSources, saveSource, setSourceEnabled } from '@shared/data/sources';
 
@@ -33,6 +34,8 @@ export interface Backup {
   sources: { id: string; type: string; name: string; enabled: boolean; config: unknown; secrets: unknown }[];
   tables: Record<string, Row[]>;
   settings: Row[];
+  /** Plugins instalados (dirección, encendido, opciones). Opcional. */
+  plugins?: BackupPlugin[];
 }
 
 export async function buildBackup(): Promise<string> {
@@ -47,7 +50,8 @@ export async function buildBackup(): Promise<string> {
     tables[t] = await db.getAllAsync<Row>(`SELECT * FROM ${t}`).catch(() => []);
   }
   const settings = (await db.getAllAsync<Row>('SELECT key, value FROM settings')).filter((r) => !skip(String(r.key)));
-  const b: Backup = { app: 'T-Max TV', format: 1, version: TV_VERSION, at: Date.now(), sources, tables, settings };
+  const plugins = await pluginsForBackup().catch(() => []);
+  const b: Backup = { app: 'T-Max TV', format: 1, version: TV_VERSION, at: Date.now(), sources, tables, settings, plugins };
   return JSON.stringify(b);
 }
 
@@ -82,5 +86,7 @@ export async function applyBackup(text: string): Promise<{ sources: number }> {
       await db.runAsync('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', [r.key, r.value == null ? '' : String(r.value)]);
     }
   });
+  // Plugins del respaldo: se vuelven a bajar (si no hay internet, se agregan después en Ajustes → Plugins).
+  await restorePlugins(b.plugins).catch(() => 0);
   return { sources: b.sources.length };
 }

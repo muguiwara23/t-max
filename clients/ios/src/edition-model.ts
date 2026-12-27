@@ -85,3 +85,44 @@ export function readEdition(json: unknown): ProEdition | null {
 
 /** Identificador fijo por posición: así favoritos y nombres propios sobreviven a una actualización. */
 export const proSourceId = (i: number) => `pro-${i}`;
+
+/**
+ * Plugins de T-MaxPro (secreto o variable TMAX_PRO_PLUGINS): direcciones de manifiestos, una por línea (o separadas
+ * por comas o espacios; también vale un arreglo JSON). Se instalan solos al abrir y nadie los puede quitar.
+ * Lanza un error claro si alguna no es una dirección http(s).
+ */
+export function parseProPlugins(raw: unknown): string[] {
+  let list: unknown[] = [];
+  if (Array.isArray(raw)) list = raw;
+  else if (typeof raw === 'string') {
+    const t = raw.trim();
+    if (!t) return [];
+    if (t.startsWith('[')) {
+      try {
+        const j = JSON.parse(t) as unknown;
+        list = Array.isArray(j) ? j : [];
+      } catch {
+        throw new Error('TMAX_PRO_PLUGINS empieza con "[" pero no es un arreglo JSON válido.');
+      }
+    } else list = t.split(/[\s,]+/);
+  }
+  const out: string[] = [];
+  for (const [i, x] of list.entries()) {
+    const u = typeof x === 'string' ? x.trim() : '';
+    if (!u) continue;
+    if (!/^https?:\/\/[^\s/@]+\/\S*$/i.test(u)) throw new Error(`Plugin ${i + 1}: debe ser la dirección completa (https://…) de su manifiesto.`);
+    if (!out.includes(u)) out.push(u);
+  }
+  if (out.length > 20) throw new Error('Máximo 20 plugins.');
+  return out;
+}
+
+/** Plugins integrados que trae edition.json (solo en T-MaxPro; vacío en T-Max normal o si vienen mal). */
+export function readProPlugins(json: unknown): string[] {
+  if (!readEdition(json)) return [];
+  try {
+    return parseProPlugins((json as Record<string, unknown>).proPlugins ?? []);
+  } catch {
+    return [];
+  }
+}

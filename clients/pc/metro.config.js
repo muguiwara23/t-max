@@ -26,6 +26,8 @@ const SHIMS = {
   'expo-intent-launcher': 'expo-intent-launcher.ts',
   'expo-build-properties': 'empty.ts',
   'expo-mpv': 'expo-mpv/index.tsx',
+  // Caja de los plugins: un iframe sin permisos.
+  'react-native-webview': 'react-native-webview.tsx',
 };
 const baseResolve = config.resolver.resolveRequest;
 config.resolver.resolveRequest = (context, moduleName, platform) => {

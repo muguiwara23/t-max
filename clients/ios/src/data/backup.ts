@@ -7,6 +7,7 @@ import * as SecureStore from 'expo-secure-store';
 import * as Sharing from 'expo-sharing';
 
 import { getDb } from './db';
+import { pluginsForBackup, restorePlugins, type BackupPlugin } from './plugins';
 import { reloadLocks } from './parental';
 import { loadCurrentProfile } from './profiles';
 import { invalidatePrefs } from './prefs';
@@ -33,6 +34,8 @@ interface BackupFile {
   /** Desde 0.9 (opcionales): datos guardados de los otros perfiles y lo bloqueado con PIN. */
   profile_stash?: Row[];
   locks?: Row[];
+  /** Desde 1.3 (opcional): plugins instalados (dirección, encendido, opciones). */
+  plugins?: BackupPlugin[];
 }
 
 const secretKey = (id: string) => `tmax.src.${id.replace(/[^A-Za-z0-9._-]/g, '_')}`;
@@ -59,6 +62,7 @@ export async function buildBackup(appVersion: string): Promise<BackupFile> {
     // Estas tablas existen solo si se usaron perfiles o bloqueos.
     profile_stash: await all('SELECT profile_id, kind, data FROM tv_profile_stash').catch(() => []),
     locks: await all('SELECT id, kind FROM tv_locks').catch(() => []),
+    plugins: await pluginsForBackup().catch(() => []),
   };
 }
 
@@ -156,5 +160,7 @@ export async function restoreBackup(b: BackupFile): Promise<{ sources: string[] 
   await loadCurrentProfile().catch(() => {});
   await reloadLocks().catch(() => {});
   await rescheduleReminders().catch(() => {});
+  // Plugins del respaldo: se vuelven a bajar (si no hay internet, se agregan después a mano).
+  await restorePlugins(b.plugins).catch(() => 0);
   return { sources: b.sources.map((s) => String(s.name ?? s.id)) };
 }

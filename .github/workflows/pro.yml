@@ -28,6 +28,7 @@ jobs:
       - name: El secreto TMAX_PRO_LISTAS existe y está bien escrito
         env:
           TMAX_PRO_LISTAS: ${{ secrets.TMAX_PRO_LISTAS }}
+          TMAX_PRO_PLUGINS: ${{ secrets.TMAX_PRO_PLUGINS || vars.TMAX_PRO_PLUGINS }}
         run: node --experimental-strip-types scripts/pro-edition.ts ios
 
   tv:

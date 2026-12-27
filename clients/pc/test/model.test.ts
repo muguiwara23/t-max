@@ -70,3 +70,12 @@ test('Archivos que no son de T-Max dan un error claro', () => {
   assert.throws(() => importBackup('hola'), /no es JSON/);
   assert.throws(() => importBackup('{"x":1}'), /no es un respaldo/);
 });
+
+test('los plugins pasan del respaldo del iPad a "Exportar para la TV"', () => {
+  const mobile = JSON.stringify({ format: 'tmax-backup', version: 1, sources: [], settings: [], plugins: [{ url: 'https://plugins.ejemplo.test/a/manifest.json', enabled: true, settings: { url1: 'x' } }] });
+  const { config } = importBackup(mobile);
+  const tv = JSON.parse(exportTv(config, '0.3.0')) as { plugins: { url: string }[] };
+  assert.equal(tv.plugins[0]!.url, 'https://plugins.ejemplo.test/a/manifest.json');
+  const back = importBackup(JSON.stringify(tv));
+  assert.equal(back.config.extra.plugins.length, 1);
+});

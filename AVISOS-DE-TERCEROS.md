@@ -112,3 +112,20 @@ specific language governing permissions and limitations under the License.
 - **Origen:** https://mpv.io — en Windows se incluye `libmpv-2.dll` de las compilaciones "lgpl" de
   https://github.com/zhongfly/mpv-winbuild, que descarga el Action al compilar. En Mac y Linux se usa el mpv instalado en
   el sistema. No se modifica.
+
+## Plugin "Internet Archive" (kino-plugin-archive) — Apache-2.0
+
+- **Origen:** https://github.com/kinotvapp/kino-plugin-archive (licencia Apache 2.0 verificada en el repositorio el
+  2026-12-27, commit `f56df3a`). Copyright 2026 kinotvapp.
+- **Qué se tomó (adaptado):** la lógica de datos del plugin (búsquedas en archive.org, filtros de dominio público por
+  edad, elegir el mejor mp4, subtítulos, orden de episodios) y las funciones de orden por parecido de su SDK
+  (`sdk/kino-rank.mjs`). Se cambió a la API de plugins de T-Max; su pantalla propia no se tomó.
+- **Dónde:** `plugins/internet-archive/plugin.js`, con su `NOTICE` y `LICENSE-APACHE-2.0` en la misma carpeta. Ese
+  plugin se distribuye bajo Apache 2.0 (no forma parte del código GPL de la app: se descarga aparte).
+
+## react-native-webview — MIT
+
+- **Origen:** paquete npm `react-native-webview` 13.16.1 (github.com/react-native-webview/react-native-webview).
+- **Para qué:** la "caja" invisible donde corre el código de cada plugin, sin red propia (`clients/ios/src/ui/PluginHost.tsx`).
+- **Dónde:** dependencia de `clients/ios` y `clients/tv`, sin cambios. En T-Max PC se cambia por un iframe
+  (`clients/pc/shims/react-native-webview.tsx`).

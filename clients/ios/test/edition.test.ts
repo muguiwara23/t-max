@@ -49,3 +49,14 @@ test('El repositorio nunca guarda listas: edition.json dice pro null', async () 
   const json = JSON.parse(readFileSync(new URL('../src/edition.json', import.meta.url), 'utf8'));
   assert.equal(json.pro, null);
 });
+
+test('T-MaxPro: plugins integrados desde TMAX_PRO_PLUGINS', async () => {
+  const { parseProPlugins, readProPlugins } = await import('../src/edition-model.ts');
+  assert.deepEqual(parseProPlugins('https://a.test/m.json\n https://b.test/x/manifest.json, https://a.test/m.json'), ['https://a.test/m.json', 'https://b.test/x/manifest.json']);
+  assert.deepEqual(parseProPlugins('["https://a.test/m.json"]'), ['https://a.test/m.json']);
+  assert.deepEqual(parseProPlugins(''), []);
+  assert.throws(() => parseProPlugins('a.test/m.json'), /Plugin 1/);
+  const pro = { listas: [{ tipo: 'm3u', url: 'https://lista.test/a.m3u' }] };
+  assert.deepEqual(readProPlugins({ pro, proPlugins: ['https://a.test/m.json'] }), ['https://a.test/m.json']);
+  assert.deepEqual(readProPlugins({ pro: null, proPlugins: ['https://a.test/m.json'] }), [], 'T-Max normal nunca instala plugins integrados');
+});

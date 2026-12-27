@@ -71,6 +71,7 @@ jobs:
         working-directory: .
         env:
           TMAX_PRO_LISTAS: ${{ secrets.TMAX_PRO_LISTAS }}
+          TMAX_PRO_PLUGINS: ${{ secrets.TMAX_PRO_PLUGINS || vars.TMAX_PRO_PLUGINS }}
         run: node --experimental-strip-types scripts/pro-edition.ts ios
 
       - name: Restaurar caché de MPVKit

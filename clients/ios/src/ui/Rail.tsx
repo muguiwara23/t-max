@@ -6,9 +6,9 @@ import { colors, radius } from '../theme';
 import Icon, { type IconName } from './Icon';
 import { T } from './kit';
 
-export type Section = 'live' | 'movies' | 'series' | 'my' | 'dvr' | 'settings';
+export type Section = 'live' | 'movies' | 'series' | 'plugins' | 'my' | 'dvr' | 'settings';
 
-const ITEMS: { id: Section; label: string; icon: IconName }[] = [
+const BASE_ITEMS: { id: Section; label: string; icon: IconName }[] = [
   { id: 'live', label: 'En vivo', icon: 'live' },
   { id: 'movies', label: 'Películas', icon: 'movies' },
   { id: 'series', label: 'Series', icon: 'series' },
@@ -16,25 +16,33 @@ const ITEMS: { id: Section; label: string; icon: IconName }[] = [
   { id: 'dvr', label: 'DVR', icon: 'dvr' },
 ];
 
-function Item({ id, label, icon, active, onPress, compact }: { id: Section; label: string; icon: IconName; active: boolean; onPress: (s: Section) => void; compact?: boolean }) {
+function Item({ id, label, icon, active, onPress, compact, tight }: { id: Section; label: string; icon: IconName; active: boolean; onPress: (s: Section) => void; compact?: boolean; tight?: boolean }) {
   const fg = active ? colors.onAccent : colors.textSecondary;
   return (
     <Pressable accessibilityRole="tab" accessibilityState={{ selected: active }} onPress={() => onPress(id)}
-      style={[styles.item, compact && styles.itemCompact, active && { backgroundColor: colors.accent }]}>
+      style={[styles.item, compact && styles.itemCompact, compact && tight && { height: 40 }, active && { backgroundColor: colors.accent }]}>
       <Icon name={icon} size={compact ? 18 : 22} color={fg} />
       <T kind="caption" weight="bold" color={fg} style={{ fontSize: 10, lineHeight: 12 }}>{label}</T>
     </Pressable>
   );
 }
 
-export default function Rail({ section, onChange, horizontal, compact }: { section: Section; onChange: (s: Section) => void; horizontal?: boolean; compact?: boolean }) {
+const PLUGINS_ITEM = { id: 'plugins' as Section, label: 'Plugins', icon: 'puzzle' as IconName };
+
+export default function Rail({ section, onChange, horizontal, compact, plugins }: {
+  section: Section; onChange: (s: Section) => void; horizontal?: boolean; compact?: boolean;
+  /** La pestaña Plugins solo aparece si hay alguno instalado y encendido. */
+  plugins?: boolean;
+}) {
+  // Plugins va después de Series.
+  const ITEMS = plugins ? [...BASE_ITEMS.slice(0, 3), PLUGINS_ITEM, ...BASE_ITEMS.slice(3)] : BASE_ITEMS;
   if (compact) {
-    // iPhone acostado: barra delgada sin logo; caben las 6 secciones (Ajustes incluido).
+    // iPhone acostado: barra delgada sin logo; caben todas las secciones (con Plugins, un poco más bajas).
     return (
       <View style={styles.railCompact}>
-        {ITEMS.map((it) => <Item key={it.id} {...it} compact active={section === it.id} onPress={onChange} />)}
+        {ITEMS.map((it) => <Item key={it.id} {...it} compact tight={plugins} active={section === it.id} onPress={onChange} />)}
         <View style={{ flex: 1 }} />
-        <Item id="settings" label="Ajustes" icon="settings" compact active={section === 'settings'} onPress={onChange} />
+        <Item id="settings" label="Ajustes" icon="settings" compact tight={plugins} active={section === 'settings'} onPress={onChange} />
       </View>
     );
   }

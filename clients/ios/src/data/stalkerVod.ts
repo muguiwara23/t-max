@@ -2,7 +2,7 @@
 // así que no se descarga completo: categorías y páginas se piden al entrar y se guardan en memoria.
 // Un título que se abre se guarda en la base local (con su comando del portal) para que aparezca en
 // "Continuar viendo" y Favoritos aunque se cierre la app.
-import type { Episode, SeriesDetail, StalkerVodItem, StalkerVodModule, StalkerVodPage, StalkerVodRef } from '@tmax/core';
+import type { Episode, PluginSubtitle, SeriesDetail, StalkerVodItem, StalkerVodModule, StalkerVodPage, StalkerVodRef } from '@tmax/core';
 
 import { getDb } from './db';
 import { settingsFor } from './prefs';
@@ -10,6 +10,7 @@ import { getSecrets, listSources, type Source } from './sources';
 import { stalkerFor } from './stalker-session';
 import { playUrl, userVodFor, type VodCategory, type VodItem, type VodPlayItem } from './vod';
 import { movieKey, seriesKey } from './vod-mapping';
+import { pluginResolve } from '../plugins/runtime';
 
 export interface StalkerInfo {
   module: StalkerVodModule;
@@ -170,7 +171,12 @@ export function stalkerMovieStream(item: VodItem): { streamId: string; ext: stri
 }
 
 /** Enlace para reproducir: Stalker lo pide al portal en el momento (son temporales); Xtream es directo. */
-export async function resolveVod(it: VodPlayItem): Promise<{ uri: string; headers?: Record<string, string> }> {
+export async function resolveVod(it: VodPlayItem): Promise<{ uri: string; headers?: Record<string, string>; subs?: PluginSubtitle[] }> {
+  // Plugin: el enlace se pide al plugin en ese momento (y solo se acepta de los sitios de su manifiesto).
+  if (it.plugin) {
+    const s = await pluginResolve(it.plugin.id, it.plugin.item);
+    return { uri: s.url, headers: s.headers, subs: s.subtitles };
+  }
   // Una grabación local se abre directo, aunque venga de un canal Stalker.
   const source = it.localUrl ? undefined : (await listSources()).find((s) => s.id === it.sourceId);
   if (source?.type === 'stalker') {

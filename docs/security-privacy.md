@@ -176,3 +176,13 @@ Ver ADR-0005. Antes de cada commit se revisa que no haya credenciales, dominios 
 - Lo mismo que en la TV (sección anterior): TheIntroDB apagado por defecto; Trakt opcional con la app de Trakt de la
   persona, llaves y tokens en el almacén seguro del equipo. Al conectar, el código de Trakt se copia al portapapeles
   del equipo (para pegarlo en trakt.tv/activate) y se abre esa página en el navegador.
+
+## Plugins (celular 1.3, TV 1.13, PC 0.3)
+
+- El código de cada plugin corre en una caja sin red propia (WebView o iframe con CSP `default-src 'none'`); todo lo
+  que pide pasa por la app, que solo lo deja ir a los sitios del manifiesto (`hosts`). Lo mismo para el enlace a
+  reproducir y sus subtítulos.
+- La caja no recibe listas, contraseñas, MAC, tokens ni la base de datos: solo el texto buscado, los ids de sus propios
+  títulos y sus propias opciones y datos guardados.
+- No hay servidor de T-Max de por medio: el plugin y su contenido se bajan directo de donde diga su manifiesto.
+- Sin telemetría: los registros del plugin van solo a Diagnóstico, en el aparato. Detalles en `docs/plugins.md`.

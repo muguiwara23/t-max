@@ -17,6 +17,7 @@ que se haga para el iPad le llega también a la PC.
   | expo-notifications | avisos del sistema mientras T-Max PC está abierta |
   | expo-media-library ("guardar en Fotos") | copiar a la carpeta Videos/T-Max |
   | expo-secure-store | almacenamiento de la ventana (sin cifrar, como el respaldo) |
+  | react-native-webview (caja de los plugins) | iframe con `sandbox="allow-scripts"` |
 - **Red:** todo lo que va a otros servidores sale por Rust (sin las reglas del navegador; con el User-Agent/cookie que
   Stalker necesita). Directo de la PC a tus servidores: no hay servidores de T-Max.
 - **Lo exclusivo de PC** va detrás de un puente (`clients/ios/src/platform/pc.ts`), para que el código compartido no
@@ -28,7 +29,10 @@ que se haga para el iPad le llega también a la PC.
 - **Opciones de mpv:** decodificación por hardware, segundos de buffer y opciones extra (nombre=valor).
 - **Atajos de teclado** a tu gusto (canal arriba/abajo, salir, pantalla completa, silencio, pausa, adelantar…).
 - **Pantalla completa** automática al abrir un canal.
-- **Exportar para la TV** (formato de T-Max TV) además del respaldo normal para iPhone/iPad/Android.
+- **Exportar para la TV** (formato de T-Max TV) además del respaldo normal para iPhone/iPad/Android. Lleva también
+  los plugins instalados (la TV los vuelve a bajar).
+
+Como en el iPad: **Ajustes → Plugins** y la pestaña **Plugins** (ver `docs/plugins.md`).
 
 ## Por ahora no (en PC)
 
@@ -37,6 +41,7 @@ que se haga para el iPad le llega también a la PC.
 - Video integrado en Mac y Linux: el plugin de mpv solo está probado en Windows; en Mac/Linux, si no sale el video,
   usa VLC o mpv en su ventana (Ajustes → Computadora).
 - Actualización automática.
+- Los avisos (¿Quitar…?) usan el diálogo de la computadora (antes, en la PC, no salían).
 
 ## Compilar
 

@@ -66,7 +66,7 @@ export interface PcConfig {
   /** Canales editados, por la clave del canal (lista:canal). */
   channels: Record<string, UserChannel>;
   /** Lo que la PC no edita pero conserva tal cual al exportar (avance de películas, perfiles, bloqueos…). */
-  extra: { user_vod: Row[]; reminders: Row[]; recordings: Row[]; profile_stash: Row[]; locks: Row[]; tv_vod_cats: Row[] };
+  extra: { user_vod: Row[]; reminders: Row[]; recordings: Row[]; profile_stash: Row[]; locks: Row[]; tv_vod_cats: Row[]; plugins: Row[] };
 }
 
 export const gkey = (sourceId: string, sourceGroupId: string) => `${sourceId}\u001f${sourceGroupId}`;
@@ -76,7 +76,7 @@ export const splitGkey = (k: string): [string, string] => {
 };
 
 export function emptyConfig(): PcConfig {
-  return { sources: [], settings: {}, groups: {}, channels: {}, extra: { user_vod: [], reminders: [], recordings: [], profile_stash: [], locks: [], tv_vod_cats: [] } };
+  return { sources: [], settings: {}, groups: {}, channels: {}, extra: { user_vod: [], reminders: [], recordings: [], profile_stash: [], locks: [], tv_vod_cats: [], plugins: [] } };
 }
 
 export function newSourceId(): string {
@@ -173,6 +173,7 @@ export function importBackup(text: string): { config: PcConfig; from: 'tv' | 'mo
     c.extra.profile_stash = arr(t.tv_profile_stash);
     c.extra.locks = arr(t.tv_locks);
     c.extra.tv_vod_cats = arr(t.tv_vod_cats);
+    c.extra.plugins = arr(j.plugins);
     return { config: c, from: 'tv' };
   }
   if (j && j.format === 'tmax-backup' && typeof j.version === 'number') {
@@ -189,6 +190,7 @@ export function importBackup(text: string): { config: PcConfig; from: 'tv' | 'mo
     c.extra.recordings = arr(j.recordings);
     c.extra.profile_stash = arr(j.profile_stash);
     c.extra.locks = arr(j.locks);
+    c.extra.plugins = arr(j.plugins);
     return { config: c, from: 'mobile' };
   }
   throw new Error('El archivo no es un respaldo de T-Max.');
@@ -237,6 +239,7 @@ export function exportTv(c: PcConfig, appVersion: string, now = Date.now()): str
       tv_vod_cats: c.extra.tv_vod_cats,
     },
     settings: settingRows(c),
+    plugins: c.extra.plugins,
   };
   return JSON.stringify(b);
 }
@@ -266,6 +269,7 @@ export function exportMobile(c: PcConfig, appVersion: string, now = Date.now()):
     recordings: c.extra.recordings,
     profile_stash: c.extra.profile_stash,
     locks: c.extra.locks,
+    plugins: c.extra.plugins,
   };
   return JSON.stringify(b, null, 1);
 }

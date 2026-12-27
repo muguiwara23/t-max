@@ -1,0 +1,276 @@
+// Administrador de las cajas de los plugins. Cada plugin activo tiene su propia caja (WebView invisible que dibuja
+// <PluginHost/>); se arranca la primera vez que se le pide algo y se apaga sola tras unos minutos sin uso.
+// Todo lo que el plugin pide a internet pasa por aquí y SOLO va a los sitios de su manifiesto.
+import {
+  hostAllowed,
+  normalizeEpisodes,
+  normalizePage,
+  normalizeRows,
+  normalizeItems,
+  normalizeStream,
+  PluginError,
+  type PluginEpisode,
+  type PluginItem,
+  type PluginManifest,
+  type PluginPage,
+  type PluginRow,
+  type PluginStream,
+} from '@tmax/core';
+
+import { logEvent } from '../data/diag';
+import { getPlugin, getPluginCode, getPluginStore, onPluginCodeChanged, setPluginStore } from '../data/plugins';
+
+const CALL_TIMEOUT = 60000;
+const START_TIMEOUT = 20000;
+const IDLE_STOP = 10 * 60000;
+const FETCH_TIMEOUT = 30000;
+const MAX_BODY = 8 * 1024 * 1024;
+
+interface Pending {
+  res: (v: unknown) => void;
+  rej: (e: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+interface Box {
+  id: string;
+  /** Cambia cada vez que la caja se vuelve a crear (la WebView se monta de nuevo). */
+  key: string;
+  manifest: PluginManifest;
+  send: ((s: string) => void) | null;
+  started: Promise<void>;
+  startOk: () => void;
+  startFail: (e: Error) => void;
+  calls: Map<number, Pending>;
+  idle: ReturnType<typeof setTimeout> | null;
+  logs: number;
+}
+
+const boxes = new Map<string, Box>();
+let seq = 0;
+
+// ---- lo que <PluginHost/> dibuja ----
+
+export interface BoxView {
+  id: string;
+  key: string;
+}
+const viewListeners = new Set<(list: BoxView[]) => void>();
+export function activeBoxes(): BoxView[] {
+  return [...boxes.values()].map((b) => ({ id: b.id, key: b.key }));
+}
+export function onBoxes(l: (list: BoxView[]) => void): () => void {
+  viewListeners.add(l);
+  return () => viewListeners.delete(l);
+}
+function boxesChanged(): void {
+  const list = activeBoxes();
+  for (const l of viewListeners) l(list);
+}
+
+/** Si el código o los ajustes cambian (o se quita el plugin), su caja se cierra; la próxima petición la recrea. */
+onPluginCodeChanged((id) => stop(id, 'El plugin se actualizó.'));
+
+function stop(id: string, why: string): void {
+  const b = boxes.get(id);
+  if (!b) return;
+  boxes.delete(id);
+  if (b.idle) clearTimeout(b.idle);
+  b.startFail(new PluginError(why));
+  for (const p of b.calls.values()) {
+    clearTimeout(p.timer);
+    p.rej(new PluginError(why));
+  }
+  b.calls.clear();
+  boxesChanged();
+}
+
+function touch(b: Box): void {
+  if (b.idle) clearTimeout(b.idle);
+  b.idle = setTimeout(() => {
+    if (b.calls.size === 0) stop(b.id, 'Sin uso.');
+    else touch(b);
+  }, IDLE_STOP);
+}
+
+async function boxFor(id: string): Promise<Box> {
+  let b = boxes.get(id);
+  if (!b) {
+    const info = await getPlugin(id);
+    if (!info) throw new PluginError('Ese plugin ya no está instalado.');
+    if (!info.enabled) throw new PluginError('Ese plugin está apagado (Ajustes → Plugins).');
+    let ok!: () => void;
+    let fail!: (e: Error) => void;
+    const started = new Promise<void>((res, rej) => {
+      ok = res;
+      fail = rej;
+    });
+    started.catch(() => {});
+    b = { id, key: `${id}#${++seq}`, manifest: info.manifest, send: null, started, startOk: ok, startFail: fail, calls: new Map(), idle: null, logs: 0 };
+    const box = b;
+    const t = setTimeout(() => box.startFail(new PluginError('El plugin tardó demasiado en arrancar.')), START_TIMEOUT);
+    started.then(() => clearTimeout(t), () => clearTimeout(t));
+    boxes.set(id, b);
+    boxesChanged();
+  }
+  touch(b);
+  return b;
+}
+
+// ---- mensajes que llegan de la caja ----
+
+/** La WebView avisa aquí lo que manda la página. `send` le contesta. */
+export function handleBoxMessage(key: string, data: string, send: (s: string) => void): void {
+  const b = [...boxes.values()].find((x) => x.key === key);
+  if (!b) return;
+  let m: Record<string, unknown>;
+  try {
+    m = JSON.parse(data) as Record<string, unknown>;
+  } catch {
+    return;
+  }
+  switch (m.t) {
+    case 'ready':
+      b.send = send;
+      void (async () => {
+        const [code, info, store] = await Promise.all([getPluginCode(b.id), getPlugin(b.id), getPluginStore(b.id)]);
+        if (!code || !info) return b.startFail(new PluginError('Ese plugin ya no está instalado.'));
+        send(JSON.stringify({ t: 'load', code, settings: info.settings, store }));
+      })().catch((e: unknown) => b.startFail(new PluginError(String(e))));
+      break;
+    case 'loaded':
+      b.startOk();
+      break;
+    case 'loadError':
+      log(b, `no arrancó: ${String(m.error)}`);
+      b.startFail(new PluginError(`El plugin tiene un error: ${String(m.error)}`));
+      break;
+    case 'result': {
+      const p = b.calls.get(Number(m.id));
+      if (!p) return;
+      b.calls.delete(Number(m.id));
+      clearTimeout(p.timer);
+      if (m.ok) p.res(m.value);
+      else p.rej(new PluginError(String(m.error ?? 'Error del plugin')));
+      break;
+    }
+    case 'fetch':
+      void doFetch(b, m).then((r) => send(JSON.stringify(r)));
+      break;
+    case 'store':
+      if (typeof m.key === 'string') void setPluginStore(b.id, m.key, typeof m.value === 'string' ? m.value : null).catch(() => {});
+      break;
+    case 'log':
+      log(b, String(m.text ?? ''));
+      break;
+  }
+}
+
+function log(b: Box, text: string): void {
+  // Un plugin no puede llenar el registro: máximo 30 líneas por arranque.
+  if (b.logs++ >= 30) return;
+  logEvent({ kind: 'info', source: `plugin ${b.manifest.name}`, msg: text.slice(0, 300) });
+}
+
+const BAD_HEADER = /^(host|content-length|connection|transfer-encoding|upgrade|te|trailer|cookie|proxy-.*|sec-.*)$/i;
+
+async function doFetch(b: Box, m: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const id = m.id;
+  const url = typeof m.url === 'string' ? m.url : '';
+  if (!hostAllowed(url, b.manifest.hosts)) {
+    log(b, `bloqueado: quiso conectarse a un sitio que no declaró`);
+    return { t: 'fetched', id, ok: false, error: 'T-Max bloqueó esa conexión: el sitio no está en el manifiesto del plugin.' };
+  }
+  const method = m.method === 'POST' || m.method === 'HEAD' ? m.method : 'GET';
+  const headers: Record<string, string> = {};
+  if (m.headers && typeof m.headers === 'object') {
+    for (const [k, v] of Object.entries(m.headers as Record<string, unknown>).slice(0, 30)) {
+      if (typeof v === 'string' && /^[A-Za-z0-9-]{1,64}$/.test(k) && !BAD_HEADER.test(k) && !/[\r\n]/.test(v)) headers[k] = v;
+    }
+  }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT);
+  try {
+    const res = await fetch(url, { method, headers, body: method === 'POST' && typeof m.body === 'string' ? m.body : undefined, signal: ctrl.signal });
+    const body = method === 'HEAD' ? '' : await res.text();
+    if (body.length > MAX_BODY) return { t: 'fetched', id, ok: false, error: 'La respuesta es demasiado grande.' };
+    const out: Record<string, string> = {};
+    let n = 0;
+    res.headers.forEach((v, k) => {
+      if (n++ < 40 && !/^set-cookie$/i.test(k)) out[k.toLowerCase()] = v;
+    });
+    return { t: 'fetched', id, ok: true, status: res.status, url: res.url || url, headers: out, body };
+  } catch (e: unknown) {
+    const msg = e instanceof Error && e.name === 'AbortError' ? 'El sitio no respondió a tiempo.' : 'No se pudo conectar con el sitio.';
+    return { t: 'fetched', id, ok: false, error: msg };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ---- pedirle algo al plugin ----
+
+async function call(id: string, method: string, args: unknown[]): Promise<{ value: unknown; manifest: PluginManifest }> {
+  const b = await boxFor(id);
+  try {
+    await b.started;
+  } catch (e) {
+    // La próxima petición vuelve a intentar desde cero (otra caja).
+    stop(id, 'No arrancó.');
+    throw e;
+  }
+  if (!b.send) throw new PluginError('La caja del plugin no está lista.');
+  const n = ++seq;
+  const value = await new Promise<unknown>((res, rej) => {
+    const timer = setTimeout(() => {
+      b.calls.delete(n);
+      rej(new PluginError('El plugin tardó demasiado en contestar.'));
+    }, CALL_TIMEOUT);
+    b.calls.set(n, { res, rej, timer });
+    b.send!(JSON.stringify({ t: 'call', id: n, method, args }));
+  });
+  touch(b);
+  return { value, manifest: b.manifest };
+}
+
+/** Filas del inicio del plugin. */
+export async function pluginHome(id: string): Promise<PluginRow[]> {
+  return normalizeRows((await call(id, 'home', [])).value);
+}
+
+/** "Ver más" de una fila: página siguiente (cursor null = la primera). */
+export async function pluginBrowse(id: string, rowId: string, cursor: string | null): Promise<PluginPage> {
+  return normalizePage((await call(id, 'browse', [rowId, cursor])).value);
+}
+
+export async function pluginSearch(id: string, query: string): Promise<PluginItem[]> {
+  const q = query.trim().slice(0, 200);
+  if (!q) return [];
+  const v = (await call(id, 'search', [q])).value;
+  return Array.isArray(v) ? normalizeItems(v) : normalizePage(v).items;
+}
+
+/** Ficha completa de un título (si el plugin la sabe dar; si no, null). */
+export async function pluginDetails(id: string, itemId: string): Promise<PluginItem | null> {
+  try {
+    const v = (await call(id, 'details', [itemId])).value;
+    return normalizeItems([v])[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function pluginEpisodes(id: string, itemId: string): Promise<PluginEpisode[]> {
+  return normalizeEpisodes((await call(id, 'episodes', [itemId])).value);
+}
+
+/** El enlace a reproducir: solo se acepta si es de un sitio declarado en el manifiesto. */
+export async function pluginResolve(id: string, itemId: string): Promise<PluginStream> {
+  const r = await call(id, 'resolve', [itemId]);
+  return normalizeStream(r.value, r.manifest.hosts);
+}
+
+/** Texto para mostrar de un error de plugin. */
+export function pluginErrorText(e: unknown): string {
+  return e instanceof Error ? e.message.replace(/^PluginError:\s*/, '') : String(e);
+}

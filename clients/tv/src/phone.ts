@@ -3,6 +3,7 @@
 import { getSetting, setSetting } from '@shared/data/db';
 import { IS_PRO } from '@shared/edition';
 import { listSources, saveSource, type SourceType } from '@shared/data/sources';
+import { installPlugin } from '@shared/data/plugins';
 import { refreshSource } from '@shared/data/sync';
 import { invalidatePlaybackCache } from '@shared/data/playback';
 
@@ -33,8 +34,9 @@ for(const a of document.querySelectorAll('.tabs a'))a.className=a.dataset.k==k?'
 <h1>T-Max TV</h1><small>Agrega fuentes a tu TV desde el celular. Los datos viajan solo por tu red local, directo a la TV.</small>
 {{MSG}}
 <div class="card"><form method="post" action="/add" autocomplete="off"><input type="hidden" id="type" name="type" value="xtream">
-<div class="tabs"><a href="#" data-k="xtream" onclick="t('xtream');return false">Xtream</a><a href="#" data-k="m3u" onclick="t('m3u');return false">Lista M3U</a><a href="#" data-k="stalker" onclick="t('stalker');return false">Stalker</a></div>
-<label>Nombre</label><input name="name" placeholder="Ej. Mi servidor">
+<div class="tabs"><a href="#" data-k="xtream" onclick="t('xtream');return false">Xtream</a><a href="#" data-k="m3u" onclick="t('m3u');return false">Lista M3U</a><a href="#" data-k="stalker" onclick="t('stalker');return false">Stalker</a><a href="#" data-k="plugin" onclick="t('plugin');return false">Plugin</a></div>
+<div data-t="xtream,m3u,stalker"><label>Nombre</label><input name="name" placeholder="Ej. Mi servidor"></div>
+<div data-t="plugin"><label>Dirección del manifiesto del plugin</label><input name="plugin" inputmode="url" autocapitalize="off" placeholder="https://.../manifest.json"><br><small>Aparece en la pestaña Plugins de la TV. Instala solo plugins de quien confíes.</small></div>
 <div data-t="xtream,stalker"><label>Servidor (o URL del portal)</label><input name="server" inputmode="url" autocapitalize="off" placeholder="http://servidor:puerto"></div>
 <div data-t="xtream"><label>Usuario</label><input name="user" autocapitalize="off"><label>Contraseña</label><input name="pass" type="password"></div>
 <div data-t="m3u"><label>URL de la lista M3U</label><input name="url" inputmode="url" autocapitalize="off" placeholder="https://.../lista.m3u"></div>
@@ -193,6 +195,18 @@ export async function forgetRemotes(): Promise<void> {
 
 /** Valida y guarda lo que llegó del celular. Devuelve un texto para mostrar en la TV. */
 export async function handlePhoneForm(f: Record<string, string>, progress: (m: string) => void): Promise<string> {
+  if (f.type === 'plugin') {
+    if (IS_PRO) return 'Desde el celular: esta app ya trae sus plugins.';
+    const url = (f.plugin ?? '').trim();
+    if (!/^https?:\/\//i.test(url)) return 'Desde el celular: la dirección del plugin debe empezar con http:// o https://';
+    progress('Instalando el plugin…');
+    try {
+      const p = await installPlugin(url);
+      return `Plugin agregado desde el celular: ${p.manifest.name} (pestaña Plugins)`;
+    } catch (e) {
+      return `Desde el celular: ${e instanceof Error ? e.message : String(e)}`;
+    }
+  }
   const type = (f.type ?? '') as SourceType;
   const name = (f.name ?? '').trim();
   const server = (f.server ?? '').trim();

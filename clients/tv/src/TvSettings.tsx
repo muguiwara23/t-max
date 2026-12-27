@@ -5,6 +5,8 @@ import { Alert, BackHandler, Dimensions, FlatList, Pressable, ScrollView, StyleS
 
 import { invalidatePlaybackCache } from '@shared/data/playback';
 import { IS_PRO } from '@shared/edition';
+import { PRO_PLUGINS } from '@shared/edition-flag';
+import TvPluginSettings from './TvPluginSettings';
 import { deleteSource, getSecrets, listSources, saveSource, setSourceEnabled, type Source } from '@shared/data/sources';
 import { refreshSource } from '@shared/data/sync';
 import { hiddenChannels, listGroups, setChannelHidden, setGroupHidden, type ChannelItem, type GroupItem } from '@shared/data/queries';
@@ -58,9 +60,9 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
   const [prefs, setPrefs] = useState<TvPrefs | null>(null);
   const hiddenFocus = useFirstFocus();
   // Ajustes por secciones: solo una abierta a la vez; se abren con OK.
-  const [sec, setSec] = useState<'family' | 'play' | 'vod' | 'lists' | 'diag' | null>(null);
+  const [sec, setSec] = useState<'family' | 'play' | 'vod' | 'plugins' | 'lists' | 'diag' | null>(null);
   const [headAim, setHeadAim] = useState<string | null>(null);
-  const toggle = (x: 'family' | 'play' | 'vod' | 'lists' | 'diag') => setSec((c) => (c === x ? null : x));
+  const toggle = (x: 'family' | 'play' | 'vod' | 'plugins' | 'lists' | 'diag') => setSec((c) => (c === x ? null : x));
   const [pad, setPad] = useState<{ title: string; hint?: string; check: (pin: string) => boolean | Promise<boolean> } | null>(null);
   const [sources, setSources] = useState<Source[]>([]);
   const [busy, setBusy] = useState<Record<string, string>>({});
@@ -199,6 +201,12 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
       <Section title="Películas y series" summary="Inicio nuevo o clásico · de dónde salen el Top 10 y los fondos (Cinemeta, TMDB o tu servidor)" open={sec === 'vod'} onToggle={() => toggle('vod')} aim={headAim === 'vod'} onAimed={() => setHeadAim(null)}>
         <TvVodSettings onChanged={onChanged} />
       </Section>
+
+      {(!IS_PRO || PRO_PLUGINS.length > 0) && (
+        <Section title="Plugins" summary={IS_PRO ? 'Integrados en esta app' : 'Agregar con la dirección del manifiesto · encender, apagar o quitar'} open={sec === 'plugins'} onToggle={() => toggle('plugins')} aim={headAim === 'plugins'} onAimed={() => setHeadAim(null)}>
+          <TvPluginSettings />
+        </Section>
+      )}
 
       {prefs && (
         <Section title="Listas y app" summary={`${sources.length} ${sources.length === 1 ? 'lista' : 'listas'} · al abrir: ${prefs.startFull === 'on' ? 'último canal' : 'guía'} · guía, almacenamiento, celular, colores`} open={sec === 'lists'} onToggle={() => toggle('lists')} aim={headAim === 'lists'} onAimed={() => setHeadAim(null)}>

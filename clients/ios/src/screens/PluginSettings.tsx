@@ -1,0 +1,168 @@
+// Ajustes → Plugins: agregar un plugin con la dirección de su manifiesto, encenderlo/apagarlo, sus opciones,
+// buscar versión nueva y quitarlo. En T-MaxPro los plugins vienen integrados y aquí solo se ven.
+import type { PluginManifest } from '@tmax/core';
+import { useEffect, useState } from 'react';
+import { Alert, Image, Keyboard, StyleSheet, TextInput, View } from 'react-native';
+
+import { IS_PRO } from '../edition';
+import { installPlugin, listPlugins, movePlugin, onPluginsChanged, previewPlugin, removePlugin, setPluginEnabled, setPluginSettings, updatePlugins, type PluginInfo } from '../data/plugins';
+import { pluginErrorText } from '../plugins/runtime';
+import { colors, font, radius } from '../theme';
+import { Button, Switch, T } from '../ui/kit';
+import { useIsPhone } from '../ui/layout';
+
+export default function PluginSettings() {
+  const phone = useIsPhone();
+  const [list, setList] = useState<PluginInfo[]>([]);
+  const [url, setUrl] = useState('');
+  const [preview, setPreview] = useState<PluginManifest | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ text: string; bad?: boolean } | null>(null);
+
+  useEffect(() => {
+    const load = () => void listPlugins().then(setList).catch(() => {});
+    load();
+    return onPluginsChanged(load);
+  }, []);
+
+  const check = async () => {
+    Keyboard.dismiss();
+    setMsg(null);
+    setPreview(null);
+    setBusy('check');
+    try {
+      setPreview(await previewPlugin(url));
+    } catch (e) {
+      setMsg({ text: pluginErrorText(e), bad: true });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const install = async () => {
+    if (!preview) return;
+    setBusy('install');
+    try {
+      const p = await installPlugin(preview.manifestUrl, { manifest: preview });
+      setMsg({ text: `Listo: ${p.manifest.name} ${p.manifest.version}. Ya aparece la pestaña Plugins.` });
+      setPreview(null);
+      setUrl('');
+    } catch (e) {
+      setMsg({ text: pluginErrorText(e), bad: true });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const remove = (p: PluginInfo) => {
+    Alert.alert(`¿Quitar ${p.manifest.name}?`, 'También se borra su avance de "Continuar viendo".', [
+      { text: 'Cancelar', style: 'cancel' },
+      { text: 'Quitar', style: 'destructive', onPress: () => void removePlugin(p.id).then(() => setMsg({ text: `${p.manifest.name} se quitó.` })) },
+    ]);
+  };
+
+  const updateAll = async () => {
+    setBusy('update');
+    setMsg(null);
+    try {
+      const done = await updatePlugins(true);
+      setMsg({ text: done.length ? `Actualizados: ${done.join(', ')}.` : 'Todos los plugins están al día.' });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <>
+      <T kind="title" weight="bold">Plugins</T>
+      <T color={colors.textSecondary}>
+        {IS_PRO
+          ? 'Estos plugins vienen integrados en esta app.'
+          : 'Un plugin agrega contenido en su propia pestaña "Plugins". Pega la dirección de su manifiesto (termina en .json).'}
+      </T>
+
+      {!IS_PRO && (
+        <View style={[styles.card, { flexDirection: 'column', alignItems: 'stretch', gap: 10 }]}>
+          <View style={{ flexDirection: phone ? 'column' : 'row', gap: 10 }}>
+            <TextInput value={url} onChangeText={(v) => { setUrl(v); setPreview(null); }} onSubmitEditing={() => void check()}
+              placeholder="https://…/manifest.json" placeholderTextColor={colors.textTertiary} autoCapitalize="none" autoCorrect={false}
+              keyboardType="url" returnKeyType="go" style={[styles.input, { flex: phone ? undefined : 1 }]} />
+            <Button variant="primary" label="Revisar" busy={busy === 'check'} disabled={!url.trim()} onPress={() => void check()} />
+          </View>
+          {preview && (
+            <View style={{ gap: 6 }}>
+              <T weight="bold">{preview.name} <T color={colors.textSecondary}>{preview.version}{preview.author ? ` · ${preview.author}` : ''}</T></T>
+              {preview.description ? <T color={colors.textSecondary}>{preview.description}</T> : null}
+              <T kind="caption" color={colors.textSecondary}>Solo podrá conectarse a: {preview.hosts.join(', ')}</T>
+              <View style={{ flexDirection: 'row', gap: 10, marginTop: 4 }}>
+                <Button variant="primary" icon="plus" label="Instalar" busy={busy === 'install'} onPress={() => void install()} />
+                <Button label="Cancelar" onPress={() => setPreview(null)} />
+              </View>
+            </View>
+          )}
+          <T kind="caption" color={colors.textTertiary}>
+            Instala solo plugins de quien confíes. T-Max los encierra: no ven tus listas ni contraseñas y solo pueden conectarse
+            a los sitios que declaran. Lo que cada plugin muestre es responsabilidad de quien lo hizo.
+          </T>
+        </View>
+      )}
+      {msg && <T color={msg.bad ? colors.danger : colors.textSecondary}>{msg.text}</T>}
+
+      {list.length === 0 && !IS_PRO ? <T color={colors.textTertiary}>Todavía no hay plugins.</T> : null}
+      {list.map((p, i) => <PluginCard key={p.id} p={p} first={i === 0} last={i === list.length - 1} onRemove={() => remove(p)} />)}
+
+      {list.length > 0 && !IS_PRO && (
+        <Button icon="refresh" label="Buscar actualizaciones" busy={busy === 'update'} style={{ alignSelf: 'flex-start' }} onPress={() => void updateAll()} />
+      )}
+      {!IS_PRO && <T kind="caption" color={colors.textTertiary}>También se buscan solas una vez al día.</T>}
+    </>
+  );
+}
+
+function PluginCard({ p, first, last, onRemove }: { p: PluginInfo; first: boolean; last: boolean; onRemove: () => void }) {
+  const phone = useIsPhone();
+  const [vals, setVals] = useState<Record<string, string>>(p.settings);
+  const [saved, setSaved] = useState(false);
+  const locked = IS_PRO || p.pro;
+  const m = p.manifest;
+  return (
+    <View style={[styles.card, { flexDirection: 'column', alignItems: 'stretch', gap: 8 }]}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flexWrap: phone ? 'wrap' : 'nowrap' }}>
+        {m.iconUrl ? <Image source={{ uri: m.iconUrl }} style={styles.icon} /> : null}
+        <View style={{ flex: 1, gap: 2, minWidth: 160 }}>
+          <T weight="bold" color={p.enabled ? colors.text : colors.textSecondary}>{m.name} <T kind="caption" color={colors.textSecondary}>{m.version}</T></T>
+          {m.description ? <T kind="caption" color={colors.textSecondary}>{m.description}</T> : null}
+          <T kind="caption" color={colors.textTertiary}>Se conecta a: {m.hosts.join(', ')}{m.author ? ` · de ${m.author}` : ''}</T>
+        </View>
+        {!locked && (
+          <>
+            <Switch label="Plugin encendido" value={p.enabled} onChange={(v) => void setPluginEnabled(p.id, v)} />
+            {!first && <Button compact icon="back" onPress={() => void movePlugin(p.id, -1)} />}
+            {!last && <Button compact icon="chevron" onPress={() => void movePlugin(p.id, 1)} />}
+            <Button compact icon="trash" variant="danger" onPress={onRemove} />
+          </>
+        )}
+      </View>
+      {!locked && m.settings.length > 0 && (
+        <View style={{ gap: 8 }}>
+          {m.settings.map((s) => (
+            <View key={s.key} style={{ gap: 4 }}>
+              <T kind="label" color={colors.textSecondary}>{s.label}</T>
+              <TextInput value={vals[s.key] ?? ''} onChangeText={(v) => { setVals((x) => ({ ...x, [s.key]: v })); setSaved(false); }}
+                placeholder={s.hint ?? ''} placeholderTextColor={colors.textTertiary} autoCapitalize="none" autoCorrect={false}
+                keyboardType={s.type === 'url' ? 'url' : 'default'} style={styles.input} />
+            </View>
+          ))}
+          <Button label={saved ? 'Guardado' : 'Guardar opciones'} style={{ alignSelf: 'flex-start' }}
+            onPress={() => void setPluginSettings(p.id, vals).then(() => setSaved(true))} />
+        </View>
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: radius.md, backgroundColor: colors.raised },
+  icon: { width: 40, height: 40, borderRadius: 10 },
+  input: { height: 46, borderRadius: 12, backgroundColor: colors.hover, color: colors.text, paddingHorizontal: 14, fontFamily: font.medium, fontSize: 15 },
+});

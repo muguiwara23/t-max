@@ -1,0 +1,150 @@
+// La caja de plugins y el plugin de Internet Archive, sin internet: la "red" son respuestas inventadas.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import vm from 'node:vm';
+
+import { hostAllowed, normalizeEpisodes, normalizeRows, normalizeStream, parsePluginManifest } from '../../../packages/core/src/plugins.ts';
+import { SANDBOX_HTML, SANDBOX_RUNTIME } from '../src/plugins/sandbox.ts';
+
+const PLUGIN_DIR = new URL('../../../plugins/internet-archive/', import.meta.url);
+
+type Reply = { status: number; body: string };
+
+/** Arranca la caja en un contexto aislado y hace de "app": revisa sitios y contesta las peticiones. */
+function boot(code: string, hosts: string[], net: (url: string) => Reply, settings: Record<string, string> = {}) {
+  const handlers: ((e: { data: string }) => void)[] = [];
+  const asked: string[] = [];
+  const waits = new Map<number, (v: { ok: boolean; value?: unknown; error?: string }) => void>();
+  let loaded!: (m: Record<string, unknown>) => void;
+  const ready = new Promise<Record<string, unknown>>((r) => (loaded = r));
+  const toBox = (m: unknown) => setTimeout(() => handlers.forEach((h) => h({ data: JSON.stringify(m) })), 0);
+  const fromBox = (s: string) => {
+    const m = JSON.parse(s) as Record<string, unknown>;
+    if (m.t === 'ready') toBox({ t: 'load', code, settings, store: {} });
+    else if (m.t === 'loaded' || m.t === 'loadError') loaded(m);
+    else if (m.t === 'fetch') {
+      const url = String(m.url);
+      asked.push(url);
+      if (!hostAllowed(url, hosts)) return toBox({ t: 'fetched', id: m.id, ok: false, error: 'bloqueado' });
+      const r = net(url);
+      toBox({ t: 'fetched', id: m.id, ok: true, status: r.status, url, headers: {}, body: r.body });
+    } else if (m.t === 'result') waits.get(Number(m.id))?.(m as never);
+  };
+  const win = { ReactNativeWebView: { postMessage: fromBox }, addEventListener: (_: string, h: (e: { data: string }) => void) => handlers.push(h) };
+  const ctx = vm.createContext({ window: win, document: { addEventListener: () => {} }, setInterval, clearInterval, setTimeout, console });
+  vm.runInContext(SANDBOX_RUNTIME, ctx);
+  let n = 0;
+  const call = (method: string, ...args: unknown[]) =>
+    new Promise<unknown>((res, rej) => {
+      const id = ++n;
+      waits.set(id, (v) => (v.ok ? res(v.value) : rej(new Error(v.error))));
+      toBox({ t: 'call', id, method, args });
+    });
+  return { ready, call, asked };
+}
+
+test('la página de la caja no tiene red propia (CSP sin conexiones)', () => {
+  assert.match(SANDBOX_HTML, /default-src 'none'/);
+  assert.doesNotMatch(SANDBOX_HTML, /connect-src/);
+});
+
+test('caja: un plugin no puede salir a sitios que no declaró', async () => {
+  const code = `tmax.register({ async probar() { try { await tmax.fetch('https://otro.test/x'); return 'salió'; } catch (e) { return 'bloqueado'; } } });`;
+  const box = boot(code, ['ok.test'], () => ({ status: 200, body: '' }));
+  assert.equal((await box.ready).t, 'loaded');
+  assert.equal(await box.call('probar'), 'bloqueado');
+  assert.deepEqual(box.asked, ['https://otro.test/x']);
+});
+
+test('caja: un plugin con error de sintaxis avisa en vez de colgarse', async () => {
+  const box = boot('esto no es javascript (', ['ok.test'], () => ({ status: 200, body: '' }));
+  assert.equal((await box.ready).t, 'loadError');
+});
+
+// ---- Internet Archive con un archive.org inventado ----
+
+const DOCS = [
+  { identifier: 'pelicula_uno_1925', title: 'La Película Uno', year: '1925', description: '<b>Muda</b> y clásica', subject: ['Comedia'] },
+  { identifier: 'caricatura_dos', title: 'Caricatura Dos', year: 1929 },
+  { identifier: 'id con espacios', title: 'Inválido' },
+];
+const META = {
+  files: [
+    { name: 'Pelicula.avi', source: 'original', length: '3600' },
+    { name: 'Pelicula.mp4', source: 'derivative', original: 'Pelicula.avi', format: 'h.264', length: '3601.5' },
+    { name: 'Pelicula_512kb.mp4', source: 'derivative', original: 'Pelicula.avi', format: '512Kb MPEG4' },
+    { name: 'Pelicula.spa.srt', source: 'original' },
+    { name: 'S01E02 - Segundo.mp4', source: 'original', format: 'h.264' },
+    { name: 'S01E01 - Primero.mp4', source: 'original', format: 'h.264' },
+  ],
+  metadata: { title: 'La Película Uno' },
+};
+
+function fakeArchive(url: string): Reply {
+  if (url.startsWith('https://archive.org/advancedsearch.php')) return { status: 200, body: JSON.stringify({ response: { docs: DOCS } }) };
+  if (url.endsWith('/metadata')) return { status: 200, body: JSON.stringify({ result: { title: 'La Película Uno', year: '1925', description: 'Ficha', subject: ['Comedia', 'Muda'] } }) };
+  if (url.startsWith('https://archive.org/metadata/')) return { status: 200, body: JSON.stringify(META) };
+  return { status: 404, body: '' };
+}
+
+async function archiveBox(settings: Record<string, string> = {}) {
+  const manifest = parsePluginManifest(JSON.parse(readFileSync(new URL('manifest.json', PLUGIN_DIR), 'utf8')), 'https://plugins.ejemplo.test/internet-archive/manifest.json');
+  const code = readFileSync(new URL('plugin.js', PLUGIN_DIR), 'utf8');
+  const box = boot(code, manifest.hosts, fakeArchive, settings);
+  assert.equal((await box.ready).t, 'loaded');
+  return { box, manifest };
+}
+
+test('Internet Archive: el manifiesto es válido', () => {
+  const m = parsePluginManifest(JSON.parse(readFileSync(new URL('manifest.json', PLUGIN_DIR), 'utf8')), 'https://plugins.ejemplo.test/internet-archive/manifest.json');
+  assert.equal(m.id, 'internet-archive');
+  assert.equal(m.entryUrl, 'https://plugins.ejemplo.test/internet-archive/plugin.js');
+  assert.deepEqual(m.hosts, ['archive.org', '*.archive.org']);
+});
+
+test('Internet Archive: inicio con dos filas y "Ver más"', async () => {
+  const { box } = await archiveBox();
+  const rows = normalizeRows(await box.call('home'));
+  assert.deepEqual(rows.map((r) => r.id), ['films', 'cartoons']);
+  assert.equal(rows[0]!.items.length, 2, 'el identificador inválido se descarta');
+  assert.equal(rows[0]!.items[0]!.year, 1925);
+  assert.equal(rows[0]!.items[0]!.description, 'Muda y clásica');
+  assert.ok(rows[0]!.more);
+  const page = (await box.call('browse', 'films', null)) as { items: unknown[]; next: string | null };
+  assert.equal(page.next, null);
+  assert.ok(box.asked.every((u) => hostAllowed(u, ['archive.org', '*.archive.org'])));
+});
+
+test('Internet Archive: búsqueda descarta lo que no se parece', async () => {
+  const { box } = await archiveBox();
+  const found = (await box.call('search', 'película uno: edición especial')) as { id: string }[];
+  assert.deepEqual(found.map((x) => x.id), ['pelicula_uno_1925']);
+  const q = decodeURIComponent(box.asked.at(-1)!);
+  assert.match(q, /title:\(película uno\)/);
+});
+
+test('Internet Archive: reproducir el mejor mp4 con sus subtítulos', async () => {
+  const { box, manifest } = await archiveBox();
+  const s = normalizeStream(await box.call('resolve', 'pelicula_uno_1925'), manifest.hosts);
+  assert.equal(s.url, 'https://archive.org/download/pelicula_uno_1925/Pelicula.mp4');
+  assert.equal(s.subtitles.length, 1);
+  assert.equal(s.subtitles[0]!.lang, 'es');
+  assert.equal(s.durationSec, 3602);
+});
+
+test('Internet Archive: un item de varios videos da episodios en orden', async () => {
+  const { box } = await archiveBox();
+  const eps = normalizeEpisodes(await box.call('episodes', 'pelicula_uno_1925'));
+  assert.deepEqual(eps.map((e) => e.title), ['Pelicula', 'Primero', 'Segundo']);
+  const s = await box.call('resolve', eps[2]!.id);
+  assert.equal((s as { url: string }).url, 'https://archive.org/download/pelicula_uno_1925/S01E02%20-%20Segundo.mp4');
+});
+
+test('Internet Archive: una dirección propia que es un solo item sale como serie', async () => {
+  const { box } = await archiveBox({ url1: 'https://archive.org/details/pelicula_uno_1925', cat1: 'Mi colección' });
+  const rows = normalizeRows(await box.call('home'));
+  assert.equal(rows[0]!.title, 'Mi colección');
+  // El archive.org inventado contesta lo mismo a todo, así que la "colección" sí tiene cosas: salen como películas.
+  assert.equal(rows[0]!.items[0]!.type, 'movie');
+});

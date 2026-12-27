@@ -96,8 +96,10 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
     await saveProgress({
       key: it.key, kind: it.kind, position: ended ? d : p, duration: d || it.durationSec || 0,
       parentKey: it.parentKey, title: it.title, subtitle: it.subtitle, poster: it.poster, ended,
+      extra: it.plugin ? JSON.stringify({ plugin: it.plugin, season: it.season ?? null, episode: it.episode ?? null }) : undefined,
     }).catch(() => {});
-    void syncWatchNext(it, ended ? d : p, d || it.durationSec || 0, ended).catch(() => {});
+    // Los títulos de plugins no van a "Continuar viendo" del inicio de Android TV (se reanudan desde su pestaña).
+    if (!it.plugin) void syncWatchNext(it, ended ? d : p, d || it.durationSec || 0, ended).catch(() => {});
   };
 
   const showBar = () => {

@@ -1,0 +1,20 @@
+{
+  "tmaxPlugin": 1,
+  "id": "internet-archive",
+  "name": "Internet Archive",
+  "version": "1.0.0",
+  "description": "Películas y animación clásica de dominio público de archive.org.",
+  "author": "T-Max (adaptado de un plugin Apache 2.0)",
+  "homepage": "https://github.com/muguiwara23/t-max/tree/main/plugins/internet-archive",
+  "entry": "plugin.js",
+  "icon": "icon.png",
+  "hosts": ["archive.org", "*.archive.org"],
+  "settings": [
+    { "key": "url1", "label": "Dirección 1 (opcional)", "type": "url", "hint": "https://archive.org/details/… o una búsqueda" },
+    { "key": "cat1", "label": "Nombre de su fila (opcional)", "type": "text", "hint": "Por ejemplo: Clásicos de terror" },
+    { "key": "url2", "label": "Dirección 2 (opcional)", "type": "url", "hint": "https://archive.org/details/…" },
+    { "key": "cat2", "label": "Nombre de su fila (opcional)", "type": "text" },
+    { "key": "url3", "label": "Dirección 3 (opcional)", "type": "url", "hint": "https://archive.org/details/…" },
+    { "key": "cat3", "label": "Nombre de su fila (opcional)", "type": "text" }
+  ]
+}

@@ -17,6 +17,9 @@ import { applySubStyle, fontLabel, subFontArrived } from './src/subStyle';
 import TvAddSource from './src/TvAddSource';
 import TvLive from './src/TvLive';
 import TvVod from './src/TvVod';
+import TvPlugins from './src/TvPlugins';
+import PluginHost from '@shared/ui/PluginHost';
+import { ensureProPlugins, listPlugins, onPluginsChanged, updatePlugins } from '@shared/data/plugins';
 import TvSearch from './src/TvSearch';
 import { getChannelByKey, type ChannelItem } from '@shared/data/queries';
 import { listReminders, type Reminder } from '@shared/data/reminders';
@@ -128,6 +131,25 @@ export default function App() {
     const k = TmaxTv?.takeLaunchCont?.();
     if (k) void openLaunchCont(k);
   }, [profile?.id, picking]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Pestaña Plugins: solo con alguno encendido y nunca en el perfil infantil (su contenido no tiene clasificación).
+  const [hasPlugins, setHasPlugins] = useState(false);
+  useEffect(() => {
+    if (!dbReady) return;
+    const check = () => void listPlugins().then((l) => setHasPlugins(l.some((p) => p.enabled) && !profile?.kid)).catch(() => {});
+    check();
+    return onPluginsChanged(check);
+  }, [dbReady, profile?.id, profile?.kid]);
+  useEffect(() => {
+    if (screen === 'plugins' && !hasPlugins) {
+      section.current = 'live';
+      setScreen('live');
+    }
+  }, [screen, hasPlugins]);
+  // T-MaxPro deja puestos sus plugins; una vez al día se buscan versiones nuevas. Sin internet no pasa nada.
+  useEffect(() => {
+    if (dbReady) void ensureProPlugins().catch(() => {}).then(() => updatePlugins()).catch(() => {});
+  }, [dbReady]);
 
   useEffect(() => {
     const t = setTimeout(() => setFontsTimeout(true), 8000);
@@ -468,8 +490,9 @@ export default function App() {
         setMultiCh(c);
         setScreen('multi');
       },
+      hasPlugins,
     }),
-    [busy, profile], // eslint-disable-line react-hooks/exhaustive-deps
+    [busy, profile, hasPlugins], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   const fontsOk = fontsLoaded || !!fontError || fontsTimeout;
@@ -515,6 +538,11 @@ export default function App() {
         <Boundary step={screen === 'movies' ? 'Películas' : 'Series'}>
           <TvVod key={`${screen}-${profile.id}`} kind={screen === 'movies' ? 'movie' : 'series'} nav={nav} extVersion={dataVersion}
             contKey={contKey} onContDone={() => setContKey(null)} />
+        </Boundary>
+      )}
+      {!blocked && screen === 'plugins' && hasPlugins && (
+        <Boundary step="Plugins">
+          <TvPlugins key={profile.id} nav={nav} extVersion={dataVersion} />
         </Boundary>
       )}
       {!blocked && screen === 'recordings' && (
@@ -612,6 +640,8 @@ export default function App() {
           </FocusTrap>
         </View>
       )}
+      {/* Cajas invisibles donde corre el código de los plugins (solo mientras se usan). */}
+      <PluginHost />
       {picking && !pinAsk && <ProfilePicker profiles={profiles} current={profile.id} onPick={(p) => void pickProfile(p)} />}
       {pinAsk && (
         <PinPad

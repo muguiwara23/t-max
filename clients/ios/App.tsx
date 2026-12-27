@@ -15,6 +15,8 @@ import { invalidatePlaybackCache } from './src/data/playback';
 import { getChannelByKey, type ChannelItem } from './src/data/queries';
 import { needsAutoRefresh } from './src/data/settings-model';
 import { ensureProSources } from './src/edition';
+import { ensureProPlugins, listPlugins, onPluginsChanged, updatePlugins } from './src/data/plugins';
+import { currentProfile } from './src/data/profiles';
 import { listSources, sourceSettings } from './src/data/sources';
 import { refreshSource } from './src/data/sync';
 import type { VodPlayRequest } from './src/data/vod';
@@ -24,6 +26,8 @@ import DvrScreen from './src/screens/DvrScreen';
 import LiveScreen from './src/screens/LiveScreen';
 import MultiScreen from './src/screens/MultiScreen';
 import MyProgramsScreen from './src/screens/MyProgramsScreen';
+import PluginsScreen from './src/screens/PluginsScreen';
+import PluginHost from './src/ui/PluginHost';
 import PlayerScreen from './src/screens/PlayerScreen';
 import { IS_PC } from './src/platform/pc';
 import { VideoStageHost } from './src/ui/VideoStage';
@@ -167,12 +171,28 @@ export default function App() {
       }).catch(() => {});
     });
   }, [ready]);
-  // Películas y Series se montan la primera vez que se abren y luego conservan su estado.
-  const [visited, setVisited] = useState<{ movies: boolean; series: boolean }>({ movies: false, series: false });
+  // Películas, Series y Plugins se montan la primera vez que se abren y luego conservan su estado.
+  const [visited, setVisited] = useState<{ movies: boolean; series: boolean; plugins: boolean }>({ movies: false, series: false, plugins: false });
 
   useEffect(() => {
-    if ((section === 'movies' || section === 'series') && !visited[section]) setVisited((v) => ({ ...v, [section]: true }));
+    if ((section === 'movies' || section === 'series' || section === 'plugins') && !visited[section]) setVisited((v) => ({ ...v, [section]: true }));
   }, [section, visited]);
+
+  // Pestaña Plugins: solo si hay alguno encendido (y nunca en el perfil infantil: su contenido no tiene clasificación).
+  const [hasPlugins, setHasPlugins] = useState(false);
+  useEffect(() => {
+    const check = () => void listPlugins().then((l) => setHasPlugins(l.some((p) => p.enabled) && !currentProfile().kid)).catch(() => {});
+    check();
+    return onPluginsChanged(check);
+  }, [profileId]);
+  useEffect(() => {
+    if (section === 'plugins' && !hasPlugins) setSection('live');
+  }, [section, hasPlugins]);
+  // T-MaxPro deja puestos sus plugins; luego, una vez al día, se buscan versiones nuevas. Sin internet no pasa nada.
+  useEffect(() => {
+    if (!ready) return;
+    void ensureProPlugins().catch(() => {}).then(() => updatePlugins()).catch(() => {});
+  }, [ready]);
 
   useEffect(() => {
     (async () => {
@@ -214,7 +234,7 @@ export default function App() {
       {/* nativeID: en T-Max PC el video (mpv) va detrás de la página y aquí se abre el hueco para verlo. */}
       <SafeAreaView nativeID="tmax-main" style={styles.root} edges={['top', 'bottom', 'left', 'right']}>
         <View style={[styles.shell, compact && styles.shellCompact, phone && styles.shellPhone]}>
-          {phone ? <Rail horizontal section={section} onChange={(s) => void changeSection(s)} /> : <Rail compact={compact} section={section} onChange={(s) => void changeSection(s)} />}
+          {phone ? <Rail horizontal plugins={hasPlugins} section={section} onChange={(s) => void changeSection(s)} /> : <Rail compact={compact} plugins={hasPlugins} section={section} onChange={(s) => void changeSection(s)} />}
           <View style={{ flex: 1 }}>
             <View style={[styles.fill, section !== 'live' && styles.hidden]}>
               <LiveScreen
@@ -237,6 +257,11 @@ export default function App() {
                 <VodScreen kind="series" dataVersion={dataVersion} progressVersion={progressVersion} onPlay={setVodPlayer} onOpenSettings={() => setSection('settings')} />
               </View>
             )}
+            {visited.plugins && hasPlugins && (
+              <View style={[styles.fill, section !== 'plugins' && styles.hidden]}>
+                <PluginsScreen progressVersion={progressVersion} onPlay={setVodPlayer} />
+              </View>
+            )}
             {section === 'settings' && <SettingsScreen key={profileId} onDataChanged={bump} startWithAdd={firstRun} onPickProfile={() => openPicker('settings')} />}
             {section === 'my' && <MyProgramsScreen dataVersion={dataVersion + dvrVersion} onWatch={(c) => setPlayer({ list: [c], index: 0 })} />}
             {section === 'dvr' && <DvrScreen dataVersion={dataVersion + dvrVersion} onPlay={setVodPlayer} />}
@@ -246,6 +271,8 @@ export default function App() {
       {/* Reproductor único de TV en vivo: la ventanita y la pantalla completa son el mismo (no recarga al agrandar). */}
       <VideoStageHost />
       <DvrEngine onChange={() => setDvrVersion((v) => v + 1)} />
+      {/* Cajas invisibles donde corre el código de los plugins (solo mientras se usan). */}
+      <PluginHost />
       <UpdateBanner hidden={!!player || !!vodPlayer || !!multi || !!picking} />
       {vodPlayer && <VodPlayerScreen request={vodPlayer} onClose={() => { setVodPlayer(null); setProgressVersion((v) => v + 1); }} />}
       {picking && (

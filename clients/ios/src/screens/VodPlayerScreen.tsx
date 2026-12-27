@@ -87,6 +87,8 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
 
   // Valores vivos para guardar sin depender de cierres viejos.
   const live = useRef({ pos: 0, dur: 0, item, lastSave: 0 });
+  // Subtítulos que trae un plugin: se agregan a mpv cuando el video ya empezó (mpv los pide con el archivo abierto).
+  const extSubs = useRef<{ key: string; list: { url: string; lang: string | null; label: string | null }[]; done: boolean }>({ key: '', list: [], done: true });
   live.current.item = item;
 
   // Número de TMDB del título (saltar intro y Trakt). Desde "Continuar viendo" puede faltar: se busca en el catálogo.
@@ -150,6 +152,8 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
       title: it.title,
       subtitle: it.subtitle,
       poster: it.poster,
+      // Plugins: lo necesario para reanudar desde su "Continuar viendo".
+      extra: it.plugin ? JSON.stringify({ plugin: it.plugin, season: it.season ?? null, episode: it.episode ?? null }) : undefined,
       ended,
     }).catch(() => {});
   }, []);
@@ -168,6 +172,7 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
       // Stalker pide el enlace al portal en el momento (con sus cabeceras); Xtream y M3U son directos.
       const r = await resolveVod(item);
       const u = r.uri;
+      extSubs.current = { key: item.key, list: r.subs ?? [], done: !r.subs?.length };
       let from: number | undefined = undefined;
       if (index === request.index && attempt === 0) from = request.startAt ?? undefined;
       else if (attempt > 0) from = live.current.pos > 5 ? live.current.pos : start;
@@ -382,6 +387,10 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
         metadata={{ title: item.subtitle ? `${item.title} · ${item.subtitle}` : item.title, artwork: item.poster ?? undefined }}
         onPlaybackStateChange={({ nativeEvent }) => {
           setState(nativeEvent.state);
+          if (nativeEvent.state === 'playing' && !extSubs.current.done && extSubs.current.key === item.key) {
+            extSubs.current.done = true;
+            for (const x of extSubs.current.list) void mpv.current?.addSubtitle(x.url, 'auto', x.label ?? x.lang ?? 'Subtítulos', x.lang ?? '').catch(() => {});
+          }
           if (nativeEvent.state === 'paused') void save();
           if (nativeEvent.state === 'playing') scrobble('start');
           else if (nativeEvent.state === 'paused') scrobble('pause');

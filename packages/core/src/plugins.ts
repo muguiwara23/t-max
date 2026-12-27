@@ -1,0 +1,358 @@
+// Plugins de T-Max: formato del manifiesto, sitios permitidos y limpieza de lo que contesta un plugin.
+//
+// Un plugin es un manifiesto JSON (nombre, versión, sitios a los que puede conectarse) más un archivo JavaScript.
+// El código del plugin corre ENCERRADO en la app (WebView o iframe sin red propia): todo lo que pide pasa por la
+// app, que revisa aquí que el sitio esté en su lista. Lo que el plugin contesta también se limpia aquí antes de
+// dibujarlo: un plugin mal hecho no puede romper las pantallas ni meter enlaces a sitios que no declaró.
+// Este archivo no hace peticiones: solo revisa textos.
+
+export const PLUGIN_FORMAT = 1;
+
+export class PluginError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'PluginError';
+  }
+}
+
+export interface PluginSetting {
+  key: string;
+  label: string;
+  type: 'text' | 'url';
+  hint: string | null;
+}
+
+export interface PluginManifest {
+  format: number;
+  /** Identificador estable (minúsculas, números, punto, guion). */
+  id: string;
+  name: string;
+  version: string;
+  description: string | null;
+  author: string | null;
+  homepage: string | null;
+  /** Dirección completa del ícono (o null). */
+  iconUrl: string | null;
+  /** Dirección completa del archivo JavaScript del plugin. */
+  entryUrl: string;
+  /** De dónde se bajó el manifiesto (para buscar actualizaciones). */
+  manifestUrl: string;
+  /** Sitios a los que el plugin puede conectarse: "archive.org", "*.archive.org". */
+  hosts: string[];
+  settings: PluginSetting[];
+}
+
+// ---------------------------------------------------------------- direcciones
+
+interface UrlParts {
+  scheme: 'http' | 'https';
+  host: string;
+  port: string;
+  path: string;
+}
+
+/** Separa una dirección http(s). Rechaza usuario/contraseña dentro de la dirección. */
+export function parseHttpUrl(url: string): UrlParts | null {
+  const m = /^(https?):\/\/([^/?#]*)([/?#][^\s]*)?$/i.exec(String(url ?? '').trim());
+  if (!m) return null;
+  const auth = m[2]!;
+  if (auth.includes('@')) return null;
+  const hp = /^([a-z0-9.-]+|\[[0-9a-f:.]+\])(?::(\d{1,5}))?$/i.exec(auth);
+  if (!hp) return null;
+  const host = hp[1]!.toLowerCase();
+  if (!host || host.startsWith('.') || host.endsWith('.') || host.includes('..')) return null;
+  return { scheme: m[1]!.toLowerCase() as 'http' | 'https', host, port: hp[2] ?? '', path: m[3] ?? '/' };
+}
+
+/** ¿La dirección es http(s) y su sitio está en la lista? "*.ejemplo.test" vale para los subdominios. */
+export function hostAllowed(url: string, hosts: readonly string[]): boolean {
+  const u = parseHttpUrl(url);
+  if (!u) return false;
+  return hosts.some((h) => {
+    const p = h.toLowerCase();
+    if (p.startsWith('*.')) return u.host.endsWith(p.slice(1)) && u.host.length > p.length - 1;
+    return u.host === p;
+  });
+}
+
+/** Resuelve una dirección relativa (p. ej. "plugin.js") contra la del manifiesto. */
+export function resolveUrl(ref: string, base: string): string | null {
+  const r = String(ref ?? '').trim();
+  if (!r) return null;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(r)) return parseHttpUrl(r) ? r : null;
+  const b = parseHttpUrl(base);
+  if (!b) return null;
+  const origin = `${b.scheme}://${b.host}${b.port ? `:${b.port}` : ''}`;
+  if (r.startsWith('//')) return parseHttpUrl(`${b.scheme}:${r}`) ? `${b.scheme}:${r}` : null;
+  const basePath = b.path.replace(/[?#].*$/, '');
+  const q = r.search(/[?#]/);
+  const pathPart = q === -1 ? r : r.slice(0, q);
+  const rest = q === -1 ? '' : r.slice(q);
+  const dir = r.startsWith('/') ? [] : basePath.split('/').slice(1, -1);
+  for (const seg of pathPart.split('/')) {
+    if (seg === '..') dir.pop();
+    else if (seg !== '.' && seg !== '') dir.push(seg);
+  }
+  const trailing = pathPart.endsWith('/') && dir.length ? '/' : '';
+  return `${origin}/${dir.join('/')}${trailing}${rest}`;
+}
+
+// ---------------------------------------------------------------- manifiesto
+
+const ID_RE = /^[a-z0-9][a-z0-9._-]{1,63}$/;
+const HOST_RE = /^(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
+const KEY_RE = /^[a-zA-Z][a-zA-Z0-9_]{0,31}$/;
+
+function str(v: unknown, max: number): string | null {
+  if (typeof v !== 'string') return null;
+  const t = v.replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
+  return t ? t.slice(0, max) : null;
+}
+
+/** Revisa un manifiesto ya leído como JSON. Lanza PluginError con un texto en español si algo falta. */
+export function parsePluginManifest(raw: unknown, manifestUrl: string): PluginManifest {
+  if (!parseHttpUrl(manifestUrl)) throw new PluginError('La dirección del manifiesto debe empezar con http:// o https://.');
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new PluginError('El manifiesto no es un objeto JSON.');
+  const m = raw as Record<string, unknown>;
+  const format = typeof m.tmaxPlugin === 'number' ? m.tmaxPlugin : NaN;
+  if (!Number.isInteger(format)) throw new PluginError('Este archivo no es un manifiesto de plugin de T-Max (falta "tmaxPlugin").');
+  if (format > PLUGIN_FORMAT) throw new PluginError('Este plugin pide una versión más nueva de T-Max. Actualiza la app.');
+  const id = typeof m.id === 'string' ? m.id.trim().toLowerCase() : '';
+  if (!ID_RE.test(id)) throw new PluginError('El "id" del plugin no es válido (minúsculas, números, punto o guion).');
+  const name = str(m.name, 60);
+  if (!name) throw new PluginError('Al plugin le falta el nombre ("name").');
+  const version = str(m.version, 20) ?? '0';
+  const entryUrl = resolveUrl(typeof m.entry === 'string' ? m.entry : '', manifestUrl);
+  if (!entryUrl) throw new PluginError('Al plugin le falta su archivo de código ("entry").');
+  const hosts = Array.isArray(m.hosts) ? [...new Set(m.hosts.filter((h): h is string => typeof h === 'string').map((h) => h.trim().toLowerCase()))] : [];
+  if (hosts.length === 0) throw new PluginError('El plugin no dice a qué sitios se conecta ("hosts").');
+  if (hosts.length > 20) throw new PluginError('El plugin pide demasiados sitios (máximo 20).');
+  for (const h of hosts) if (h !== 'localhost' && !HOST_RE.test(h)) throw new PluginError(`Sitio no válido en "hosts": ${h.slice(0, 60)}`);
+  const settings: PluginSetting[] = [];
+  if (Array.isArray(m.settings)) {
+    for (const s of m.settings.slice(0, 12)) {
+      if (!s || typeof s !== 'object') continue;
+      const o = s as Record<string, unknown>;
+      const key = typeof o.key === 'string' ? o.key : '';
+      const label = str(o.label, 60);
+      if (!KEY_RE.test(key) || !label || settings.some((x) => x.key === key)) continue;
+      settings.push({ key, label, type: o.type === 'url' ? 'url' : 'text', hint: str(o.hint, 120) });
+    }
+  }
+  const homepage = typeof m.homepage === 'string' && parseHttpUrl(m.homepage) ? m.homepage.trim() : null;
+  return {
+    format,
+    id,
+    name,
+    version,
+    description: str(m.description, 300),
+    author: str(m.author, 60),
+    homepage,
+    iconUrl: typeof m.icon === 'string' ? resolveUrl(m.icon, manifestUrl) : null,
+    entryUrl,
+    manifestUrl: manifestUrl.trim(),
+    hosts,
+    settings,
+  };
+}
+
+/** ¿b es más nueva que a? Compara "1.2.10" por partes numéricas. */
+export function isNewerVersion(a: string, b: string): boolean {
+  const pa = a.split(/[.-]/).map((x) => parseInt(x, 10) || 0);
+  const pb = b.split(/[.-]/).map((x) => parseInt(x, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pb[i] ?? 0) - (pa[i] ?? 0);
+    if (d) return d > 0;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------- respuestas del plugin
+
+export interface PluginItem {
+  id: string;
+  type: 'movie' | 'series';
+  title: string;
+  poster: string | null;
+  backdrop: string | null;
+  year: number | null;
+  description: string | null;
+  genres: string[];
+}
+
+export interface PluginRow {
+  id: string;
+  title: string;
+  items: PluginItem[];
+  /** La fila tiene "Ver más" (el plugin sabe dar más páginas). */
+  more: boolean;
+}
+
+export interface PluginPage {
+  items: PluginItem[];
+  /** Texto para pedir la siguiente página (null = ya no hay más). */
+  next: string | null;
+}
+
+export interface PluginEpisode {
+  id: string;
+  season: number;
+  episode: number;
+  title: string;
+  poster: string | null;
+  description: string | null;
+  durationSec: number | null;
+}
+
+export interface PluginSubtitle {
+  url: string;
+  lang: string | null;
+  label: string | null;
+}
+
+export interface PluginStream {
+  url: string;
+  headers: Record<string, string>;
+  subtitles: PluginSubtitle[];
+  durationSec: number | null;
+}
+
+const MAX_ITEMS = 500;
+const MAX_ROWS = 30;
+const MAX_EPISODES = 3000;
+
+const ref = (v: unknown): string | null => {
+  if (typeof v === 'number' && Number.isFinite(v)) return String(v);
+  if (typeof v !== 'string') return null;
+  const t = v.trim();
+  return t && t.length <= 1000 ? t : null;
+};
+
+/** Imagen: solo http(s) o una imagen incrustada pequeña (data:image/…). */
+function image(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  const t = v.trim();
+  if (/^data:image\/(png|jpe?g|webp|gif);base64,/i.test(t)) return t.length <= 200_000 ? t : null;
+  return parseHttpUrl(t) && t.length <= 2000 ? t : null;
+}
+
+function num(v: unknown, min: number, max: number): number | null {
+  const n = typeof v === 'string' ? parseInt(v, 10) : typeof v === 'number' ? Math.trunc(v) : NaN;
+  return Number.isFinite(n) && n >= min && n <= max ? n : null;
+}
+
+export function normalizeItem(raw: unknown): PluginItem | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const o = raw as Record<string, unknown>;
+  const id = ref(o.id);
+  const title = str(o.title, 200);
+  if (!id || !title) return null;
+  const genres = Array.isArray(o.genres) ? o.genres.map((g) => str(g, 40)).filter((g): g is string => !!g).slice(0, 6) : [];
+  return {
+    id,
+    type: o.type === 'series' ? 'series' : 'movie',
+    title,
+    poster: image(o.poster),
+    backdrop: image(o.backdrop),
+    year: num(o.year, 1800, 2200),
+    description: str(o.description, 2000),
+    genres,
+  };
+}
+
+/** Lista de títulos: lo inválido se descarta (no la lista entera), sin repetidos. */
+export function normalizeItems(raw: unknown): PluginItem[] {
+  if (!Array.isArray(raw)) return [];
+  const out: PluginItem[] = [];
+  const seen = new Set<string>();
+  for (const r of raw) {
+    const it = normalizeItem(r);
+    if (!it || seen.has(it.id)) continue;
+    seen.add(it.id);
+    out.push(it);
+    if (out.length >= MAX_ITEMS) break;
+  }
+  return out;
+}
+
+export function normalizeRows(raw: unknown): PluginRow[] {
+  if (!Array.isArray(raw)) return [];
+  const out: PluginRow[] = [];
+  for (const r of raw) {
+    if (!r || typeof r !== 'object') continue;
+    const o = r as Record<string, unknown>;
+    const id = ref(o.id);
+    const title = str(o.title, 80);
+    const items = normalizeItems(o.items);
+    if (!id || !title || items.length === 0 || out.some((x) => x.id === id)) continue;
+    out.push({ id, title, items, more: o.more === true });
+    if (out.length >= MAX_ROWS) break;
+  }
+  return out;
+}
+
+export function normalizePage(raw: unknown): PluginPage {
+  if (Array.isArray(raw)) return { items: normalizeItems(raw), next: null };
+  if (!raw || typeof raw !== 'object') return { items: [], next: null };
+  const o = raw as Record<string, unknown>;
+  return { items: normalizeItems(o.items), next: ref(o.next) };
+}
+
+export function normalizeEpisodes(raw: unknown): PluginEpisode[] {
+  if (!Array.isArray(raw)) return [];
+  const out: PluginEpisode[] = [];
+  const seen = new Set<string>();
+  for (const r of raw) {
+    if (!r || typeof r !== 'object') continue;
+    const o = r as Record<string, unknown>;
+    const id = ref(o.id);
+    if (!id || seen.has(id)) continue;
+    const season = num(o.season, 0, 9999) ?? 1;
+    const episode = num(o.episode, 0, 99999) ?? out.filter((e) => e.season === season).length + 1;
+    seen.add(id);
+    out.push({
+      id,
+      season,
+      episode,
+      title: str(o.title, 200) ?? `Episodio ${episode}`,
+      poster: image(o.poster),
+      description: str(o.description, 2000),
+      durationSec: num(o.durationSec, 1, 86400),
+    });
+    if (out.length >= MAX_EPISODES) break;
+  }
+  return out.sort((a, b) => a.season - b.season || a.episode - b.episode);
+}
+
+// Cabeceras que un plugin no puede poner al reproducir (las maneja el sistema o delatan otra cosa).
+const BAD_HEADER = /^(host|content-length|connection|transfer-encoding|upgrade|te|trailer|proxy-.*|sec-.*)$/i;
+
+/**
+ * El enlace a reproducir. Debe ser de un sitio que el plugin declaró: así un plugin no puede mandar
+ * al reproductor a cualquier parte. Los subtítulos siguen la misma regla.
+ */
+export function normalizeStream(raw: unknown, hosts: readonly string[]): PluginStream {
+  if (!raw || typeof raw !== 'object') throw new PluginError('El plugin no devolvió un enlace para reproducir.');
+  const o = raw as Record<string, unknown>;
+  const url = typeof o.url === 'string' ? o.url.trim() : '';
+  if (!url) throw new PluginError('El plugin no devolvió un enlace para reproducir.');
+  if (!hostAllowed(url, hosts)) throw new PluginError('El plugin quiso reproducir un enlace de un sitio que no declaró.');
+  const headers: Record<string, string> = {};
+  if (o.headers && typeof o.headers === 'object' && !Array.isArray(o.headers)) {
+    for (const [k, v] of Object.entries(o.headers as Record<string, unknown>).slice(0, 20)) {
+      if (typeof v !== 'string' || !/^[A-Za-z0-9-]{1,64}$/.test(k) || BAD_HEADER.test(k) || /[\r\n]/.test(v) || v.length > 2000) continue;
+      headers[k] = v;
+    }
+  }
+  const subtitles: PluginSubtitle[] = [];
+  if (Array.isArray(o.subtitles)) {
+    for (const s of o.subtitles.slice(0, 20)) {
+      if (!s || typeof s !== 'object') continue;
+      const so = s as Record<string, unknown>;
+      const su = typeof so.url === 'string' ? so.url.trim() : '';
+      if (!hostAllowed(su, hosts)) continue;
+      subtitles.push({ url: su, lang: str(so.lang, 12), label: str(so.label, 40) });
+    }
+  }
+  return { url, headers, subtitles, durationSec: num(o.durationSec, 1, 86400 * 2) };
+}

@@ -77,6 +77,13 @@ const MIGRATIONS: string[] = [
    CREATE INDEX IF NOT EXISTS idx_auto_sort ON auto_sections(section, sort);
    CREATE TABLE IF NOT EXISTS auto_names (
      key TEXT PRIMARY KEY NOT NULL, clean_name TEXT NOT NULL, quality INTEGER NOT NULL DEFAULT 0, alts TEXT);`,
+  // v10: plugins (manifiesto y código guardados para abrirlos sin internet) y lo que cada plugin guarda para sí.
+  `CREATE TABLE IF NOT EXISTS plugins (
+     id TEXT PRIMARY KEY NOT NULL, manifest_url TEXT NOT NULL, manifest TEXT NOT NULL, code TEXT NOT NULL,
+     enabled INTEGER NOT NULL DEFAULT 1, sort INTEGER NOT NULL DEFAULT 0, settings TEXT, pro INTEGER NOT NULL DEFAULT 0,
+     installed INTEGER NOT NULL, updated INTEGER NOT NULL, last_check INTEGER);
+   CREATE TABLE IF NOT EXISTS plugin_store (
+     plugin_id TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (plugin_id, key));`,
 ];
 
 export function getDb(): Promise<SQLite.SQLiteDatabase> {
@@ -168,5 +175,5 @@ export async function wipeAll(): Promise<void> {
   const db = await getDb();
   await db.execAsync('DELETE FROM programmes; DELETE FROM channels; DELETE FROM groups; DELETE FROM sources; DELETE FROM user_channels; DELETE FROM user_groups; DELETE FROM settings; ' +
       'DELETE FROM vod_categories; DELETE FROM vod_items; DELETE FROM user_vod; DELETE FROM reminders; DELETE FROM recordings; ' +
-      'DELETE FROM auto_sections; DELETE FROM auto_names;');
+      'DELETE FROM auto_sections; DELETE FROM auto_names; DELETE FROM plugins; DELETE FROM plugin_store;');
 }

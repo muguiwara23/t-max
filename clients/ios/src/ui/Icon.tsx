@@ -4,7 +4,7 @@ export type IconName =
   | 'live' | 'movies' | 'series' | 'bell' | 'dvr' | 'settings' | 'search' | 'guide' | 'star' | 'starFilled'
   | 'play' | 'pause' | 'prev' | 'next' | 'back' | 'chevron' | 'chevronDown' | 'subtitles' | 'audio' | 'list'
   | 'expand' | 'close' | 'plus' | 'refresh' | 'trash' | 'edit' | 'replay' | 'forward' | 'check' | 'restart' | 'skipNext'
-  | 'speed' | 'multi' | 'aspect';
+  | 'speed' | 'multi' | 'aspect' | 'puzzle';
 
 interface Props {
   name: IconName;
@@ -50,6 +50,7 @@ export default function Icon({ name, size = 22, color = '#F4F5F7' }: Props) {
     case 'skipNext': body = <><Path d="M5 6l9 6-9 6z" {...f} /><Path d="M18 5v14" {...s} /></>; break;
     case 'speed': body = <><Path d="M4.5 17a8.5 8.5 0 1 1 15 0" {...s} /><Path d="m12 13 4-4" {...s} /><Circle cx={12} cy={13} r={1.3} {...f} /></>; break;
     case 'multi': body = <><Rect x={3} y={5} width={8} height={6} rx={1} {...s} /><Rect x={13} y={5} width={8} height={6} rx={1} {...s} /><Rect x={3} y={13} width={8} height={6} rx={1} {...s} /><Rect x={13} y={13} width={8} height={6} rx={1} {...s} /></>; break;
+    case 'puzzle': body = <Path d="M4 8h4a2.2 2.2 0 1 1 4.4 0H16v4.2a2.2 2.2 0 1 1 0 4.4V20H4z" {...s} />; break;
     case 'aspect': body = <><Rect x={3} y={5} width={18} height={14} rx={2} {...s} /><Path d="M7 9h3M7 9v3M17 15h-3M17 15v-3" {...s} /></>; break;
   }
   return (

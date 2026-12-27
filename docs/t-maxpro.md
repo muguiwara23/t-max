@@ -21,6 +21,22 @@ GitHub → tu repositorio → **Settings → Secrets and variables → Actions �
 
 Para cambiarlo después: en esa misma página, el lápiz junto a `TMAX_PRO_LISTAS`.
 
+### Plugins integrados (opcional)
+
+Otro secreto (o una **variable**, en la pestaña *Variables* de esa misma página), aparte de las listas:
+
+- **Name:** `TMAX_PRO_PLUGINS`
+- **Valor:** la dirección del manifiesto de cada plugin, **una por línea**. Por ejemplo, el de Internet Archive:
+
+  ```
+  https://raw.githubusercontent.com/muguiwara23/t-max/main/plugins/internet-archive/manifest.json
+  ```
+
+Al abrir, T-MaxPro instala esos plugins sola (necesita internet la primera vez) y aparece la pestaña **Plugins**.
+Nadie los puede quitar ni agregar otros desde la app; en Ajustes → Plugins solo se ven. Si quitas una dirección del
+secreto y vuelves a compilar, ese plugin se borra al abrir. Una vez al día se buscan versiones nuevas de cada plugin.
+Sin este secreto, T-MaxPro funciona igual, sin pestaña Plugins.
+
 ## 2. Compilar
 
 GitHub → **Actions → "T-MaxPro (listas integradas)" → Run workflow**, y eliges `todas`, `android-tv`, `android` o `ios`.

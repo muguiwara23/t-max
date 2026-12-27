@@ -16,6 +16,18 @@ AltStore, SideStore, Feather…). Dirección fija, siempre apunta a la última v
 
 La IPA va sin firmar: la app de instalación la firma con el certificado de la persona.
 
+## v1.3.0
+
+- **Plugins:** Ajustes → Plugins → pegar la dirección del manifiesto (`.json`). Aparece la pestaña **Plugins** con
+  las filas, búsqueda, ficha y episodios del plugin; se reproduce con el reproductor de siempre (avance guardado,
+  subtítulos del plugin, siguiente episodio). Sin plugins, la app se ve igual que antes. Formato: `docs/plugins.md`.
+- Cada plugin corre encerrado (`react-native-webview`, MIT): sin red propia, solo los sitios de su manifiesto, sin ver
+  listas, contraseñas ni la base de datos. Se buscan versiones nuevas una vez al día.
+- Primer plugin: **Internet Archive** (dominio público), en `plugins/internet-archive/`.
+- No aparece en el perfil infantil. Los plugins viajan en el respaldo (se vuelven a bajar al restaurar).
+- T-MaxPro: plugins integrados desde el secreto `TMAX_PRO_PLUGINS` (no se pueden quitar).
+- Incluye lo de 1.2.2 (no se llegó a publicar). Sin probar todavía en dispositivo.
+
 ## v1.2.2
 
 - Reproductor único: el contenedor del video ya no cambia de "forma" al agrandar (React Native podía mover la vista de

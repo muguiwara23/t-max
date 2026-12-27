@@ -16,6 +16,8 @@ import { deriveStalkerDeviceIds } from '@tmax/core';
 
 import { IS_PC, PC_ACTIONS, keyLabel, pc, pcGet, pcKeys, pcSet, type PcAction } from '../platform/pc';
 import { IS_PRO } from '../edition';
+import { PRO_PLUGINS } from '../edition-flag';
+import PluginSettings from './PluginSettings';
 import { exportBackup, pickBackup, restoreBackup } from '../data/backup';
 import { clearLog, logAsText, readLog, type DiagEvent } from '../data/diag';
 import { invalidatePlaybackCache } from '../data/playback';
@@ -44,13 +46,14 @@ import { DEVICE, SECURE_STORE } from '../platform/device';
 
 
 
-type Cat = 'sources' | 'pc' | 'family' | 'channels' | 'player' | 'vod' | 'backup' | 'updates' | 'diag' | 'about';
+type Cat = 'sources' | 'pc' | 'family' | 'channels' | 'player' | 'vod' | 'plugins' | 'backup' | 'updates' | 'diag' | 'about';
 const CATS: { id: Cat | 'soon'; name: string }[] = [
   { id: 'sources', name: 'Fuentes' },
   { id: 'family', name: 'Perfiles y control parental' },
   { id: 'channels', name: 'Canales' },
   { id: 'player', name: 'Reproductor y subtítulos' },
   { id: 'vod', name: 'Películas y series' },
+  { id: 'plugins', name: 'Plugins' },
   { id: 'backup', name: 'Respaldo' },
   { id: 'updates', name: 'Actualizaciones' },
   { id: 'diag', name: 'Diagnóstico' },
@@ -58,7 +61,8 @@ const CATS: { id: Cat | 'soon'; name: string }[] = [
   { id: 'about', name: 'Acerca de' },
 ];
 // T-MaxPro: las listas vienen puestas; no se pueden ver ni cambiar, ni respaldar, ni actualizar la app desde aquí.
-const PRO_HIDDEN = new Set<Cat | 'soon'>(['sources', 'backup', 'updates']);
+// Plugins: en Pro solo se ve si trae alguno integrado.
+const PRO_HIDDEN = new Set<Cat | 'soon'>(['sources', 'backup', 'updates', ...(PRO_PLUGINS.length ? [] : ['plugins' as const])]);
 const SHOWN_CATS = IS_PC
   // T-Max PC: su propia sección (motor de video, teclado, exportar para la TV) y sin "Actualizaciones" del celular.
   ? [CATS[0]!, { id: 'pc' as const, name: 'Computadora' }, ...CATS.slice(1).filter((c) => c.id !== 'updates')]
@@ -469,6 +473,7 @@ export default function SettingsScreen({ onDataChanged, startWithAdd, onPickProf
           )}
 
           {cat === 'pc' && IS_PC && <PcSettings />}
+          {cat === 'plugins' && <PluginSettings />}
           {cat === 'about' && (
             <>
               <T kind="title" weight="bold">Acerca de</T>

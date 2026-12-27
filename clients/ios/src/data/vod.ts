@@ -338,6 +338,8 @@ export interface VodPlayItem {
   tmdb?: string | null;
   season?: number | null;
   episode?: number | null;
+  /** Título de un plugin: el enlace se le pide al plugin en el momento (id del plugin y del título). */
+  plugin?: { id: string; item: string } | null;
 }
 
 export interface VodPlayRequest {

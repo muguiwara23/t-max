@@ -45,6 +45,9 @@
       "*": [
         "./node_modules/@types/*",
         "./node_modules/*"
+      ],
+      "react-native-webview": [
+        "./shims/react-native-webview.tsx"
       ]
     }
   },

@@ -17,6 +17,17 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - `Publicar versión (todas las apps)` compila también la TV; los workflows de Android reintentan una vez si Gradle
   falla por la red.
 
+## Estado (1.13.0)
+
+- **Plugins** (`src/TvPlugins.tsx`): la barra muestra "Plugins" solo si hay alguno encendido. Filas con "Ver más" al
+  final, búsqueda con el teclado de la TV, ficha y episodios con el control. Reproduce con el reproductor de VOD.
+- Ajustes → Plugins (`src/TvPluginSettings.tsx`): escribir la dirección, encender/apagar, quitar, buscar
+  actualizaciones. También desde el celular: "Configurar desde el celular" → pestaña **Plugin**.
+- Los títulos de plugins no van a la fila "Continuar viendo" del inicio de Android TV (se reanudan en su pestaña).
+- Subtítulos externos de los plugins: en el celular/iPad/PC sí; en la TV todavía no (el reproductor de VOD de la TV
+  no carga subtítulos sueltos).
+- Sin probar todavía en dispositivo.
+
 ## Estado (1.12.5)
 
 - Trakt: al conectar, código QR (qrcode-generator, MIT) que abre `trakt.tv/activate?code=…` en el celular, junto al
