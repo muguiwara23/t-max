@@ -14,7 +14,7 @@ en la versión que corresponde al Expo del proyecto (SDK 57 → `0.86.3-0`) y `@
 - **Comparte** sin copiar la capa de datos, el reproductor (`ui/Video`) y la tipografía de
   `clients/ios/src` (alias `@shared/…` en Metro; Metro nunca toma paquetes de `clients/ios/node_modules`).
 - **Pantallas propias** para control remoto en `clients/tv/src`.
-- Se compila con su flujo manual **App Android TV (T-Max TV)**; se sumará a "Publicar versión".
+- Se compila con su flujo manual **App Android TV (T-Max TV)**; se publica desde "Publicar versión", por su cuenta.
 
 ## Opciones consideradas
 - **A. Modo TV dentro de la misma app:** menos trabajo, pero el foco del control es menos fino y no sirve para Apple TV.

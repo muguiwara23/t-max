@@ -1,6 +1,7 @@
 name: App Android TV (T-Max TV)
 
-# Solo manual. T-Max TV: app aparte para Android TV (React Native TV), comparte datos con la del celular.
+# Solo manual, para probar: deja el .apk abajo en la página y NO le avisa a la TV (eso lo hace "Publicar versión").
+# T-Max TV: app aparte para Android TV (React Native TV), comparte datos con la del celular.
 on:
   workflow_dispatch:
   workflow_call:
@@ -15,7 +16,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: write # para publicar el aviso de versión que lee la TV (Release "tv-latest")
+  contents: read
 
 defaults:
   run:
@@ -98,32 +99,3 @@ jobs:
           name: T-MaxPro-TV-apk
           path: dist/T-Max-TV.apk
           retention-days: 1
-      - name: Publicar para que la TV se actualice sola
-        # Solo al lanzarlo a mano y con la llave propia (si no, la TV no podría instalarla encima).
-        # Release marcado como "prerelease": no cambia el "latest" que usan el celular y el Roku.
-        # Solo desde main: compilar una rama de prueba deja el APK para descargar, sin avisarle a la TV.
-        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.pro && github.ref == 'refs/heads/main' }}
-        working-directory: .
-        env:
-          GH_TOKEN: ${{ github.token }}
-          KS_B64: ${{ secrets.TMAX_KEYSTORE_B64 }}
-        run: |
-          if [ -z "$KS_B64" ]; then echo "Sin llave propia: no se publica la actualización para la TV."; exit 0; fi
-          V=$(node -p "require('./clients/tv/app.json').expo.version")
-          TAG="tv-v$V"
-          URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/$TAG/T-Max-TV.apk"
-          node -e "require('fs').writeFileSync('dist/tv.json', JSON.stringify({tv: process.argv[1], apk: process.argv[2], date: new Date().toISOString().slice(0, 10)}))" "$V" "$URL"
-          cat dist/tv.json
-          # Nunca se borra nada antes de tener lo nuevo: si la publicación ya existe, solo se reemplazan sus archivos
-          # (sin crear etiquetas). Así, si algo falla, lo anterior sigue funcionando.
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/T-Max-TV.apk dist/tv.json --clobber
-          else
-            gh release create "$TAG" dist/T-Max-TV.apk dist/tv.json --title "T-Max TV $V" --notes "App para Android TV. Se instala sola desde T-Max TV (Ajustes → Buscar actualización)." --prerelease --latest=false --target "$GITHUB_SHA"
-          fi
-          if gh release view tv-latest >/dev/null 2>&1; then
-            gh release upload tv-latest dist/tv.json --clobber
-            gh release edit tv-latest --notes "Lo lee T-Max TV para saber si hay versión nueva. Apunta a $TAG."
-          else
-            gh release create tv-latest dist/tv.json --title "T-Max TV · aviso de versión" --notes "Lo lee T-Max TV para saber si hay versión nueva. Apunta a $TAG." --prerelease --latest=false --target "$GITHUB_SHA"
-          fi

@@ -59,7 +59,8 @@ Como en el iPad: **Ajustes → Plugins** y la pestaña **Plugins** (ver `docs/pl
 
 ## Compilar
 
-GitHub → **Actions → "App PC (T-Max)" → Run workflow**. Instaladores en **Artifacts** (14 días):
+GitHub → **Actions → "App PC (T-Max)" → Run workflow**. Instaladores en **Artifacts** (14 días; es para probar).
+Para publicarla: **Publicar versión**, casilla Computadora (Release `pc-v<versión>`). Archivos:
 
 | Sistema | Archivo | Notas |
 |---|---|---|
