@@ -23,6 +23,8 @@ class Prueba : public QObject {
     Q_PROPERTY(QString lista READ lista CONSTANT)
     Q_PROPERTY(int limite READ limite CONSTANT) // milisegundos que espera cada paso
 public:
+    Q_PROPERTY(QString desde READ desde CONSTANT) // empezar en ese paso (para no repetir todo al arreglar algo)
+    QString desde() const { return qEnvironmentVariable("TMAX_DESDE"); }
     int limite() const { return qEnvironmentVariable("TMAX_LIMITE", QStringLiteral("20000")).toInt(); }
     QString lista() const { return qEnvironmentVariable("TMAX_PRUEBA"); }
     Q_INVOKABLE void foto(QQuickWindow *w, const QString &n) { w->grabWindow().save(n + QStringLiteral(".png")); }
@@ -102,7 +104,7 @@ int main(int argc, char **argv) {
     // Windows avisa así que se va a apagar o a cerrar la sesión.
     QObject::connect(&app, &QGuiApplication::commitDataRequest, &registro, [&registro] { registro.limpio(); });
     Avance avance;
-    Cerebro cerebro;
+    Cerebro cerebro(&avance);
     Control control;
     Prueba prueba;
     RedDeImagenes red;

@@ -2,11 +2,24 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QSet>
 #include <algorithm>
+
+static QHash<QString, QStringList> listas(const QJsonObject &o) {
+    QHash<QString, QStringList> r;
+    for (auto i = o.begin(); i != o.end(); ++i)
+        for (const auto &v : i.value().toArray()) r[i.key()] << v.toString();
+    return r;
+}
+static QJsonObject json(const QHash<QString, QStringList> &l) {
+    QJsonObject r;
+    for (auto i = l.begin(); i != l.end(); ++i) r[i.key()] = QJsonArray::fromStringList(i.value());
+    return r;
+}
 
 Avance::Avance(QObject *parent) : QObject(parent) {
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
@@ -19,6 +32,8 @@ Avance::Avance(QObject *parent) : QObject(parent) {
         const QJsonObject o = QJsonDocument::fromJson(crudo).object();
         m_vistos = o[QStringLiteral("vistos")].toObject();
         m_miLista = o[QStringLiteral("miLista")].toObject();
+        m_favoritos = listas(o[QStringLiteral("favoritos")].toObject());
+        m_recientes = listas(o[QStringLiteral("recientes")].toObject());
         // Si algún día no se entiende, se aparta en vez de pisarlo.
         if (o.isEmpty() && !crudo.trimmed().isEmpty()) QFile::copy(m_archivo, m_archivo + QStringLiteral(".no-se-pudo-leer"));
     }
@@ -34,11 +49,34 @@ void Avance::toco() {
     emit cambio();
 }
 
+void Avance::tocoCanales() {
+    m_sucio = true;
+    if (!m_pronto.isActive()) m_pronto.start();
+    m_versionCanales++;
+    emit cambioCanales();
+}
+
+void Avance::favorito(const QString &fuente, const QString &canal, bool si) {
+    auto &l = m_favoritos[fuente];
+    if (canal.isEmpty() || l.contains(canal) == si) return;
+    if (si) l << canal; else l.removeAll(canal);
+    tocoCanales();
+}
+
+void Avance::reciente(const QString &fuente, const QString &canal) {
+    auto &l = m_recientes[fuente];
+    if (canal.isEmpty() || (!l.isEmpty() && l.first() == canal)) return;
+    l.removeAll(canal);
+    l.prepend(canal);
+    while (l.size() > 30) l.removeLast();
+    tocoCanales();
+}
+
 void Avance::escribir() {
     if (!m_sucio) return;
     QSaveFile f(m_archivo);
     if (!f.open(QIODevice::WriteOnly)) return;
-    f.write(QJsonDocument(QJsonObject{{QStringLiteral("formato"), 1}, {QStringLiteral("vistos"), m_vistos}, {QStringLiteral("miLista"), m_miLista}}).toJson(QJsonDocument::Compact));
+    f.write(QJsonDocument(QJsonObject{{QStringLiteral("formato"), 1}, {QStringLiteral("vistos"), m_vistos}, {QStringLiteral("miLista"), m_miLista}, {QStringLiteral("favoritos"), json(m_favoritos)}, {QStringLiteral("recientes"), json(m_recientes)}}).toJson(QJsonDocument::Compact));
     if (f.commit()) m_sucio = false;
 }
 

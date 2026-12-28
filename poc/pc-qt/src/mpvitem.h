@@ -14,6 +14,7 @@ class MpvItem : public QQuickFramebufferObject {
     Q_PROPERTY(QString estado READ estado NOTIFY cambioEstado) // quieto · cargando · viendo · pausa · error
     Q_PROPERTY(QString mensaje READ mensaje NOTIFY cambioEstado)
     Q_PROPERTY(bool silencio READ silencio WRITE setSilencio NOTIFY cambioSilencio)
+    Q_PROPERTY(int nivel READ nivel WRITE setNivel NOTIFY cambioSilencio) // volumen, 0 a 100
     Q_PROPERTY(int conexiones READ conexiones NOTIFY cambioEstado) // cuántas veces se abrió la dirección actual
 public:
     explicit MpvItem(QQuickItem *parent = nullptr);
@@ -26,6 +27,8 @@ public:
     bool silencio() const { return m_silencio; }
     int conexiones() const { return m_conexiones; }
     void setSilencio(bool s);
+    int nivel() const { return m_nivel; }
+    void setNivel(int n);
 
     /** Un canal en vivo: si se corta, se vuelve a conectar solo. */
     Q_INVOKABLE void ver(const QString &url);
@@ -33,7 +36,11 @@ public:
     Q_INVOKABLE void verArchivo(const QString &url, double desde);
     Q_INVOKABLE void parar();
     Q_INVOKABLE void pausar();
-    Q_INVOKABLE void volumen(int cambio);
+    /** Responde a pideEnlace: la dirección de verdad, con las cabeceras que quiere el servidor. */
+    Q_INVOKABLE void enlace(const QString &clave, const QString &url, const QVariantMap &cabeceras, const QString &error);
+    /** Las pistas de "audio" o "sub": [{id, texto, puesta}]; en subtítulos la primera es apagarlos. */
+    Q_INVOKABLE QVariantList pistas(const QString &tipo) const;
+    Q_INVOKABLE void ponerPista(const QString &tipo, const QString &id);
     /** Pasa a la siguiente pista ("audio" o "sub") y devuelve cómo se llama. */
     Q_INVOKABLE QString siguientePista(const QString &tipo);
     /** Datos para la pantalla de información: resolución, cuadros, decodificación, HDR… */
@@ -46,6 +53,8 @@ public:
     Q_INVOKABLE void velocidad(double v);
 
 signals:
+    /** La dirección empieza con "tmax:": hay que preguntar cuál es la de verdad. Se pide en cada conexión, porque caducan. */
+    void pideEnlace(const QString &clave, int intento);
     void cambioEstado();
     void cambioSilencio();
     void termino();
@@ -57,13 +66,16 @@ private:
     void eventos();
     void poner(const QString &estado, const QString &mensaje = {});
     void abrir();
+    void reproducir(const QString &url, const QVariantMap &cabeceras);
     void empezar(const QString &url);
     void falla(const QString &por);
     bool preparar();
     std::shared_ptr<MpvNucleo> m;
     QString m_url, m_estado = QStringLiteral("quieto"), m_mensaje;
     bool m_silencio = false, m_abierto = false, m_pausa = false, m_espera = false;
-    bool m_enVivo = true;
+    bool m_enVivo = true, m_esperaEnlace = false, m_abrioAlguna = false;
+    int m_nivel = 100;
+    QByteArray m_agente; // cómo se presenta mpv si nadie pide otra cosa
     double m_desde = 0;
     mutable double m_ultima = 0;
     mutable double m_dura = 0;

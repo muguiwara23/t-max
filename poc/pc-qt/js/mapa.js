@@ -52,3 +52,11 @@ var globalThis = this;
   g.Map = Tabla;
   g.Set = Conjunto;
 })(this);
+// El motor de Qt tampoco trae Promise.finally (lo usa el cliente de portales).
+if (!Promise.prototype.finally) {
+  Promise.prototype.finally = function (f) {
+    return this.then(
+      function (v) { return Promise.resolve(f()).then(function () { return v; }); },
+      function (e) { return Promise.resolve(f()).then(function () { throw e; }); });
+  };
+}

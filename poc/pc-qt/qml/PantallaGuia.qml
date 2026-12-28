@@ -44,6 +44,9 @@ Rectangle {
         return { titulo: "", inicio: t, fin: t + media, desde: t };
     }
     function mover(d) { const n = cerebro.canales.cuantos; if (n) fila = Math.max(0, Math.min(n - 1, fila + d)); }
+    /** Mueve las horas a la vista (con el mouse), sin salirse de lo que hay. */
+    function correr(d) { desde = Math.max(redonda(ahora) - 4 * media, Math.min(redonda(ahora) + 47 * 3600000 - alcance, desde + d * 3 * media)); cursor = Math.max(desde, Math.min(desde + alcance - 1, cursor)); }
+    function aAhora() { desde = redonda(ahora); cursor = ahora; }
     function accion(a) {
         if (a === "arriba") mover(-1); else if (a === "abajo") mover(1);
         else if (a === "canalmas") mover(-6); else if (a === "canalmenos") mover(6);
@@ -61,8 +64,10 @@ Rectangle {
         else if (a === "atras") salir();
     }
 
+    MouseArea { anchors.fill: parent; hoverEnabled: true; onWheel: {} } // lo de atrás no recibe clics
+    Boton { x: 24; y: 24; icono: "back"; ayuda: ""; onTocado: g.salir() }
     Column {
-        x: 32; y: 26; width: parent.width - g.anchoVideo - 88; spacing: 8
+        x: 96; y: 26; width: parent.width - g.anchoVideo - 152; spacing: 8
         Letra { width: parent.width; color: "#A4AAB4"; text: { cerebro.canales.grupo; const c = cerebro.canales.canal(g.fila); return c.nombre ? c.numero + " · " + c.nombre : ""; } }
         Letra { width: parent.width; font.pixelSize: 28; font.weight: Font.Bold; text: g.marcada.titulo || "Sin información" }
         Letra { width: parent.width; color: "#D7F36A"; font.weight: Font.DemiBold; text: g.marcada.titulo ? g.dia(g.marcada.inicio) + ", " + g.hora(g.marcada.inicio) + " – " + g.hora(g.marcada.fin) : "" }
@@ -79,13 +84,20 @@ Rectangle {
             Letra { required property int index; x: g.anchoCanal + index * g.media * g.porMs + 8; anchors.verticalCenter: parent.verticalCenter; color: "#A4AAB4"; font.pixelSize: 14; text: g.hora(g.desde + index * g.media) }
         }
     }
+    Row {
+        visible: control.conMouse; spacing: 6; z: 6
+        x: horas.x + g.anchoCanal - width - 8; y: horas.y - 6
+        Boton { chico: true; icono: "reloj"; ayuda: "Ir a este momento"; onTocado: g.aAhora() }
+        Boton { chico: true; icono: "izq"; ayuda: "Más temprano"; onTocado: g.correr(-1) }
+        Boton { chico: true; icono: "chevron"; ayuda: "Más tarde"; onTocado: g.correr(1) }
+    }
     ListView {
         id: rejilla
         x: 24; y: 304; width: parent.width - 48; height: parent.height - y - 20
         clip: true; reuseItems: true; spacing: 4
         model: g.visible ? cerebro.canales : null
         currentIndex: g.fila
-        highlightMoveDuration: 90; highlightRangeMode: ListView.ApplyRange
+        highlightMoveDuration: 90; highlightRangeMode: control.conMouse ? ListView.NoHighlightRange : ListView.ApplyRange
         preferredHighlightBegin: height * 0.2; preferredHighlightEnd: height * 0.8
         boundsBehavior: Flickable.StopAtBounds
         delegate: Item {
@@ -98,7 +110,8 @@ Rectangle {
             readonly property bool mia: index === g.fila
             width: rejilla.width; height: 58
             Rectangle {
-                width: g.anchoCanal - 6; height: parent.height; radius: 12; color: f.mia ? "#252930" : "#14161A"
+                width: g.anchoCanal - 6; height: parent.height; radius: 12; color: rn.containsMouse ? "#2B3038" : f.mia ? "#252930" : "#14161A"
+                MouseArea { id: rn; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { g.fila = f.index; g.aAhora(); g.elegir(f.index, true, ({})); } }
                 Image { id: im; x: 12; width: f.logo ? 40 : 0; height: 32; anchors.verticalCenter: parent.verticalCenter; source: f.logo; asynchronous: true; fillMode: Image.PreserveAspectFit; sourceSize: Qt.size(80, 64) }
                 Letra { x: im.x + im.width + (f.logo ? 10 : 0); width: parent.width - x - 10; anchors.verticalCenter: parent.verticalCenter; text: f.numero + "  " + f.nombre; font.pixelSize: 15; font.weight: f.mia ? Font.DemiBold : Font.Normal
                     color: { cerebro.canales.grupo; return g.viendo !== "" && cerebro.canales.canal(f.index).direccion === g.viendo ? "#D7F36A" : "#F4F5F7"; } }
@@ -114,11 +127,12 @@ Rectangle {
                         x: (modelData.desde - g.desde) * g.porMs
                         width: Math.max(2, (Math.min(modelData.fin, g.desde + g.alcance) - modelData.desde) * g.porMs - 4)
                         height: parent.height; radius: 12
-                        color: marcado ? "#D7F36A" : !modelData.titulo ? "#101216" : enVivo ? "#252930" : "#1C1F24"
+                        color: marcado ? "#D7F36A" : rp.containsMouse ? "#343943" : !modelData.titulo ? "#101216" : enVivo ? "#252930" : "#1C1F24"
                         Letra { x: 12; width: parent.width - 20; anchors.verticalCenter: parent.verticalCenter; visible: parent.width > 40; font.pixelSize: 15
                             text: parent.modelData.titulo || "Sin información"; font.weight: parent.enVivo ? Font.DemiBold : Font.Normal
                             color: parent.marcado ? "#0A0B0D" : !parent.modelData.titulo ? "#6C727C" : "#F4F5F7" }
-                        MouseArea { anchors.fill: parent; onClicked: { const era = parent.marcado; g.fila = f.index; g.cursor = Math.max(parent.modelData.desde, g.desde); if (era) g.accion("ok"); } }
+                        // Un clic en lo que está al aire lo pone (otro clic: pantalla completa); en lo demás, muestra de qué trata.
+                        MouseArea { id: rp; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { const vivo = parent.enVivo; g.fila = f.index; g.cursor = Math.max(parent.modelData.desde, g.desde); if (vivo) g.accion("ok"); } }
                     }
                 }
             }
@@ -136,4 +150,5 @@ Rectangle {
         width: sin.implicitWidth + 48; height: 56; radius: 28; color: "#252930"
         Letra { id: sin; anchors.centerIn: parent; text: cerebro.mensajeGuia || "Todavía no hay guía." }
     }
+    Barra { de: rejilla }
 }

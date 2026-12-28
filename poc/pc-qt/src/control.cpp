@@ -1,11 +1,12 @@
 #include "control.h"
-#include <QCoreApplication>
+#include <QGuiApplication>
 #include <QKeyEvent>
 #include <QKeySequence>
 #include <QMetaEnum>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QSettings>
+#include <QTimer>
 
 struct Accion { const char *id; const char *titulo; QList<int> teclas; };
 static const QList<Accion> &tabla() {
@@ -21,6 +22,7 @@ static const QList<Accion> &tabla() {
         {"canalmas", "Canal +", {Qt::Key_PageUp, Qt::Key_ChannelUp, Qt::Key_MediaNext}},
         {"canalmenos", "Canal −", {Qt::Key_PageDown, Qt::Key_ChannelDown, Qt::Key_MediaPrevious}},
         {"guia", "Guía", {Qt::Key_E, Qt::Key_Guide}},
+        {"favorito", "Favorito (poner o quitar)", {Qt::Key_D, Qt::Key_Favorites}},
         {"info", "Información", {Qt::Key_I, Qt::Key_Info}},
         {"cuatro", "4 canales a la vez", {Qt::Key_G, Qt::Key_Red}},
         {"flotante", "Ventana flotante", {Qt::Key_P, Qt::Key_Green}},
@@ -109,7 +111,43 @@ void Control::escribir(const QString &texto) {
     for (const QChar c : texto) QCoreApplication::postEvent(m_ventana, new QKeyEvent(QEvent::KeyPress, c.toUpper().unicode(), Qt::NoModifier, QString(c)));
 }
 
+void Control::raton(const QString &que, double x, double y, int giro) {
+    const QPointF p(x, y), g = m_ventana->mapToGlobal(p);
+    // De uno en uno: Qt apunta el estado del mouse al crear cada evento, no al entregarlo.
+    const auto manda = [this, p, g](QEvent::Type t, Qt::MouseButton b, Qt::MouseButtons bs) {
+        QTimer::singleShot(0, m_ventana, [=, this] { QMouseEvent e(t, p, p, g, b, bs, Qt::NoModifier); QCoreApplication::sendEvent(m_ventana, &e); });
+    };
+    manda(QEvent::MouseMove, Qt::NoButton, Qt::NoButton);
+    if (que == QLatin1String("clic")) {
+        manda(QEvent::MouseButtonPress, Qt::LeftButton, Qt::LeftButton);
+        manda(QEvent::MouseButtonRelease, Qt::LeftButton, Qt::NoButton);
+    } else if (que == QLatin1String("rueda")) QTimer::singleShot(0, m_ventana, [=, this] { QWheelEvent e(p, g, {}, {0, giro}, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false); QCoreApplication::sendEvent(m_ventana, &e); });
+}
+
+void Control::esconderFlecha(bool si) {
+    if (si == m_sinFlecha) return;
+    m_sinFlecha = si;
+    if (si) QGuiApplication::setOverrideCursor(Qt::BlankCursor); else QGuiApplication::restoreOverrideCursor();
+}
+
+QVariant Control::leerAjuste(const QString &n, const QVariant &o) const { return QSettings().value(QStringLiteral("ajustes/") + n, o); }
+void Control::guardarAjuste(const QString &n, const QVariant &v) { QSettings().setValue(QStringLiteral("ajustes/") + n, v); }
+
 bool Control::eventFilter(QObject *o, QEvent *e) {
+    if (e->type() == QEvent::MouseMove || e->type() == QEvent::Wheel || e->type() == QEvent::MouseButtonPress) {
+        const QPointF p = static_cast<QSinglePointEvent *>(e)->globalPosition();
+        if (!m_hayPunto) { m_hayPunto = true; m_punto = p; }
+        // La ventana manda movimientos aunque nadie toque el mouse (al cambiar de tamaño), y sobre la mesa tiembla.
+        if (e->type() != QEvent::MouseMove || (p - m_punto).manhattanLength() > 5) {
+            m_punto = p;
+            esconderFlecha(false);
+            ponerMouse(true);
+            emit mouse();
+        }
+        // El botón de "atrás" del mouse hace lo mismo que Esc.
+        if (e->type() == QEvent::MouseButtonPress && static_cast<QMouseEvent *>(e)->button() == Qt::BackButton) { emit accion(QStringLiteral("atras"), false); return true; }
+        return false;
+    }
     if (e->type() != QEvent::KeyPress) return QObject::eventFilter(o, e);
     auto *k = static_cast<QKeyEvent *>(e);
     if (k->key() == Qt::Key_Shift || k->key() == Qt::Key_Control || k->key() == Qt::Key_Alt || k->key() == Qt::Key_AltGr || k->key() == Qt::Key_Meta) return false;
@@ -136,6 +174,7 @@ bool Control::eventFilter(QObject *o, QEvent *e) {
         const bool manda = k->key() == Qt::Key_Up || k->key() == Qt::Key_Down || k->key() == Qt::Key_Return || k->key() == Qt::Key_Enter || k->key() == Qt::Key_Select || k->key() == Qt::Key_Escape || k->key() == Qt::Key_Back;
         if (!manda) return false;
     }
+    ponerMouse(false);
     emit accion(a, k->isAutoRepeat());
     return true;
 }

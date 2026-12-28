@@ -30,6 +30,39 @@ def xtream(accion, q):
     return {'user_info': {'auth': 1, 'status': 'Active', 'allowed_output_formats': ['m3u8']}, 'server_info': {}}
 
 
+# El núcleo desconfía de los enlaces a 127.0.0.1 (así contesta un portal que no quiso dar el bueno): aquí se usa 127.1.
+MAC, enlaces, falta = '00:1A:79:AA:BB:01', {}, []
+
+
+def stalker(q, cab):
+    """Un portal Stalker inventado: exige la MAC en la cookie y su token, y da enlaces que se vencen."""
+    if f'mac={MAC}' not in cab.get('Cookie', '') or 'PHPSESSID' in cab.get('Cookie', ''):
+        falta.append('cookie')
+        return 'Authorization failed.'
+    a, t = q.get('action'), q.get('type')
+    if a == 'handshake': return {'js': {'token': 'TOKEN1', 'random': 'ab'}}
+    if cab.get('Authorization') != 'Bearer TOKEN1': return 'Authorization failed.'
+    if a == 'get_profile': return {'js': {'id': '1', 'status': 0, 'watchdog_timeout': 30}} if q.get('metrics') else 'Authorization failed.'
+    if a == 'get_genres': return {'js': [{'id': '*', 'title': 'Todos'}, {'id': '1', 'title': 'Portal uno'}, {'id': '2', 'title': 'Portal dos'}]}
+    if a == 'get_all_channels':
+        return {'js': {'data': [{'id': str(100 + i), 'name': f'Canal P{i}', 'number': str(i), 'tv_genre_id': '1' if i < 30 else '2', 'cmd': f'ffmpeg http://localhost/ch/{i}', 'use_http_tmp_link': '1', 'use_load_balancing': '0'} for i in range(1, 41)]}}
+    if a == 'get_short_epg':
+        h = int(time.time()) // 3600 * 3600
+        return {'js': [{'start_timestamp': h + k * 3600, 'stop_timestamp': h + k * 3600 + 3600, 'name': f"Corto {k + 1} de {q['ch_id']}", 'descr': 'Guía corta del portal.'} for k in range(4)]}
+    if a == 'create_link':
+        n = len(enlaces) + 1
+        enlaces[str(n)] = 0
+        return {'js': {'cmd': f"ffmpeg {base.replace('127.0.0.1', '127.1')}/temporal/{n}/c.m3u8"}}
+    if a == 'get_categories': return {'js': [{'id': '*', 'title': 'All'}] + ([{'id': '5', 'title': 'Cine P'}, {'id': '6', 'title': 'Terror P'}] if t == 'vod' else [{'id': '7', 'title': 'Series P'}])}
+    if a == 'get_ordered_list':
+        if q.get('movie_id'): return {'js': {'data': [{'id': f'9:{s}', 'name': f'Temporada {s}', 'cmd': f'ep{s}', 'series': [1, 2, 3]} for s in (1, 2)]}}
+        if t == 'series': return {'js': {'total_items': 1, 'max_page_items': 14, 'data': [{'id': '9', 'name': 'Serie P', 'screenshot_uri': f'{base}/cartel/4.png', 'description': 'Una serie del portal.'}] if q.get('p') == '1' else []}}
+        todos = [i for i in range(1, 61) if q.get('search', '').lower() in f'cinta p{i}']
+        n = int(q.get('p', 1))
+        return {'js': {'total_items': len(todos), 'max_page_items': 14, 'data': [{'id': str(i), 'name': f'Cinta P{i}', 'screenshot_uri': f'/cartel/{i}.png', 'cmd': f'cinta{i}', 'year': '2021', 'description': 'Una película del portal.', 'actors': 'Ana Uno, Beto Dos', 'time': '4', 'rating_imdb': '6.5'} for i in todos[(n - 1) * 14:n * 14]]}}
+    return {'js': []}
+
+
 class Callado(http.server.SimpleHTTPRequestHandler):
     # /movie/… y /series/… son el mismo video de siempre: así distingue el núcleo una película de un canal.
     def translate_path(self, path):
@@ -38,6 +71,25 @@ class Callado(http.server.SimpleHTTPRequestHandler):
 
     def do_GET(self):
         u = urllib.parse.urlsplit(self.path)
+        if u.path == '/portal.php':
+            r = stalker(dict(urllib.parse.parse_qsl(u.query)), self.headers)
+            b = (r if isinstance(r, str) else json.dumps(r)).encode()
+            self.send_response(200)
+            self.send_header('Set-Cookie', 'PHPSESSID=estorba; path=/')
+            self.send_header('Content-Length', str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+            return
+        if u.path.startswith('/temporal/'):
+            n = u.path.split('/')[2]
+            if 'MAG250' not in self.headers.get('User-Agent', '') or f'mac={MAC}' not in self.headers.get('Cookie', ''):
+                falta.append('cabeceras de video')
+                return self.send_error(403)
+            if u.path.endswith('.m3u8'):
+                enlaces[n] = enlaces[n] or time.time()
+                if time.time() - enlaces[n] > 5: # mpv abre la lista dos veces seguidas; más tarde ya no vale
+                    falta.append('enlace vencido')
+                    return self.send_error(403)
         if u.path == '/player_api.php' or u.path.startswith('/cartel/'):
             q = dict(urllib.parse.parse_qsl(u.query))
             b = cartel(int(u.path[8:-4])) if u.path.startswith('/cartel/') else json.dumps(xtream(q.get('action'), q)).encode()
@@ -85,9 +137,10 @@ r.unlink(missing_ok=True)
 env = {k: v for k, v in os.environ.items() if not k.startswith(('QT_PLUGIN', 'QT_ROOT', 'QML'))}
 env['PATH'] = os.pathsep.join(d for d in env.get('PATH', '').split(os.pathsep) if os.sep + 'Qt' + os.sep not in d)
 try:
-    code = subprocess.run([str(app)], env={**env, 'TMAX_PRUEBA': base + '/l.m3u'}, timeout=420).returncode
+    code = subprocess.run([str(app)], env={**env, 'TMAX_PRUEBA': base + '/l.m3u'}, timeout=600).returncode
 except subprocess.TimeoutExpired:
     code = 'se quedó trabada'
 print(r.read_text(encoding='utf-8') if r.exists() else 'La app no dejó resultado.')
 print('código de salida:', code)
+if falta: print('el portal rechazó:', falta[:5])
 sys.exit(0 if code == 0 and r.exists() and r.read_text(encoding='utf-8').startswith('OK') else 1)

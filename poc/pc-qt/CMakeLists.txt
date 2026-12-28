@@ -1,6 +1,6 @@
 # Prueba de T-Max PC propia con Qt (ADR-0012). Antes de compilar: npm ci && npm run preparar
 cmake_minimum_required(VERSION 3.21)
-project(tmax-qt VERSION 0.2.0 LANGUAGES CXX)
+project(tmax-qt VERSION 0.3.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)

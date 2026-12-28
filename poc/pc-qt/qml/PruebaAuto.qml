@@ -15,6 +15,18 @@ Item {
     function vid(i) { for (let k = 0, n = 0; k < lista.length; k++) if (lista[k].conexiones !== undefined && n++ === i) return lista[k]; }
     property string porque
     property bool xt: false
+    property bool st: false
+    /** Busca en toda la pantalla, solo entre lo que se ve. */
+    function busca(f, raiz) {
+        const l = (raiz || r.contentItem).children;
+        for (let i = l.length - 1; i >= 0; i--) { if (!l[i].visible) continue; if (f(l[i])) return l[i]; const x = busca(f, l[i]); if (x) return x; }
+        return null;
+    }
+    function clic(x, fx, fy) { if (!x) return; const q = x.mapToItem(null, x.width * (fx === undefined ? 0.5 : fx), x.height * (fy === undefined ? 0.5 : fy)); control.raton("clic", q.x, q.y); }
+    function clicBoton(icono, texto) { clic(busca((x) => x.tocado !== undefined && x.icono !== undefined && x.icono === icono && (!texto || x.texto === texto))); }
+    function clicRiel(t) { clic(busca((x) => x.modelData !== undefined && x.modelData && x.modelData.texto === t && x.marcado !== undefined)); }
+    function clicFila(t, fx) { clic(busca((x) => x.conPrograma !== undefined && x.titulo === t), fx); }
+    function clicTexto(t) { clic(busca((x) => x.elide !== undefined && x.text === t)); }
     property bool fin: false
     function pieza(prop) { for (let k = 0; k < lista.length; k++) if (lista[k][prop] !== undefined) return lista[k]; }
     function vod() { return pieza("cuantosAqui"); }
@@ -75,7 +87,7 @@ Item {
         ["Atrás a la lista", Qt.Key_Escape, () => r.modo === "casa" && r.visibility === Window.Windowed && viendo(2)],
         ["al riel", Qt.Key_M, () => r.zona === "riel"], ["a Películas", Qt.Key_Down, () => r.riel === 1],
         ["Películas de la lista M3U", Qt.Key_Return, () => r.seccion === "peliculas" && cerebro.peliculas.total === 25 && vid(r.actual).estado === "quieto"],
-        ["las películas no salen como canales", null, () => cerebro.grupos.cuantos === 3],
+        ["las películas no salen como canales", null, () => cerebro.grupos.cuantos === 5],
         ["a Buscar", Qt.Key_Down, () => vod().categoria === 1], ["entra a escribir", Qt.Key_Return, () => vod().zona === "texto"],
         ["escribe", null, () => { control.escribir("pelicula 7"); return true; }], ["encuentra sin acentos", null, () => cerebro.peliculas.cuantos === 2 && cerebro.peliculas.en(0).titulo.startsWith("Película 7")],
         ["regresa a categorías", Qt.Key_Escape, () => vod().zona === "categorias"],
@@ -94,7 +106,7 @@ Item {
         ["a Mi lista", Qt.Key_Right, () => ficha().boton === 1], ["y otro", Qt.Key_Right, () => ficha().boton === 2], ["y otro", Qt.Key_Right, () => ficha().boton === 3], ["la agrega", Qt.Key_Return, () => ficha().enLista],
         ["cierra la ficha", Qt.Key_Escape, () => !r.enFicha], ["a categorías", Qt.Key_Escape, () => vod().zona === "categorias"],
         ["sube", Qt.Key_Up, () => vod().categoria === 2 && vod().cuantosAqui === 1], ["sube", Qt.Key_Up, () => true], ["Inicio: continuar viendo y mi lista", Qt.Key_Up, () => vod().categoria === 0 && vod().filas.length === 2 && vod().filas[0].titulo === "Continuar viendo"],
-        ["lista Xtream", null, () => { if (!xt) { xt = true; cerebro.cargar({ tipo: "xtream", url: prueba.lista.replace("/l.m3u", ""), usuario: "u", clave: "p" }, false); } return !cerebro.cargando && cerebro.grupos.cuantos === 1 && r.seccion === "vivo"; }],
+        ["lista Xtream", null, () => { if (!xt) { xt = true; cerebro.cargar({ tipo: "xtream", url: prueba.lista.replace("/l.m3u", ""), usuario: "u", clave: "p" }, false); } return !cerebro.cargando && cerebro.grupos.cuantos === 3 && r.seccion === "vivo"; }],
         ["al riel", Qt.Key_M, () => r.zona === "riel"], ["a Series", Qt.Key_Down, () => r.riel === 2],
         ["Series de Xtream", Qt.Key_Return, () => r.seccion === "series" && cerebro.series.total === 1 && cerebro.peliculas.total === 40],
         ["entra a lo más nuevo", Qt.Key_Return, () => vod().zona === "contenido"],
@@ -115,20 +127,70 @@ Item {
         ["botón raro asignado", Qt.Key_HomePage, () => control.asignando === "" && control.acciones[0].propia],
         ["el botón asignado manda", Qt.Key_Down, () => true], ["y sube", Qt.Key_HomePage, () => true],
         ["foto", "control"],
-        ["sale", Qt.Key_Escape, () => r.capa === ""]
+        ["sale", Qt.Key_Escape, () => r.capa === ""],
+        // ---------- Portal Stalker, todo con el mouse ----------
+        ["portal: carga los canales", null, () => { if (!st) { st = true; cerebro.cargar({ tipo: "stalker", url: prueba.lista.replace("/l.m3u", "/c/").replace("127.0.0.1", "127.1"), mac: "00:1A:79:AA:BB:01" }, false); } return !cerebro.cargando && cerebro.grupos.cuantos === 4 && r.seccion === "vivo"; }],
+        ["mouse: abre un grupo", () => clicFila("Portal uno"), () => cerebro.canales.cuantos === 29 && control.conMouse],
+        ["mouse: un clic pone el canal", () => clicFila("Canal P2", 0.4), () => viendo(r.actual) && r.canal.nombre === "Canal P2"],
+        ["guía corta del portal", null, () => cerebro.programaEn(r.canal.canalId, Date.now()).titulo === "Corto 1 de 102"],
+        ["mouse: la rueda baja el volumen", () => control.raton("rueda", vid(r.actual).x + 200, vid(r.actual).y + 100, -120), () => r.nivel < 100 && vid(r.actual).nivel === r.nivel],
+        ["mouse: la estrella lo hace favorito", () => clicFila("Canal P2", 0.95), () => r.favorito && r.canal.nombre === "Canal P2"],
+        ["foto", "mouse-casa"],
+        ["mouse: regresa a los grupos", () => clicTexto("Portal uno"), () => cerebro.grupos.en(0).canales === 1],
+        ["a los 5 segundos cuenta como visto", null, () => cerebro.grupos.en(1).canales === 1],
+        ["mouse: Favoritos", () => clicFila("Favoritos"), () => cerebro.canales.cuantos === 1 && cerebro.canales.canal(0).nombre === "Canal P2"],
+        ["mouse: clic en el video, pantalla completa", () => clic(vid(r.actual), 0.5, 0.4), () => r.modo === "completa" && r.width >= Screen.width && vid(r.actual).conexiones === 1],
+        ["mouse: moverlo muestra los botones", () => control.raton("mover", 500, 300), () => r.capa === "controles"],
+        ["foto", "mouse-completa"],
+        ["solos se esconden", null, () => r.capa === ""],
+        ["mouse: moverlo", () => control.raton("mover", 700, 200), () => r.capa === "controles"],
+        ["mouse: flecha de regresar", () => clicBoton("back"), () => r.modo === "casa"],
+        ["mouse: Películas", () => clicRiel("Películas"), () => r.seccion === "peliculas" && vod().filas.length === 1 && vod().filas[0].lista.length === 14],
+        ["foto", "mouse-peliculas"],
+        ["mouse: una categoría", () => clicTexto("Cine P"), () => cerebro.peliculas.cuantos >= 28],
+        ["mouse: la rueda trae más", null, () => { control.raton("rueda", 900, 500, -480); return cerebro.peliculas.cuantos >= 56; }],
+        ["mouse: Buscar", () => clicTexto("Buscar"), () => vod().zona === "texto"],
+        ["escribe", null, () => { control.escribir("p33"); return true; }], ["busca el portal", null, () => cerebro.peliculas.cuantos === 1 && cerebro.peliculas.en(0).titulo === "Cinta P33"],
+        ["mouse: el cartel abre la ficha", () => clic(busca((x) => x.avanzado !== undefined && x.conTexto)), () => r.enFicha && !!ficha().f.direccion && ficha().f.reparto.length === 2],
+        ["mouse: un clic en lo vacío no abre lo de atrás", () => control.raton("clic", r.width * 0.6, r.height * 0.8), () => ficha().t.titulo === "Cinta P33"],
+        ["mouse: Ver", () => clicBoton("play", "Ver"), () => viendo(r.actual) && vid(r.actual).duracion() > 200],
+        ["mouse: un clic pausa", () => clic(vid(r.actual), 0.5, 0.3), () => vid(r.actual).estado === "pausa"],
+        ["mouse: clic en la barra adelanta", () => control.raton("clic", r.width / 2, r.height - 320 + 156), () => cv().pos > 100],
+        ["mouse: otro clic sigue", () => clic(vid(r.actual), 0.5, 0.3), () => viendo(r.actual) && cv().pos > 100],
+        ["foto", "mouse-pelicula"],
+        ["mouse: regresar", () => clicBoton("back"), () => !r.peli && r.enFicha],
+        ["mouse: cerrar la ficha", () => clicBoton("back"), () => !r.enFicha],
+        ["mouse: Series", () => clicRiel("Series"), () => r.seccion === "series" && vod().filas.length === 1],
+        ["mouse: la serie", () => clic(busca((x) => x.avanzado !== undefined && x.conTexto)), () => ficha().episodios.length === 6 && ficha().temporadas.length === 2],
+        ["mouse: Temporada 2", () => clicTexto("Temporada 2"), () => ficha().temporada === 1],
+        ["mouse: el episodio 2", () => clicTexto("Episodio 2"), () => viendo(r.actual) && r.peli.id === "9:2:2"],
+        ["foto", "mouse-serie"],
+        ["mouse: flotante", () => clicBoton("flotante"), () => r.modo === "flotante" && viendo(r.actual)],
+        ["mouse: moverlo", () => control.raton("mover", 100, 100), () => r.ratonVivo], ["foto", "mouse-flotante"],
+        ["mouse: cerrar la flotante", () => clicBoton("close"), () => r.modo === "casa" && !r.peli && r.enFicha],
+        ["mouse: cerrar la ficha", () => clicBoton("back"), () => !r.enFicha],
+        ["mouse: En vivo", () => clicRiel("En vivo"), () => r.seccion === "vivo" && viendo(r.actual)], // enlace nuevo: el de antes ya no sirve
+        ["mouse: la guía", () => clicRiel("Guía"), () => r.capa === "guia" && guia().marcada.titulo === "Corto 1 de 102"],
+        ["mouse: más tarde", () => clicBoton("chevron"), () => guia().desde > Date.now()], ["foto", "mouse-guia"],
+        ["mouse: ahora", () => clicBoton("reloj"), () => guia().marcada.titulo === "Corto 1 de 102"],
+        ["mouse: cerrar la guía", () => clicBoton("back"), () => r.capa === ""],
+        ["mouse: Tu lista", () => clicRiel("Tu lista"), () => r.capa === "fuente"],
+        ["mouse: Portal Stalker", () => clicBoton("", "Portal Stalker"), () => !!busca((x) => x.text === "MAC (00:1A:79:…)")],
+        ["mouse: más opciones", () => clicBoton("", "Más opciones"), () => !!busca((x) => x.text === "Device ID 2")], ["foto", "mouse-stalker"],
+        ["mouse: regresar", () => clicBoton("back"), () => r.capa === ""]
     ]
     Timer {
         interval: 100; repeat: true; running: p.r !== undefined
         onTriggered: {
             const now = Date.now();
-            if (p.t0 === 0) { p.t0 = now; cerebro.cargar({ tipo: "m3u", url: prueba.lista }, false); return; }
+            if (p.t0 === 0) { p.t0 = now; p.paso = Math.max(0, p.pasos.findIndex((x) => x[0] === prueba.desde)); if (p.paso) { p.t0 = now - 1; return; } cerebro.cargar({ tipo: "m3u", url: prueba.lista }, false); return; }
             const s = p.pasos[p.paso];
             if (!s) { control.restablecer(); running = false; prueba.terminar("OK\n" + p.notas.join("\n"), true); return; }
             if (s[0] === "foto") { prueba.foto(p.r, s[1]); p.paso++; p.con = 0; p.t0 = now; return; }
-            if (p.con === 0) { if (s[1] !== null) control.apretar(s[1]); p.con = 1; p.t0 = now; return; }
+            if (p.con === 0) { if (typeof s[1] === "function") s[1](); else if (s[1] !== null) control.apretar(s[1]); p.con = 1; p.t0 = now; return; }
             if (now - p.t0 < 400) return;
             if (s[2]()) { p.notas.push("✓ " + s[0] + " (" + (now - p.t0) + " ms)"); p.paso++; p.con = 0; p.t0 = now; }
-            else if (now - p.t0 > prueba.limite) { running = false; prueba.foto(p.r, "falla"); prueba.terminar("FALLA en: " + s[0] + " · modo " + p.r.modo + " capa " + p.r.capa + " video " + p.r.video.estado + " " + p.r.video.mensaje + " ventana " + p.r.width + "x" + p.r.height + " " + p.porque + "\n" + p.notas.join("\n"), false); }
+            else if (now - p.t0 > prueba.limite) { running = false; prueba.foto(p.r, "falla"); prueba.terminar("FALLA en: " + s[0] + " · modo " + p.r.modo + " capa " + p.r.capa + " video " + p.r.video.estado + " " + p.r.video.mensaje + " mensajes " + [cerebro.mensaje, cerebro.mensajeVod, cerebro.mensajeGuia].join(" / ") + " ventana " + p.r.width + "x" + p.r.height + " " + p.porque + "\n" + p.notas.join("\n"), false); }
         }
     }
 }

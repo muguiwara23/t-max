@@ -1,5 +1,6 @@
 // Los canales de la persona. El trabajo lo hace packages/core (gen/cerebro.js) en su propio hilo; aquí llegan ya leídos.
 #pragma once
+#include "avance.h"
 #include "catalogo.h"
 #include "cerebro_listas.h"
 #include "guia.h"
@@ -19,6 +20,11 @@ public slots:
     /** El catálogo guardado y, si ya es viejo (o `forzar`), el nuevo. Se pide al entrar a Películas o Series. */
     void cargarVod(bool forzar);
     void pedirFicha(const QString &tipo, const QString &id, const QString &ext);
+    // Portales Stalker
+    void pedirPagina(const QString &tipo, const QString &clave, int n);
+    void pedirEnlace(const QString &clave, int intento);
+    void pedirCorta(int canal);
+    void latir(bool si);
 public:
     Q_INVOKABLE void pedir(const QString &url, const QVariantMap &cabeceras, int ms, bool porPedazos, const QJSValue &pedazo, const QJSValue &fin);
     Q_INVOKABLE void canales(const QString &json);
@@ -28,7 +34,13 @@ public:
     Q_INVOKABLE void vodListo(const QString &error);
     Q_INVOKABLE void ficha(const QString &json) { emit fichaLista(json); }
     Q_INVOKABLE void listo(const QString &error, const QString &guia);
+    Q_INVOKABLE void pagina(const QString &json) { emit paginaLista(json); }
+    Q_INVOKABLE void enlace(const QString &clave, const QString &url, const QVariantMap &cabeceras, const QString &error) { emit enlaceListo(clave, url, cabeceras, error); }
+    Q_INVOKABLE void corta(int canal, const QString &json, bool mal) { emit cortaLista(canal, json, mal); }
 signals:
+    void paginaLista(const QString &json);
+    void enlaceListo(const QString &clave, const QString &url, const QVariantMap &cabeceras, const QString &error);
+    void cortaLista(int canal, const QString &json, bool mal);
     void tanda(const QVector<QStringList> &filas);
     void termino(const QString &error);
     void guiaLista(const GuiaP &guia, const QString &mensaje);
@@ -41,6 +53,8 @@ private:
     qint64 m_cuandoVod = 0;
     bool m_pidiendoVod = false;
     QByteArray m_fuenteVod;
+    QTimer *m_latido = nullptr;
+    bool m_esStalker = false;
     bool m_esM3u = false; // sus películas vienen en la misma lista: no se guardan aparte
     QString m_urlGuia;
     QByteArray m_fuente; // huella de la lista: la guía guardada solo sirve para esa
@@ -67,17 +81,26 @@ class Cerebro : public QObject {
     Q_PROPERTY(int versionGuia READ versionGuia NOTIFY cambioGuia) // cambia cuando llega guía nueva
     Q_PROPERTY(QString mensajeGuia READ mensajeGuia NOTIFY cambioGuia)
 public:
-    explicit Cerebro(QObject *parent = nullptr);
+    Q_PROPERTY(int grupoInicial READ grupoInicial NOTIFY cambio)
+    explicit Cerebro(Avance *avance, QObject *parent = nullptr);
+    /** Dónde empieza la lista: en Favoritos si hay; si no, en el primer grupo de la lista. */
+    int grupoInicial() const { return !m_grupos.grupos.isEmpty() && m_grupos.grupos[FAVORITOS].canales > 0 ? FAVORITOS : PROPIOS; }
     ~Cerebro() override;
     ListaGrupos *grupos() { return &m_grupos; }
     ListaCanales *canales() { return &m_canales; }
     bool cargando() const { return m_cargando; }
     QString mensaje() const { return m_mensaje; }
     QVariantMap fuente() const { return m_fuente; }
-    /** {tipo:'m3u'|'xtream', url, usuario, clave}. Se guarda en esta computadora para la próxima vez. */
+    /** {tipo:'m3u'|'xtream'|'stalker', url, usuario, clave, mac, …}. Se guarda en esta computadora para la próxima vez. */
     Q_INVOKABLE void cargar(const QVariantMap &fuente, bool guardar = true);
     Q_INVOKABLE void olvidar();
-    bool hayGuia() const { return m_guia && m_guia->conGuia > 0; }
+    /** Lo último que se escribió de ese tipo de lista, para no teclearlo otra vez al cambiar. */
+    Q_INVOKABLE QVariantMap guardada(const QString &tipo) const;
+    /** La dirección de verdad de algo del portal; llega en enlaceListo. */
+    Q_INVOKABLE void pedirEnlace(const QString &clave, int intento) { emit enlacePedido(clave, intento); }
+    /** Se está viendo algo del portal: hay que mandarle la señal de vida. */
+    Q_INVOKABLE void viendoPortal(bool si) { emit latido(si); }
+    bool hayGuia() const { return esPortal() || (m_guia && m_guia->conGuia > 0); }
     int versionGuia() const { return m_version; }
     QString mensajeGuia() const { return m_mensajeGuia; }
     Q_INVOKABLE void actualizarGuia();
@@ -95,6 +118,12 @@ public:
     Q_INVOKABLE QVariantMap programaEn(int canalId, double cuando) const;
     Q_INVOKABLE QVariantMap siguiente(int canalId, double cuando) const;
 signals:
+    void fallo(const QString &mensaje); // la lista no abrió
+    void enlacePedido(const QString &clave, int intento);
+    void enlaceListo(const QString &clave, const QString &url, const QVariantMap &cabeceras, const QString &error);
+    void latido(bool si);
+    void paginaPedida(const QString &tipo, const QString &clave, int n);
+    void cortaPedida(int canal);
     void cambio();
     void pedirCarga(const QString &json);
     void pedirGuia(bool forzar);
@@ -121,6 +150,16 @@ private:
     bool m_cargandoVod = false;
     QString m_mensajeVod;
     GuiaP m_guia;
+    // Guía corta de los portales: se pide solo la de los canales que se están mirando, de uno en uno.
+    struct Corta { QVector<Programa> programas; qint64 hasta = 0; };
+    bool esPortal() const { return m_fuente.value(QStringLiteral("tipo")).toString() == QLatin1String("stalker"); }
+    void otraCorta();
+    mutable QHash<int, Corta> m_cortas;
+    mutable QVector<int> m_porPedir;
+    mutable QTimer m_prontoCorta;
+    bool m_pidiendoCorta = false;
+    Avance *m_avance;
+    void contarPropios();
     int m_version = 0;
     QString m_mensajeGuia;
     QTimer m_cadaHora;

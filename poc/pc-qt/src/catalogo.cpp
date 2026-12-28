@@ -20,7 +20,13 @@ void Catalogo::poner(VodP dueno, const DatosCatalogo *d) {
     beginResetModel();
     m_filas.clear();
     m_dueno = std::move(dueno);
-    m_d = d;
+    m_porPaginas = m_dueno && m_dueno->porPaginas;
+    m_vivo = {};
+    m_lugar.clear();
+    m_paginas.clear();
+    m_clave.clear();
+    if (m_porPaginas) m_vivo.categorias = d->categorias;
+    m_d = m_porPaginas ? &m_vivo : d;
     m_buscables.clear();
     endResetModel();
     QVector<ListaGrupos::Grupo> g;
@@ -32,20 +38,78 @@ void Catalogo::poner(VodP dueno, const DatosCatalogo *d) {
     m_version++;
     emit cambio();
     emit llego();
+    if (m_porPaginas && !d->categorias.isEmpty()) { // lo más nuevo, para el Inicio
+        m_paginas[QStringLiteral("r")].pidiendo = true;
+        emit pide(QStringLiteral("r"), 1);
+    }
+}
+
+void Catalogo::abrirPaginas(const QString &clave) {
+    m_clave = clave;
+    auto &p = m_paginas[clave];
+    p.error.clear();
+    filas(p.filas);
+    if (p.n == 0) mas();
+}
+
+void Catalogo::mas(bool otraVez) {
+    if (!m_porPaginas || m_clave.isEmpty()) return;
+    auto &p = m_paginas[m_clave];
+    if (p.pidiendo || !p.hayMas || (!p.error.isEmpty() && !otraVez)) return;
+    p.pidiendo = true;
+    p.error.clear();
+    const int n = p.n + 1;
+    emit cambio();
+    emit pide(m_clave, n);
+}
+
+void Catalogo::pagina(const QString &clave, int n, QVector<Titulo> titulos, bool hayMas, const QString &error) {
+    if (!m_porPaginas || !m_paginas.contains(clave)) return;
+    auto &p = m_paginas[clave];
+    p.pidiendo = false;
+    p.error = error;
+    if (error.isEmpty() && n == p.n + 1) {
+        p.n = n;
+        QVector<int> nuevas;
+        for (auto &t : titulos) {
+            const QString k = t.id + QLatin1Char('|') + t.ext;
+            auto i = m_lugar.find(k);
+            if (i == m_lugar.end()) {
+                i = m_lugar.insert(k, m_vivo.titulos.size());
+                m_vivo.titulos.append(std::move(t));
+            }
+            if (!p.filas.contains(*i) && !nuevas.contains(*i)) nuevas << *i;
+        }
+        p.hayMas = hayMas && !nuevas.isEmpty(); // hay portales que repiten la última página para siempre
+        p.filas += nuevas;
+        if (clave == m_clave && !nuevas.isEmpty()) { // se agregan al final: lo que se está mirando no se mueve
+            beginInsertRows({}, m_filas.size(), m_filas.size() + nuevas.size() - 1);
+            m_filas += nuevas;
+            endInsertRows();
+        }
+    }
+    if (clave == QLatin1String("r")) { m_versionInicio++; emit llegoInicio(); }
+    if (clave == m_clave) emit cambio();
 }
 
 QVariantMap Catalogo::mapa(int i) const {
     const Titulo &t = m_d->titulos[i];
-    return {{QStringLiteral("id"), t.id}, {QStringLiteral("titulo"), t.titulo}, {QStringLiteral("poster"), t.poster}, {QStringLiteral("ext"), t.ext}, {QStringLiteral("anio"), t.anio}, {QStringLiteral("calificacion"), t.calificacion > 0 ? QString::number(t.calificacion, 'f', 1) : QString()}};
+    return {{QStringLiteral("id"), t.id}, {QStringLiteral("titulo"), t.titulo}, {QStringLiteral("poster"), t.poster}, {QStringLiteral("ext"), t.ext}, {QStringLiteral("anio"), t.anio}, {QStringLiteral("calificacion"), t.calificacion > 0 ? QString::number(t.calificacion, 'f', 1) : QString()}, {QStringLiteral("serie"), t.categoria == -2}};
 }
 
 void Catalogo::abrirCategoria(int c) {
+    if (m_porPaginas) return abrirPaginas(QStringLiteral("c:%1").arg(c));
     QVector<int> f;
     if (m_d) for (int i = 0; i < m_d->titulos.size(); i++) if (m_d->titulos[i].categoria == c) f << i;
     filas(std::move(f));
 }
 
 void Catalogo::buscar(const QString &texto) {
+    if (m_porPaginas) { // busca el portal; con una letra traería medio catálogo
+        if (texto.trimmed().size() >= 2) return abrirPaginas(QStringLiteral("b:") + texto.trimmed());
+        m_clave.clear();
+        return filas({});
+    }
     const QStringList palabras = sinAcentos(texto).split(QLatin1Char(' '), Qt::SkipEmptyParts);
     QVector<int> f;
     if (m_d && !palabras.isEmpty()) {
@@ -61,6 +125,10 @@ void Catalogo::buscar(const QString &texto) {
 QVariantList Catalogo::mejores(const QString &por, int cuantos) const {
     QVariantList r;
     if (!m_d) return r;
+    if (m_porPaginas) {
+        if (por == QLatin1String("agregado")) for (const int i : m_paginas.value(QStringLiteral("r")).filas.mid(0, cuantos)) r << mapa(i);
+        return r;
+    }
     const bool nuevo = por == QLatin1String("agregado");
     const auto &t = m_d->titulos;
     QVector<int> f;

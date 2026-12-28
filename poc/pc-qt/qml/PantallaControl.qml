@@ -19,25 +19,27 @@ Rectangle {
         enabled: p.visible
         function onBoton(nombre, codigo, hace) { p.ultimos = [{ nombre: nombre, codigo: codigo, hace: hace }].concat(p.ultimos).slice(0, 7); }
     }
-    Letra { x: 48; y: 36; text: "Control remoto"; font.pixelSize: 30; font.weight: Font.Bold }
-    Letra { x: 48; y: 78; text: "Aprieta cualquier botón y mira a la derecha si llega. Con OK eliges una acción y luego el botón que quieres para ella. Atrás = salir."; color: "#A4AAB4" }
+    MouseArea { anchors.fill: parent; hoverEnabled: true; onWheel: {} } // lo de atrás no recibe clics
+    Boton { x: 24; y: 24; icono: "back"; onTocado: p.salir() }
+    Letra { x: 96; y: 30; text: "Control remoto"; font.pixelSize: 30; font.weight: Font.Bold }
+    Letra { x: 96; y: 76; text: "Aprieta cualquier botón y mira a la derecha si llega. Con OK eliges una acción y luego el botón que quieres para ella. Atrás = salir."; color: "#A4AAB4" }
     ListView {
         id: v
         x: 48; y: 124; width: parent.width * 0.52; height: parent.height - y - 24
         clip: true; spacing: 2; currentIndex: p.fila; highlightMoveDuration: 90
-        highlightRangeMode: ListView.ApplyRange; preferredHighlightBegin: 60; preferredHighlightEnd: height - 60
+        highlightRangeMode: control.conMouse ? ListView.NoHighlightRange : ListView.ApplyRange; preferredHighlightBegin: 60; preferredHighlightEnd: height - 60
         model: p.total
         delegate: Rectangle {
             required property int index
             readonly property var a: index < control.acciones.length ? control.acciones[index] : null
             readonly property bool espera: a !== null && control.asignando === a.accion
             width: v.width; height: 44; radius: 12
-            color: index === p.fila ? "#252930" : "transparent"
-            border.width: index === p.fila ? 2 : 0; border.color: "#D7F36A"
+            color: rf.containsMouse ? "#2B3038" : index === p.fila ? "#252930" : "transparent"
+            border.width: index === p.fila && !control.conMouse ? 2 : 0; border.color: "#D7F36A"
             Letra { x: 16; anchors.verticalCenter: parent.verticalCenter; text: a ? a.titulo : "Volver a los botones de fábrica"; font.weight: Font.DemiBold }
             Letra { anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
                 text: espera ? "Aprieta el botón…" : a ? a.boton : ""; color: espera || (a && a.propia) ? "#D7F36A" : "#A4AAB4" }
-            MouseArea { anchors.fill: parent; onClicked: p.elegir(index) }
+            MouseArea { id: rf; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: p.elegir(index) }
         }
     }
     Rectangle {
@@ -60,4 +62,5 @@ Rectangle {
             }
         }
     }
+    Barra { de: v }
 }

@@ -21,9 +21,13 @@ Item {
         const r = [{ icono: "restart", texto: "Desde el inicio", hace: "inicio" }, { icono: "atras10", texto: "Regresar 10 segundos", hace: "menos" },
             { icono: video && video.estado === "pausa" ? "play" : "pause", texto: "Pausa", hace: "pausa", grande: true }, { icono: "adelante10", texto: "Adelantar 10 segundos", hace: "mas" }];
         if (siguiente) r.push({ icono: "next", texto: "Siguiente episodio", hace: "siguiente" });
-        return r.concat([{ icono: "audio", texto: "Audio", hace: "audio" }, { icono: "subtitles", texto: "Subtítulos", hace: "subtitulos" }, { icono: "speed", texto: "Velocidad " + vel + "×", hace: "velocidad" },
+        return r.concat([{ icono: "pistas", texto: "Audio", hace: "audio" }, { icono: "subtitles", texto: "Subtítulos", hace: "subtitulos" }, { icono: "speed", texto: "Velocidad " + vel + "×", hace: "velocidad" },
             { icono: "flotante", texto: "Ventana flotante", hace: "flotante" }, { icono: "info", texto: "Información", hace: "info" }, { icono: "close", texto: "Salir", hace: "salir" }]);
     }
+    property int nivel: 100
+    property bool mudo: false
+    signal nuevoNivel(int n)
+    signal callar()
     signal salir()
     signal pide(string accion) // audio, subtítulos, flotante, info: los hace la ventana
     signal aviso(string texto)
@@ -49,7 +53,7 @@ Item {
     }
     Timer { id: brincar; interval: 450; onTriggered: { c.video.irA(c.destino); c.pos = c.destino; llegar.restart(); } }
     Timer { id: llegar; interval: 700; onTriggered: { c.destino = -1; c.guardar(false); } }
-    Timer { id: esconder; interval: 5000; onTriggered: if (c.video && c.video.estado === "pausa") restart(); else c.visibles = false }
+    Timer { id: esconder; interval: control.conMouse ? 3000 : 5000; onTriggered: if (c.video && c.video.estado === "pausa") restart(); else c.visibles = false }
     Timer {
         property int n: 0
         interval: 500; repeat: true; running: c.peli !== null
@@ -98,10 +102,11 @@ Item {
         Rectangle {
             id: barra
             readonly property double punto: c.dur > 0 ? Math.max(0, Math.min(1, (c.destino >= 0 ? c.destino : c.pos) / c.dur)) : 0
-            x: 48; y: 154; width: parent.width - 96; height: c.fila === "barra" ? 8 : 5; radius: 4; color: "#59FFFFFF"
+            x: 48; y: 154; width: parent.width - 96; height: c.fila === "barra" || rb.containsMouse ? 8 : 5; radius: 4; color: "#59FFFFFF"
             Rectangle { height: parent.height; radius: 4; color: "#D7F36A"; width: parent.width * barra.punto }
-            Rectangle { width: 18; height: 18; radius: 9; color: "#D7F36A"; anchors.verticalCenter: parent.verticalCenter; x: parent.width * barra.punto - 9; visible: c.fila === "barra" || c.destino >= 0 }
-            MouseArea { anchors { fill: parent; margins: -12 } function va(x) { if (c.dur > 0) { c.destino = Math.max(0, Math.min(c.dur - 3, (x - 12) / barra.width * c.dur)); c.mostrar(); } } onPressed: (e) => va(e.x); onPositionChanged: (e) => va(e.x); onReleased: { llegar.stop(); brincar.restart(); } }
+            Rectangle { width: 18; height: 18; radius: 9; color: "#D7F36A"; anchors.verticalCenter: parent.verticalCenter; x: parent.width * barra.punto - 9; visible: c.fila === "barra" || c.destino >= 0 || rb.containsMouse }
+            Rectangle { visible: rb.containsMouse && c.dur > 0; x: Math.max(0, Math.min(parent.width - width, rb.mouseX - 12 - width / 2)); y: -44; width: aqui.implicitWidth + 20; height: 28; radius: 9; color: "#F2252930"; Letra { id: aqui; anchors.centerIn: parent; font.pixelSize: 13; text: V.Vod.clock(Math.max(0, Math.min(1, (rb.mouseX - 12) / barra.width)) * c.dur) } }
+            MouseArea { id: rb; anchors { fill: parent; margins: -12 } hoverEnabled: true; cursorShape: Qt.PointingHandCursor; function va(x) { if (c.dur > 0) { c.destino = Math.max(0, Math.min(c.dur - 3, (x - 12) / barra.width * c.dur)); c.mostrar(); } } onPressed: (e) => va(e.x); onPositionChanged: (e) => { if (pressed) va(e.x); } onReleased: { llegar.stop(); brincar.restart(); } }
         }
         Letra { x: 48; y: 170; font.pixelSize: 14; text: V.Vod.clock(c.destino >= 0 ? c.destino : c.pos) }
         Letra { anchors { right: parent.right; rightMargin: 48 } y: 170; font.pixelSize: 14; color: "#A4AAB4"; text: c.dur > 0 ? V.Vod.clock(c.dur) : "" }
@@ -113,12 +118,14 @@ Item {
                 Boton {
                     required property var modelData
                     required property int index
-                    icono: modelData.icono; grande: !!modelData.grande; marcado: c.fila === "botones" && index === c.boton
+                    icono: modelData.icono; grande: !!modelData.grande; marcado: c.fila === "botones" && index === c.boton && !control.conMouse
+                    onEncima: { c.fila = "botones"; c.boton = index; }
                     anchors.verticalCenter: parent.verticalCenter
                     onTocado: { c.fila = "botones"; c.boton = index; c.tocar(modelData.hace); }
                 }
             }
         }
+        Volumen { visible: control.conMouse && parent.width > 1250; anchors { right: parent.right; rightMargin: 48; bottom: parent.bottom; bottomMargin: 60 } nivel: c.nivel; mudo: c.mudo; onPoner: (n) => c.nuevoNivel(n); onCallar: c.callar() }
         Letra { anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 18 } font.pixelSize: 14; color: "#A4AAB4"; text: c.fila === "barra" ? "← → para moverte 10 segundos · déjalo apretado para ir más rápido" : (c.botones[c.boton] || { texto: "" }).texto }
     }
     Rectangle {
@@ -128,7 +135,9 @@ Item {
         width: 400; height: 92; radius: 20; color: "#E6121418"
         Letra { x: 22; y: 18; font.pixelSize: 14; color: "#D7F36A"; font.weight: Font.DemiBold; text: "Siguiente episodio en " + Math.max(0, Math.ceil(c.dur - c.pos)) + " s" }
         Letra { x: 22; y: 40; width: parent.width - 44; font.weight: Font.DemiBold; text: c.siguiente ? c.siguiente.sub : "" }
-        Letra { x: 22; y: 64; font.pixelSize: 12; color: "#A4AAB4"; text: "OK: verlo ya · Atrás: no" }
-        MouseArea { anchors.fill: parent; onClicked: c.alSiguiente() }
+        Letra { x: 22; y: 64; font.pixelSize: 12; color: "#A4AAB4"; text: control.conMouse ? "Clic: verlo ya" : "OK: verlo ya · Atrás: no" }
+        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: c.alSiguiente() }
+        Boton { visible: control.conMouse; chico: true; icono: "close"; ayuda: "No pasar al siguiente"; x: parent.width - 54; y: 25; onTocado: c.sinSiguiente = true }
     }
+    Boton { visible: control.conMouse && c.visibles && c.peli !== null; x: 24; y: 24; icono: "back"; onTocado: c.salir() }
 }

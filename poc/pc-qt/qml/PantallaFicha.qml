@@ -56,7 +56,7 @@ Rectangle {
     }
     function dato(e, desdeInicio) {
         const k = fuente + ":e:" + e.id, a = avance.de(k);
-        return { clave: k, tipo: "e", id: e.id, serie: t.id, tituloSerie: t.titulo, titulo: t.titulo, sub: V.Vod.episodeLabel(e) + (e.titulo && e.titulo !== t.titulo ? " · " + e.titulo : ""), poster: t.poster || f.poster || "", direccion: e.direccion, dur: e.duracion || a.dur || 0,
+        return { clave: k, tipo: "e", id: e.id, serie: t.id, extSerie: t.ext || "", tituloSerie: t.titulo, titulo: t.titulo, sub: V.Vod.episodeLabel(e) + (e.titulo && e.titulo !== t.titulo ? " · " + e.titulo : ""), poster: t.poster || f.poster || "", direccion: e.direccion, dur: e.duracion || a.dur || 0,
                  desde: desdeInicio ? 0 : V.Vod.resumeFrom(a.pos, a.dur) || 0 };
     }
     function verEpisodio(e) { const l = episodios.map((x) => dato(x, false)); const i = episodios.findIndex((x) => x.id === e.id); reproducir(l[i], l, i); }
@@ -85,6 +85,7 @@ Rectangle {
     }
     onBotonesChanged: if (boton >= botones.length) boton = Math.max(0, botones.length - 1)
 
+    MouseArea { anchors.fill: parent; hoverEnabled: true; onWheel: {} } // lo de atrás no recibe clics
     Image { id: fondo; anchors.fill: parent; source: p.f.fondo || ""; asynchronous: true; fillMode: Image.PreserveAspectCrop; opacity: status === Image.Ready ? 0.45 : 0; Behavior on opacity { NumberAnimation { duration: 250 } } }
     Rectangle { anchors.fill: parent; visible: fondo.opacity > 0; gradient: Gradient { orientation: Gradient.Horizontal; GradientStop { position: 0; color: "#F20A0B0D" } GradientStop { position: 0.6; color: "#A60A0B0D" } GradientStop { position: 1; color: "#590A0B0D" } } }
     Boton { x: 24; y: 24; icono: "back"; onTocado: p.salir() }
@@ -105,7 +106,8 @@ Rectangle {
                 Boton {
                     required property var modelData
                     required property int index
-                    icono: modelData.icono; texto: modelData.texto; marcado: p.zona === "botones" && index === p.boton
+                    icono: modelData.icono; texto: modelData.texto; marcado: control.conMouse ? index === 0 : p.zona === "botones" && index === p.boton
+                    puesto: !!modelData.puesto
                     onTocado: { p.zona = "botones"; p.boton = index; p.tocar(modelData.hace); }
                 }
             }
@@ -122,9 +124,10 @@ Rectangle {
             required property int index
             readonly property bool actual: index === p.temporada
             width: tt.implicitWidth + 32; height: 40; radius: 20
-            color: actual && p.zona === "temporadas" ? "#D7F36A" : actual ? "#343943" : "#14161A"
-            Letra { id: tt; anchors.centerIn: parent; font.pixelSize: 15; font.weight: Font.DemiBold; text: modelData === 0 ? "Especiales" : "Temporada " + modelData; color: parent.actual && p.zona === "temporadas" ? "#0A0B0D" : "#F4F5F7" }
-            MouseArea { anchors.fill: parent; onClicked: { p.zona = "temporadas"; p.temporada = index; p.episodio = 0; } }
+            readonly property bool foco: actual && p.zona === "temporadas" && !control.conMouse
+            color: foco ? "#D7F36A" : actual ? "#343943" : rt.containsMouse ? "#252930" : "#14161A"
+            Letra { id: tt; anchors.centerIn: parent; font.pixelSize: 15; font.weight: Font.DemiBold; text: modelData === 0 ? "Especiales" : "Temporada " + modelData; color: parent.foco ? "#0A0B0D" : "#F4F5F7" }
+            MouseArea { id: rt; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { p.zona = "temporadas"; p.temporada = index; p.episodio = 0; } }
         }
     }
     ListView {
@@ -132,21 +135,23 @@ Rectangle {
         visible: p.episodios.length > 0
         x: textos.x; y: tiras.visible ? tiras.y + 56 : tiras.y; width: Math.min(980, parent.width - x - 48); height: parent.height - y - 20
         clip: true; spacing: 4; model: p.deTemporada; currentIndex: p.episodio; highlightMoveDuration: 100
-        highlightRangeMode: ListView.ApplyRange; preferredHighlightBegin: 0; preferredHighlightEnd: height * 0.75; boundsBehavior: Flickable.StopAtBounds
+        highlightRangeMode: control.conMouse ? ListView.NoHighlightRange : ListView.ApplyRange; preferredHighlightBegin: 0; preferredHighlightEnd: height * 0.75; boundsBehavior: Flickable.StopAtBounds
         delegate: Rectangle {
             id: ep
             required property var modelData
             required property int index
-            readonly property bool actual: p.zona === "episodios" && index === p.episodio
+            readonly property bool actual: control.conMouse ? re.containsMouse : p.zona === "episodios" && index === p.episodio
             readonly property var a: { avance.version; return avance.de(p.fuente + ":e:" + modelData.id); }
-            width: eps.width; height: actual && modelData.sinopsis ? 92 : 60; radius: 14
-            color: actual ? "#252930" : "#8014161A"; border { width: actual ? 2 : 0; color: "#D7F36A" }
+            width: eps.width; height: (actual || control.conMouse) && modelData.sinopsis ? 92 : 60; // con el mouse no crece al pasar: brincaría la lista
+             radius: 14
+            color: actual ? "#252930" : "#8014161A"; border { width: actual && !control.conMouse ? 2 : 0; color: "#D7F36A" }
             Letra { x: 18; y: 19; width: 34; color: "#6C727C"; text: ep.modelData.episode }
             Letra { x: 56; y: 19; width: parent.width - 220; font.weight: Font.DemiBold; color: ep.a.visto ? "#A4AAB4" : "#F4F5F7"; text: ep.modelData.titulo || "Episodio " + ep.modelData.episode }
-            Letra { visible: ep.actual && !!ep.modelData.sinopsis; x: 56; y: 46; width: parent.width - 90; font.pixelSize: 13; color: "#A4AAB4"; wrapMode: Text.Wrap; maximumLineCount: 2; text: ep.modelData.sinopsis || "" }
+            Letra { visible: ep.height > 60 && !!ep.modelData.sinopsis; x: 56; y: 46; width: parent.width - 90; font.pixelSize: 13; color: "#A4AAB4"; wrapMode: Text.Wrap; maximumLineCount: 2; text: ep.modelData.sinopsis || "" }
             Letra { anchors { right: parent.right; rightMargin: 18 } y: 21; font.pixelSize: 13; color: ep.a.visto ? "#D7F36A" : "#A4AAB4"; text: ep.a.visto ? "Visto" : V.Vod.humanDuration(ep.modelData.duracion || ep.a.dur) || "" }
             Rectangle { visible: !ep.a.visto && ep.a.dur > 0 && ep.a.pos >= 30; x: 56; y: 50; width: 180; height: 3; radius: 2; color: "#343943"; Rectangle { height: 3; radius: 2; color: "#D7F36A"; width: parent.visible ? parent.width * ep.a.pos / ep.a.dur : 0 } }
-            MouseArea { anchors.fill: parent; onClicked: { p.zona = "episodios"; p.episodio = ep.index; p.verEpisodio(ep.modelData); } }
+            MouseArea { id: re; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { p.zona = "episodios"; p.episodio = ep.index; p.verEpisodio(ep.modelData); } }
         }
     }
+    Barra { de: eps }
 }

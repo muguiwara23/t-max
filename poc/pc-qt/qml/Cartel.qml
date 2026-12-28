@@ -20,8 +20,8 @@ Item {
     }
     // Tapa las esquinas de la imagen con el color del fondo: se ve redondeada sin gastar en recortarla.
     Rectangle { anchors.fill: caja; anchors.margins: -5; radius: 17; color: "transparent"; border { width: 5; color: "#0A0B0D" } }
-    Rectangle { anchors.fill: caja; anchors.margins: -4; radius: 15; color: "transparent"; border { width: 3; color: "#D7F36A" } visible: c.marcado }
+    Rectangle { anchors.fill: caja; anchors.margins: -4; radius: 15; color: "transparent"; border { width: 3; color: "#D7F36A" } visible: c.marcado && !control.conMouse || rr.containsMouse }
     Letra { visible: c.conTexto; y: caja.height + 9; width: parent.width; font.pixelSize: 14; font.weight: Font.DemiBold; text: c.t.titulo || "" }
     Letra { visible: c.conTexto; y: caja.height + 29; width: parent.width; font.pixelSize: 12; color: "#A4AAB4"; text: c.abajo }
-    MouseArea { anchors.fill: parent; onClicked: c.tocado() }
+    MouseArea { id: rr; anchors.fill: parent; enabled: c.conTexto; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: c.tocado() }
 }

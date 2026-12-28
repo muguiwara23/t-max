@@ -1,5 +1,6 @@
 #include "mpvitem.h"
 #include "mpvlib.h"
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -136,6 +137,10 @@ bool MpvItem::preparar() {
         poner(QStringLiteral("error"), QStringLiteral("mpv no arrancó."));
         return false;
     }
+    if (char *a = l.get_property_string(m->mpv, "user-agent")) {
+        m_agente = a;
+        l.free(a);
+    }
     l.observe_property(m->mpv, 1, "pause", MPV_FORMAT_FLAG);
     l.observe_property(m->mpv, 2, "paused-for-cache", MPV_FORMAT_FLAG);
     l.set_wakeup_callback(m->mpv, [](void *d) { QMetaObject::invokeMethod(static_cast<MpvItem *>(d), [d] { static_cast<MpvItem *>(d)->eventos(); }, Qt::QueuedConnection); }, this);
@@ -165,6 +170,7 @@ void MpvItem::empezar(const QString &url) {
     if (!m) return;
     m_url = url;
     m_ultima = m_dura = 0;
+    m_abrioAlguna = false;
     m_corte = -1;
     m_intentos = 0;
     m_conexiones = 0;
@@ -182,14 +188,38 @@ void MpvItem::abrir() {
     if (!m || m_url.isEmpty()) return;
     m_abierto = false;
     m_conexiones++;
-    poner(QStringLiteral("cargando"), m_intentos ? QStringLiteral("Se cortó la señal · reconectando…") : QStringLiteral("Cargando…"));
+    poner(QStringLiteral("cargando"), !m_intentos ? QStringLiteral("Cargando…") : m_abrioAlguna ? QStringLiteral("Se cortó la señal · reconectando…") : m_mensaje);
+    m_esperaEnlace = m_url.startsWith(QLatin1String("tmax:"));
+    if (m_esperaEnlace) emit pideEnlace(m_url, m_intentos);
+    else reproducir(m_url, {});
+}
+
+void MpvItem::enlace(const QString &clave, const QString &url, const QVariantMap &cabeceras, const QString &error) {
+    if (!m || !m_esperaEnlace || clave != m_url) return;
+    m_esperaEnlace = false;
+    if (error.isEmpty()) reproducir(url, cabeceras); else falla(error);
+}
+
+void MpvItem::reproducir(const QString &url, const QVariantMap &cabeceras) {
+    const char *limpia[] = {"change-list", "http-header-fields", "clr", "", nullptr};
+    Mpv::lib().command(m->mpv, limpia);
+    QByteArray agente = m_agente;
+    for (auto i = cabeceras.begin(); i != cabeceras.end(); ++i) {
+        const QByteArray v = i.value().toString().toUtf8();
+        if (i.key().compare(QLatin1String("User-Agent"), Qt::CaseInsensitive) == 0) { agente = v; continue; }
+        const QByteArray l = i.key().toUtf8() + ": " + v;
+        const char *c[] = {"change-list", "http-header-fields", "append", l.constData(), nullptr};
+        Mpv::lib().command(m->mpv, c);
+    }
+    Mpv::lib().set_property_string(m->mpv, "user-agent", agente.constData());
     Mpv::lib().set_property_string(m->mpv, "start", m_desde > 0 ? QByteArray::number(m_desde, 'f', 2).constData() : "none");
-    const QByteArray u = m_url.toUtf8();
+    const QByteArray u = url.toUtf8();
     const char *c[] = {"loadfile", u.constData(), nullptr};
     Mpv::lib().command_async(m->mpv, 0, c);
 }
 
 void MpvItem::parar() {
+    m_esperaEnlace = false;
     m_reintento.stop();
     m_url.clear();
     if (m) {
@@ -203,7 +233,7 @@ void MpvItem::falla(const QString &por) {
     if (m_url.isEmpty()) return;
     if (!m_enVivo && m_ultima > 0) m_desde = m_ultima; // una película cortada sigue donde iba
     if (m_intentos >= 5) return poner(QStringLiteral("error"), por);
-    poner(QStringLiteral("cargando"), QStringLiteral("Se cortó la señal · reconectando…"));
+    poner(QStringLiteral("cargando"), m_abrioAlguna ? QStringLiteral("Se cortó la señal · reconectando…") : por + QStringLiteral(" Intentando otra vez…"));
     m_reintento.start(1000 << qMin(m_intentos, 3));
     m_intentos++;
 }
@@ -213,7 +243,7 @@ void MpvItem::eventos() {
         const mpv_event *e = Mpv::lib().wait_event(m->mpv, 0);
         if (e->event_id == MPV_EVENT_NONE) break;
         if (e->event_id == MPV_EVENT_PLAYBACK_RESTART) {
-            m_abierto = true;
+            m_abierto = m_abrioAlguna = true;
             m_intentos = 0;
         } else if (e->event_id == MPV_EVENT_PROPERTY_CHANGE) {
             const auto *p = static_cast<const mpv_event_property *>(e->data);
@@ -254,11 +284,12 @@ void MpvItem::setSilencio(bool s) {
     emit cambioSilencio();
 }
 
-void MpvItem::volumen(int cambio) {
-    if (!m) return;
-    const QByteArray v = QByteArray::number(cambio);
-    const char *c[] = {"add", "volume", v.constData(), nullptr};
-    Mpv::lib().command_async(m->mpv, 0, c);
+void MpvItem::setNivel(int n) {
+    n = qBound(0, n, 100);
+    if (n == m_nivel) return;
+    m_nivel = n;
+    if (m) Mpv::lib().set_property_string(m->mpv, "volume", QByteArray::number(n).constData());
+    emit cambioSilencio();
 }
 
 static QString leer(mpv_handle *h, const char *n) {
@@ -291,26 +322,49 @@ void MpvItem::velocidad(double v) {
     if (m) Mpv::lib().set_property_string(m->mpv, "speed", QByteArray::number(v).constData());
 }
 
-QString MpvItem::siguientePista(const QString &tipo) {
-    if (!m) return {};
+/** "spa" → "Español"; lo que no se conoce se deja como viene. */
+static QString idioma(const QString &c) {
+    static const QHash<QString, QString> es = {{QStringLiteral("es"), QStringLiteral("Español")}, {QStringLiteral("spa"), QStringLiteral("Español")}, {QStringLiteral("en"), QStringLiteral("Inglés")}, {QStringLiteral("eng"), QStringLiteral("Inglés")},
+                                               {QStringLiteral("pt"), QStringLiteral("Portugués")}, {QStringLiteral("por"), QStringLiteral("Portugués")}, {QStringLiteral("fr"), QStringLiteral("Francés")}, {QStringLiteral("fra"), QStringLiteral("Francés")}, {QStringLiteral("fre"), QStringLiteral("Francés")},
+                                               {QStringLiteral("it"), QStringLiteral("Italiano")}, {QStringLiteral("ita"), QStringLiteral("Italiano")}, {QStringLiteral("de"), QStringLiteral("Alemán")}, {QStringLiteral("ger"), QStringLiteral("Alemán")}, {QStringLiteral("deu"), QStringLiteral("Alemán")},
+                                               {QStringLiteral("ja"), QStringLiteral("Japonés")}, {QStringLiteral("jpn"), QStringLiteral("Japonés")}, {QStringLiteral("lat"), QStringLiteral("Español latino")}};
+    return es.value(c.toLower().section(QLatin1Char('-'), 0, 0), c);
+}
+
+QVariantList MpvItem::pistas(const QString &tipo) const {
+    QVariantList r;
+    if (!m) return r;
     const bool sub = tipo == QLatin1String("sub");
-    QList<QJsonObject> p;
-    int actual = -1;
+    bool alguna = false;
     const auto todas = QJsonDocument::fromJson(leer(m->mpv, "track-list").toUtf8()).array();
     for (const auto &v : todas) {
         const QJsonObject o = v.toObject();
         if (o[QStringLiteral("type")].toString() != tipo) continue;
-        if (o[QStringLiteral("selected")].toBool()) actual = p.size();
-        p << o;
+        QStringList t;
+        if (const QString l = idioma(o[QStringLiteral("lang")].toString()); !l.isEmpty()) t << l;
+        if (const QString n = o[QStringLiteral("title")].toString(); !n.isEmpty() && !t.contains(n)) t << n;
+        if (t.isEmpty()) t << QStringLiteral("Pista %1").arg(r.size() + 1);
+        const bool puesta = o[QStringLiteral("selected")].toBool();
+        alguna |= puesta;
+        r << QVariantMap{{QStringLiteral("id"), QString::number(o[QStringLiteral("id")].toInt())}, {QStringLiteral("texto"), t.join(QStringLiteral(" · "))}, {QStringLiteral("puesta"), puesta}};
     }
+    if (sub && !r.isEmpty()) r.prepend(QVariantMap{{QStringLiteral("id"), QStringLiteral("no")}, {QStringLiteral("texto"), QStringLiteral("Sin subtítulos")}, {QStringLiteral("puesta"), !alguna}});
+    return r;
+}
+
+void MpvItem::ponerPista(const QString &tipo, const QString &id) {
+    if (m) Mpv::lib().set_property_string(m->mpv, tipo == QLatin1String("sub") ? "sid" : "aid", id.toLatin1().constData());
+}
+
+QString MpvItem::siguientePista(const QString &tipo) {
+    const bool sub = tipo == QLatin1String("sub");
+    const QVariantList p = pistas(tipo);
     if (p.isEmpty()) return sub ? QStringLiteral("Sin subtítulos") : QStringLiteral("Sin audio");
-    int i = actual + 1;
-    if (i >= p.size()) i = sub ? -1 : 0; // los subtítulos también se pueden apagar
-    const QByteArray id = i < 0 ? QByteArray("no") : QByteArray::number(p[i][QStringLiteral("id")].toInt());
-    Mpv::lib().set_property_string(m->mpv, sub ? "sid" : "aid", id.constData());
-    if (i < 0) return QStringLiteral("Subtítulos: no");
-    const QString n = p[i][QStringLiteral("title")].toString(p[i][QStringLiteral("lang")].toString(QStringLiteral("pista %1").arg(i + 1)));
-    return (sub ? QStringLiteral("Subtítulos: %1 (%2 de %3)") : QStringLiteral("Audio: %1 (%2 de %3)")).arg(n).arg(i + 1).arg(p.size());
+    int i = 0;
+    while (i < p.size() && !p[i].toMap()[QStringLiteral("puesta")].toBool()) i++;
+    const QVariantMap n = p[(i + 1) % p.size()].toMap();
+    ponerPista(tipo, n[QStringLiteral("id")].toString());
+    return (sub ? QStringLiteral("Subtítulos: ") : QStringLiteral("Audio: ")) + n[QStringLiteral("texto")].toString();
 }
 
 QVariantMap MpvItem::datos() const {
