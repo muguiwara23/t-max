@@ -95,3 +95,12 @@ Errores: lanza `new Error('texto en español')`; T-Max lo muestra tal cual.
 En `clients/ios/test/plugins.test.ts` hay una caja de prueba en Node (sin internet) con el plugin de Internet Archive
 como ejemplo. Para probar en la app, sirve la carpeta con `python3 -m http.server` y agrega
 `http://<tu-ip>:8000/manifest.json` (con tu IP en `hosts`).
+
+## Pendiente de diseñar
+
+Acordado con Arturo como dirección; todavía no existe. Se diseña aquí antes de programarlo.
+
+- **Catálogos independientes:** cada plugin conserva sus filas, su búsqueda y su avance; quitar uno no afecta a los demás.
+- **Una sola búsqueda** para los conectores por dirección (enlaces directos de servidores de la persona).
+- **Arranque sin red de plugins:** abrir la app no espera ni consulta a ningún plugin; se piden al entrar a su pestaña.
+- **Formatos de otros proyectos:** solo lo común (buscar, filas, detalles, episodios y reproducir), sin sus pantallas propias.

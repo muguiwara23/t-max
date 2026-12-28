@@ -33,10 +33,6 @@ jobs:
 
   tv:
     needs: revisar
-    # El flujo de la TV pide permiso de escritura (lo usa para publicar T-Max TV normal). En T-MaxPro ese
-    # paso se salta, pero GitHub exige dar el mismo permiso al llamarlo.
-    permissions:
-      contents: write
     if: ${{ inputs.apps == 'todas' || inputs.apps == 'android-tv' }}
     uses: ./.github/workflows/android-tv.yml
     with:

@@ -1,6 +1,6 @@
 // Actualizaciones sin servidor propio: el flujo "Publicar versión" deja un versions.json en el
-// último Release del repositorio público. Aquí solo se lee ese archivo (una vez al día) — no se
-// envía ningún dato. Android puede bajar e instalar el .apk; iPhone/iPad solo avisan; y desde el
+// Release "T-Max · Descargas" del repositorio público, con la versión de cada app por separado. Aquí
+// solo se lee ese archivo (una vez al día) — no se envía ningún dato. Android puede bajar e instalar el .apk; iPhone/iPad solo avisan; y desde el
 // celular se puede mandar la versión nueva a un Roku de la misma red Wi-Fi.
 import * as FileSystem from 'expo-file-system/legacy';
 import { IS_PRO } from '../edition';
@@ -47,7 +47,7 @@ export async function checkForUpdate(force = false): Promise<UpdateInfo | null> 
   await setSetting('updateLastCheck', String(Date.now()));
   if (r.status === 404) return null; // todavía no hay ninguna versión publicada
   if (!r.ok) throw new Error(`GitHub respondió ${r.status}`);
-  const info = parseUpdateInfo(await r.json());
+  const info = parseUpdateInfo(await r.json(), Platform.OS === 'android' ? 'android' : 'ios');
   if (info) await setSetting('updateInfo', JSON.stringify(info));
   return info;
 }

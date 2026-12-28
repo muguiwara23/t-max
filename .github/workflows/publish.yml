@@ -1,131 +1,152 @@
-name: Publicar versión (todas las apps)
+name: Publicar versión
 
-# Solo manual. Un solo botón: compila iPhone/iPad (.ipa sin firmar), Android celular, Android TV y Roku, y crea un
-# Release con los archivos y un versions.json (lo leen las apps del celular para avisar que hay versión nueva).
-# La TV, además, publica su propio aviso (tv-latest) para "Buscar actualización", igual que con su workflow suelto.
-# Cada publicación necesita subir antes la versión del celular (clients/ios/app.json): no se repite un número.
+# Solo manual y solo desde main. Marca las apps que quieras: cada una se compila y se publica en SU propio Release
+# (ios-v…, android-v…, tv-v…, pc-v…, roku-v…). Si una falla, las demás se publican igual.
+# Al final se actualiza "T-Max · Descargas" (la página con la última versión de cada app) y los avisos que leen las
+# apps. Sin marcar ninguna, solo se recalculan los avisos (p. ej. después de borrar una versión mala).
+# Para probar una rama no se usa este botón, sino el de cada app (App iOS, App Android TV, App PC…): esos no publican.
 on:
   workflow_dispatch:
     inputs:
+      ios:
+        description: 'iPhone y iPad'
+        type: boolean
+        default: false
+      android:
+        description: 'Android celular y tablet'
+        type: boolean
+        default: false
+      tv:
+        description: 'Android TV'
+        type: boolean
+        default: false
+      pc:
+        description: 'Computadora (Windows, Mac y Linux)'
+        type: boolean
+        default: false
+      roku:
+        description: 'Roku'
+        type: boolean
+        default: false
       notes:
-        description: "Qué trae esta versión (se ve en el aviso de las apps). Opcional."
+        description: 'Qué trae (se ve en el aviso de las apps marcadas). Opcional.'
         required: false
-        default: ""
+        default: ''
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  rama:
-    name: Revisar que sea main
+  revisar:
+    name: Revisar antes de compilar
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 5
     steps:
       - if: ${{ github.ref != 'refs/heads/main' }}
         run: |
           echo "::error::Solo se publica desde main. Para probar una rama usa el botón de cada app (App Android TV, App iOS, App PC…)."
           exit 1
-  android:
-    needs: rama
-    uses: ./.github/workflows/android.yml
-    secrets: inherit
-  ios:
-    needs: rama
-    uses: ./.github/workflows/ios.yml
-  roku:
-    needs: rama
-    uses: ./.github/workflows/roku.yml
-  tv:
-    needs: rama
-    uses: ./.github/workflows/android-tv.yml
-    secrets: inherit
-
-  release:
-    name: Crear el Release
-    needs: [android, ios, roku, tv]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/setup-node@v4
         with:
-          path: art
-      - name: Preparar archivos y versions.json
-        env:
-          NOTES: ${{ inputs.notes }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -eu
-          APP=$(node -p "require('./clients/ios/app.json').expo.version")
-          M=clients/roku/manifest
-          ROKU="$(grep '^major_version=' $M | cut -d= -f2).$(grep '^minor_version=' $M | cut -d= -f2).$(grep '^build_version=' $M | cut -d= -f2)"
-          TAG="v$APP"
-          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
-            echo "::error::La versión $TAG ya está publicada. Primero hay que subir el número de versión."
-            exit 1
-          fi
-          mkdir -p out
-          cp art/T-Max-apk/T-Max-android.apk out/T-Max-android.apk
-          cp art/T-Max-ipa-sin-firmar/*.ipa out/T-Max-ios.ipa
-          cp art/T-Max-Roku/T-Max-Roku.zip out/T-Max-Roku.zip
-          cp art/T-Max-TV-apk/T-Max-TV.apk out/T-Max-TV.apk
-          TV=$(node -p "require('./clients/tv/app.json').expo.version")
-          BASE="https://github.com/$REPO/releases/download/$TAG"
-          APP="$APP" ROKU="$ROKU" TV="$TV" BASE="$BASE" PAGE="https://github.com/$REPO/releases/tag/$TAG" node -e '
-            const e = process.env;
-            const v = { app: e.APP, roku: e.ROKU, tv: e.TV, tvApk: e.BASE + "/T-Max-TV.apk", date: new Date().toISOString().slice(0, 10), notes: e.NOTES || "",
-              page: e.PAGE, android: e.BASE + "/T-Max-android.apk", ios: e.BASE + "/T-Max-ios.ipa", rokuZip: e.BASE + "/T-Max-Roku.zip" };
-            require("fs").writeFileSync("out/versions.json", JSON.stringify(v, null, 2));'
-          cat out/versions.json
-          # Fuente con formato AltStore (también la leen FlareStore, SideStore, Feather…): el iPad/iPhone ve la versión
-          # nueva e instala desde ahí. Dirección fija: https://github.com/<repo>/releases/latest/download/altstore.json
-          IPA_SIZE=$(stat -c %s out/T-Max-ios.ipa)
-          BUILD=$(node -p "require('./clients/ios/app.json').expo.ios.buildNumber")
-          APP="$APP" BUILD="$BUILD" SIZE="$IPA_SIZE" REPO="$REPO" IPA="$BASE/T-Max-ios.ipa" node -e '
-            const e = process.env;
-            const raw = "https://raw.githubusercontent.com/" + e.REPO + "/main/clients/ios/assets/icon.png";
-            const src = {
-              name: "T-Max",
-              identifier: "com.muguiwara23.tmax.source",
-              subtitle: "Reproductor de IPTV para la familia",
-              description: "T-Max para iPhone y iPad (IPA sin firmar: tu app de instalación lo firma con tu certificado).",
-              iconURL: raw,
-              website: "https://github.com/" + e.REPO,
-              tintColor: "#4C8DFF",
-              apps: [{
-                name: "T-Max",
-                bundleIdentifier: "com.muguiwara23.tmax",
-                developerName: "Arturo",
-                subtitle: "Reproductor de IPTV",
-                localizedDescription: "Reproductor de IPTV (Xtream, M3U y Stalker) con guía, películas y series, para uso familiar.",
-                iconURL: raw,
-                tintColor: "#4C8DFF",
-                category: "entertainment",
-                versions: [{
-                  version: e.APP,
-                  buildVersion: e.BUILD,
-                  date: new Date().toISOString().slice(0, 10),
-                  localizedDescription: e.NOTES || ("T-Max " + e.APP),
-                  downloadURL: e.IPA,
-                  size: Number(e.SIZE),
-                  minOSVersion: "16.4"
-                }],
-                appPermissions: { entitlements: [], privacy: {} }
-              }],
-              news: []
-            };
-            require("fs").writeFileSync("out/altstore.json", JSON.stringify(src, null, 2));'
-          cat out/altstore.json
-          ls -la out
-          echo "TAG=$TAG" >> "$GITHUB_ENV"
-          echo "APP=$APP" >> "$GITHUB_ENV"
-          echo "ROKU=$ROKU" >> "$GITHUB_ENV"
-          echo "TV=$TV" >> "$GITHUB_ENV"
-      - name: Crear el Release
+          node-version: 22
+      - name: Los números de versión son nuevos
         env:
           GH_TOKEN: ${{ github.token }}
-          NOTES: ${{ inputs.notes }}
+          REPO: ${{ github.repository }}
+        run: node scripts/publicar.mjs revisar ${{ inputs.ios && 'ios' || '' }} ${{ inputs.android && 'android' || '' }} ${{ inputs.tv && 'tv' || '' }} ${{ inputs.pc && 'pc' || '' }} ${{ inputs.roku && 'roku' || '' }}
+      # Sin la llave propia, el .apk no se podría instalar encima del que ya tiene la familia.
+      - name: Está la llave de Android
+        if: ${{ inputs.android || inputs.tv }}
+        env:
+          KS_B64: ${{ secrets.TMAX_KEYSTORE_B64 }}
         run: |
-          BODY="T-Max $APP para iPhone/iPad (.ipa sin firmar) y Android (.apk) · T-Max TV $TV para Android TV (.apk; la TV también se actualiza sola) · T-Max $ROKU para Roku (.zip)."
-          if [ -n "$NOTES" ]; then BODY="$NOTES"$'\n\n'"$BODY"; fi
-          gh release create "$TAG" out/* --title "T-Max $APP" --notes "$BODY" --latest --target "$GITHUB_SHA"
+          if [ -z "$KS_B64" ]; then echo "::error::Falta el secreto TMAX_KEYSTORE_B64 (la llave propia de T-Max)."; exit 1; fi
+
+  # ---------- Compilar (solo las marcadas) ----------
+  ios:
+    needs: revisar
+    if: ${{ inputs.ios }}
+    uses: ./.github/workflows/ios.yml
+  android:
+    needs: revisar
+    if: ${{ inputs.android }}
+    uses: ./.github/workflows/android.yml
+    secrets: inherit
+  tv:
+    needs: revisar
+    if: ${{ inputs.tv }}
+    uses: ./.github/workflows/android-tv.yml
+    secrets: inherit
+  pc:
+    needs: revisar
+    if: ${{ inputs.pc }}
+    uses: ./.github/workflows/pc.yml
+  roku:
+    needs: revisar
+    if: ${{ inputs.roku }}
+    uses: ./.github/workflows/roku.yml
+
+  # ---------- Publicar: cada una espera solo a la suya ----------
+  publicar-ios:
+    needs: ios
+    permissions: { contents: write }
+    uses: ./.github/workflows/publicar-app.yml
+    with: { app: ios, notes: '${{ inputs.notes }}' }
+  publicar-android:
+    needs: android
+    permissions: { contents: write }
+    uses: ./.github/workflows/publicar-app.yml
+    with: { app: android, notes: '${{ inputs.notes }}' }
+  publicar-tv:
+    needs: tv
+    permissions: { contents: write }
+    uses: ./.github/workflows/publicar-app.yml
+    with: { app: tv, notes: '${{ inputs.notes }}' }
+  publicar-pc:
+    needs: pc
+    permissions: { contents: write }
+    uses: ./.github/workflows/publicar-app.yml
+    with: { app: pc, notes: '${{ inputs.notes }}' }
+  publicar-roku:
+    needs: roku
+    permissions: { contents: write }
+    uses: ./.github/workflows/publicar-app.yml
+    with: { app: roku, notes: '${{ inputs.notes }}' }
+
+  avisos:
+    name: Actualizar descargas y avisos
+    needs: [revisar, publicar-ios, publicar-android, publicar-tv, publicar-pc, publicar-roku]
+    if: ${{ !cancelled() && needs.revisar.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Si se corren dos publicaciones a la vez, los avisos se escriben de una en una.
+    concurrency:
+      group: avisos
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Calcular desde lo que de verdad está publicado
+        run: |
+          node scripts/publicar.mjs avisos avisos
+          cat avisos/descargas.md >> "$GITHUB_STEP_SUMMARY"
+      # Direcciones fijas que ya usan las apps instaladas y FlareStore/AltStore:
+      #   releases/latest/download/versions.json y altstore.json → el Release "descargas", marcado como "latest"
+      #   releases/download/tv-latest/tv.json                    → la TV
+      - name: Guardar los avisos
+        run: |
+          if gh release view descargas >/dev/null 2>&1; then
+            gh release upload descargas avisos/versions.json avisos/altstore.json --clobber
+            gh release edit descargas --notes-file avisos/descargas.md --latest
+          else
+            gh release create descargas avisos/versions.json avisos/altstore.json --title "T-Max · Descargas" --notes-file avisos/descargas.md --latest --target "$GITHUB_SHA"
+          fi
+          gh release upload tv-latest avisos/tv.json --clobber

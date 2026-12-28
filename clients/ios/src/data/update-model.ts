@@ -27,8 +27,12 @@ export function compareVersions(a: string, b: string): number {
   return 0;
 }
 
-/** Lee el versions.json publicado; null si no tiene lo mínimo (versión y enlaces de GitHub). */
-export function parseUpdateInfo(raw: unknown): UpdateInfo | null {
+/**
+ * Lee el versions.json publicado; null si no tiene lo mínimo (versión y enlaces de GitHub).
+ * Cada app se publica por su cuenta: con `platform` toma la versión, notas y página de esa app (`apps.ios`,
+ * `apps.android`). Sin esa parte (avisos de antes), vale el número común de siempre.
+ */
+export function parseUpdateInfo(raw: unknown, platform?: 'ios' | 'android'): UpdateInfo | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
   const str = (k: string) => (typeof r[k] === 'string' ? (r[k] as string) : '');
@@ -42,6 +46,11 @@ export function parseUpdateInfo(raw: unknown): UpdateInfo | null {
     ios: str('ios'),
     rokuZip: str('rokuZip'),
   };
+  const own = platform && (r.apps as Record<string, Record<string, unknown> | undefined> | undefined)?.[platform];
+  if (own && typeof own.version === 'string') {
+    const s = (k: string) => (typeof own[k] === 'string' ? (own[k] as string) : '');
+    Object.assign(info, { app: own.version, date: s('date'), notes: s('notes'), page: s('page'), [platform]: s('url') });
+  }
   if (!/^\d+\.\d+\.\d+$/.test(info.app)) return null;
   // Solo enlaces del propio repositorio en GitHub: nunca descargar de otro lado.
   for (const k of ['page', 'android', 'ios', 'rokuZip'] as const) {

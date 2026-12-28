@@ -1,0 +1,78 @@
+name: Revisar todas las apps
+
+# Se corre sola en cada cambio que se sube, en cualquier rama. Como las apps comparten código, un arreglo en una puede
+# romper otra: aquí se revisan todas (tipos, pruebas y que se puedan empaquetar) antes de unir la rama a main.
+# No compila instaladores ni publica nada. En verde no quiere decir "probado": eso lo confirma Arturo en su aparato.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['**']
+    paths-ignore: ['**/*.md']
+  pull_request:
+    paths-ignore: ['**/*.md']
+
+concurrency:
+  group: revisar-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  EXPO_NO_TELEMETRY: '1'
+
+jobs:
+  nucleo:
+    name: Núcleo y publicador
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: node --test scripts/publicar.test.mjs
+
+  app:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: 'iPhone, iPad y Android', dir: ios, export: 'npx expo export --platform ios --platform android --output-dir /tmp/export' }
+          - { name: 'Android TV', dir: tv, export: 'EXPO_TV=1 npx expo export --platform android --output-dir /tmp/export' }
+          - { name: 'PC', dir: pc, export: 'npm run export' }
+    defaults:
+      run:
+        working-directory: clients/${{ matrix.dir }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: clients/${{ matrix.dir }}/package-lock.json
+      - run: npm ci
+      - name: Tipos
+        run: npm run typecheck
+      - name: Pruebas
+        run: npm test --if-present
+      - name: Empaquetar
+        run: ${{ matrix.export }}
+
+  roku:
+    name: Roku
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npx --yes brighterscript@0.73.8 --rootDir clients/roku --createPackage false --staging-dir /tmp/stage

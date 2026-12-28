@@ -73,7 +73,7 @@ Ver ADR-0005. Antes de cada commit se revisa que no haya credenciales, dominios 
 
 ## Actualizaciones (0.7 / Roku 0.3)
 
-- **Sin servidor propio.** El flujo manual "Publicar versión" crea un Release en este repositorio público con los archivos y un `versions.json`.
+- **Sin servidor propio.** El flujo manual "Publicar versión" crea un Release por app en este repositorio público, y deja los avisos (`versions.json`, `altstore.json`) en el Release "T-Max · Descargas".
 - **Revisión:** cada app descarga ese `versions.json` como máximo una vez al día (y con "Buscar ahora"). No se envía ningún dato del usuario; GitHub ve la IP como en cualquier descarga. Solo se aceptan enlaces que apunten a `github.com/muguiwara23/t-max/`.
 - **Android:** baja el `.apk` y abre el instalador del sistema; la persona confirma "Instalar". Los `.apk` se firman con la llave propia de T-Max (secretos `TMAX_KEYSTORE_*` de GitHub); la llave nunca entra al repositorio. Sin esos secretos se firma con la llave de depuración de React Native (pública: no protege contra suplantación).
 - **iPhone/iPad:** solo aviso y enlace; se firma con Flarestore como siempre.
@@ -81,9 +81,8 @@ Ver ADR-0005. Antes de cada commit se revisa que no haya credenciales, dominios 
 
 ## T-Max TV: actualizarse desde la TV (TV 0.6)
 
-- El flujo "App Android TV (T-Max TV)", al lanzarlo a mano y con la llave propia, publica el `.apk` en un Release
-  `tv-vX.Y.Z` y un aviso `tv.json` en el Release `tv-latest` (ambos marcados como *prerelease*, así no cambian el "latest"
-  que leen el celular y el Roku).
+- El flujo "Publicar versión" (casilla Android TV) publica el `.apk`, firmado con la llave propia, en un Release `tv-vX.Y.Z`
+  y el aviso `tv.json` en el Release `tv-latest`. "App Android TV (T-Max TV)" solo compila para probar: no avisa a la TV.
 - La TV solo descarga ese `tv.json` (una vez al día o desde Ajustes → Buscar actualización); no envía ningún dato. Solo
   acepta enlaces de descarga de `github.com/muguiwara23/t-max/releases/download/`.
 - La instalación la confirma la persona en el instalador de Android; Android solo la acepta si el `.apk` está firmado con
