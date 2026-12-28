@@ -63,7 +63,7 @@ Rectangle {
             width: v.width; height: 118; radius: 18; color: "#14161A"; border { width: modelData.id === p.abierta ? 2 : 0; color: "#5B6B1E" }
             Letra { id: nm; x: 22; y: 16; width: parent.width - 220; font.pixelSize: 19; font.weight: Font.Bold; opacity: f.modelData.activa ? 1 : 0.5; text: f.modelData.nombre }
             Letra { x: 22; y: 44; width: parent.width - 44; font.pixelSize: 13; color: "#A4AAB4"; text: p.tipos[f.modelData.tipo] + "  ·  " + (f.modelData.activa ? p.resumen(f.modelData) : "apagada") }
-            Letra { visible: text !== ""; x: 22; y: 62; width: parent.width - 44; font.pixelSize: 13; color: f.va ? "#D7F36A" : "#FBBF24"; text: f.va || (f.modelData.actualizando ? "Esperando su turno…" : f.modelData.resultado === "ok" ? "" : f.modelData.error || "") }
+            Letra { visible: text !== ""; x: 22; y: 62; width: parent.width - 44; font.pixelSize: 13; color: f.va ? tema.acento : "#FBBF24"; text: f.va || (f.modelData.actualizando ? "Esperando su turno…" : f.modelData.resultado === "ok" ? "" : f.modelData.error || "") }
             Row {
                 x: 18; y: 82; spacing: 6; height: 30
                 Repeater {
@@ -73,7 +73,7 @@ Rectangle {
                         required property var modelData
                         required property int index
                         readonly property bool foco: !control.conMouse && p.fila === f.index + 1 && p.columna === index
-                        width: modelData.texto ? tx.implicitWidth + 46 : 40; height: 28; radius: 14; color: foco ? "#D7F36A" : rb.containsMouse ? "#454B57" : "#252930"
+                        width: modelData.texto ? tx.implicitWidth + 46 : 40; height: 28; radius: 14; color: foco ? tema.acento : rb.containsMouse ? "#454B57" : "#252930"
                         Icono { x: modelData.texto ? 12 : 12; anchors.verticalCenter: parent.verticalCenter; nombre: modelData.icono; lado: 16; color: bt.foco ? "#0A0B0D" : modelData.peligro ? "#FF8A8A" : "#F4F5F7" }
                         Letra { id: tx; visible: !!modelData.texto; x: 34; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 13; font.weight: Font.DemiBold; text: modelData.texto || ""; color: bt.foco ? "#0A0B0D" : "#F4F5F7" }
                         MouseArea { id: rb; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: modelData.hace() }
@@ -81,7 +81,7 @@ Rectangle {
                 }
             }
             // Con el control no hay dónde dejar el mouse: aquí se dice qué hace el botón marcado.
-            Letra { visible: !control.conMouse && p.fila === f.index + 1 && p.columna > 0; anchors { right: parent.right; rightMargin: 22 } y: 87; font.pixelSize: 13; color: "#D7F36A"; text: (p.botonesDe(f.modelData)[p.columna] || { ayuda: "" }).ayuda || "" }
+            Letra { visible: !control.conMouse && p.fila === f.index + 1 && p.columna > 0; anchors { right: parent.right; rightMargin: 22 } y: 87; font.pixelSize: 13; color: tema.acento; text: (p.botonesDe(f.modelData)[p.columna] || { ayuda: "" }).ayuda || "" }
         }
     }
     Barra { de: v }

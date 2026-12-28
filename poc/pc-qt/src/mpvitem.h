@@ -53,6 +53,10 @@ public:
     /** Salta a ese segundo. */
     Q_INVOKABLE void irA(double segundo);
     Q_INVOKABLE void velocidad(double v);
+    /** Guarda lo que se está viendo en ese archivo, con la misma conexión ("" = dejar de guardar). */
+    Q_INVOKABLE void grabar(const QString &archivo);
+    /** Subtítulos que vienen aparte: [{url, lang, label, poner}]. Se agregan cuando el video ya empezó. */
+    Q_INVOKABLE void subtitulosAparte(const QVariantList &l) { m_subs = l; }
 
 signals:
     /** La dirección empieza con "tmax:": hay que preguntar cuál es la de verdad. Se pide en cada conexión, porque caducan. */
@@ -60,6 +64,8 @@ signals:
     void cambioEstado();
     void cambioSilencio();
     void termino();
+    /** Se cortó o se cambió de canal mientras se grababa: el archivo ya se cerró. */
+    void grabacionCortada();
 
 private slots:
     void escaladoSimple();
@@ -78,6 +84,9 @@ private:
     bool m_silencio = false, m_abierto = false, m_pausa = false, m_espera = false;
     bool m_enVivo = true, m_esperaEnlace = false, m_abrioAlguna = false;
     int m_nivel = 100;
+    bool m_grabando = false;
+    QVariantList m_subs;
+    void soltarGrabacion();
     QByteArray m_agente; // cómo se presenta mpv si nadie pide otra cosa
     double m_desde = 0;
     mutable double m_ultima = 0;

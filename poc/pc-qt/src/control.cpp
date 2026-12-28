@@ -7,6 +7,14 @@
 #include <QQuickWindow>
 #include <QSettings>
 #include <QTimer>
+#ifdef Q_OS_WIN
+#define NOMINMAX
+#include <windows.h>
+#elif defined(Q_OS_LINUX)
+#include <QDBusInterface>
+#include <QDBusReply>
+#include <QLibrary>
+#endif
 
 struct Accion { const char *id; const char *titulo; QList<int> teclas; };
 static const QList<Accion> &tabla() {
@@ -25,6 +33,7 @@ static const QList<Accion> &tabla() {
         {"favorito", "Favorito (poner o quitar)", {Qt::Key_D, Qt::Key_Favorites}},
         {"opciones", "Opciones de lo marcado", {Qt::Key_O}},
         {"buscar", "Buscar", {Qt::Key_B, Qt::Key_Search}},
+        {"grabar", "Grabar el canal", {Qt::Key_R, Qt::Key_MediaRecord}},
         {"info", "Información", {Qt::Key_I, Qt::Key_Info}},
         {"cuatro", "4 canales a la vez", {Qt::Key_G, Qt::Key_Red}},
         {"flotante", "Ventana flotante", {Qt::Key_P, Qt::Key_Green}},
@@ -38,6 +47,32 @@ static const QList<Accion> &tabla() {
 }
 
 Control::Control(QObject *parent) : QObject(parent) { leer(); }
+
+void Control::despierta(int cuanto) {
+    if (cuanto == m_despierta) return;
+    m_despierta = cuanto;
+#ifdef Q_OS_WIN
+    SetThreadExecutionState(ES_CONTINUOUS | (cuanto > 0 ? ES_SYSTEM_REQUIRED : 0) | (cuanto > 1 ? ES_DISPLAY_REQUIRED : 0));
+#elif defined(Q_OS_LINUX)
+    QDBusInterface d(QStringLiteral("org.freedesktop.ScreenSaver"), QStringLiteral("/org/freedesktop/ScreenSaver"), QStringLiteral("org.freedesktop.ScreenSaver"));
+    if (m_permiso) { d.asyncCall(QStringLiteral("UnInhibit"), m_permiso); m_permiso = 0; }
+    if (cuanto && d.isValid()) {
+        d.setTimeout(1000);
+        if (const QDBusReply<unsigned> r = d.call(QStringLiteral("Inhibit"), QStringLiteral("T-Max"), QStringLiteral("Video"))) m_permiso = r.value();
+    }
+    // Escritorios sin ese servicio (con X11): se le avisa a la pantalla que alguien sigue ahí.
+    if (!m_toque) {
+        m_toque = new QTimer(this);
+        m_toque->setInterval(30000);
+        connect(m_toque, &QTimer::timeout, this, [] {
+            const auto *x = qGuiApp->nativeInterface<QNativeInterface::QX11Application>();
+            static const auto toca = reinterpret_cast<int (*)(Display *)>(QLibrary::resolve(QStringLiteral("X11"), 6, "XResetScreenSaver"));
+            if (x && x->display() && toca) toca(x->display());
+        });
+    }
+    if (cuanto > 1) m_toque->start(); else m_toque->stop();
+#endif
+}
 
 void Control::vigilar(QQuickWindow *w) {
     m_ventana = w;
@@ -136,7 +171,10 @@ void Control::esconderFlecha(bool si) {
 }
 
 QVariant Control::leerAjuste(const QString &n, const QVariant &o) const { return QSettings().value(QStringLiteral("ajustes/") + n, o); }
-void Control::guardarAjuste(const QString &n, const QVariant &v) { QSettings().setValue(QStringLiteral("ajustes/") + n, v); }
+void Control::guardarAjuste(const QString &n, const QVariant &v) {
+    QSettings().setValue(QStringLiteral("ajustes/") + n, v);
+    emit ajusteGuardado(n, v);
+}
 
 bool Control::eventFilter(QObject *o, QEvent *e) {
     if (e->type() == QEvent::MouseMove || e->type() == QEvent::Wheel || e->type() == QEvent::MouseButtonPress) {

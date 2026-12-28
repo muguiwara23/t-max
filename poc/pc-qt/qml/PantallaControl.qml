@@ -35,10 +35,10 @@ Rectangle {
             readonly property bool espera: a !== null && control.asignando === a.accion
             width: v.width; height: 44; radius: 12
             color: rf.containsMouse ? "#2B3038" : index === p.fila ? "#252930" : "transparent"
-            border.width: index === p.fila && !control.conMouse ? 2 : 0; border.color: "#D7F36A"
+            border.width: index === p.fila && !control.conMouse ? 2 : 0; border.color: tema.acento
             Letra { x: 16; anchors.verticalCenter: parent.verticalCenter; text: a ? a.titulo : "Volver a los botones de fábrica"; font.weight: Font.DemiBold }
             Letra { anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
-                text: espera ? "Aprieta el botón…" : a ? a.boton : ""; color: espera || (a && a.propia) ? "#D7F36A" : "#A4AAB4" }
+                text: espera ? "Aprieta el botón…" : a ? a.boton : ""; color: espera || (a && a.propia) ? tema.acento : "#A4AAB4" }
             MouseArea { id: rf; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: p.elegir(index) }
         }
     }

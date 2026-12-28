@@ -55,8 +55,8 @@ Item {
                             required property int index
                             readonly property bool puesta: !!f.modelData.opciones && modelData.v === f.modelData.valor
                             width: tx.implicitWidth + 28; height: 40; radius: 20
-                            color: puesta ? "#D7F36A" : rc.containsMouse ? "#454B57" : f.modelData.peligro ? "#3A1D20" : "#252930"
-                            border { width: f.actual && (index === o.columna || !f.modelData.opciones) ? 3 : 0; color: puesta ? "#F4F5F7" : "#D7F36A" }
+                            color: puesta ? tema.acento : rc.containsMouse ? "#454B57" : f.modelData.peligro ? "#3A1D20" : "#252930"
+                            border { width: f.actual && (index === o.columna || !f.modelData.opciones) ? 3 : 0; color: puesta ? "#F4F5F7" : tema.acento }
                             Letra { id: tx; anchors.centerIn: parent; font.pixelSize: 14; font.weight: Font.DemiBold; text: modelData.t; color: parent.puesta ? "#0A0B0D" : f.modelData.peligro ? "#FF8A8A" : "#F4F5F7" }
                             MouseArea { id: rc; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { o.fila = f.index; o.columna = index; if (f.modelData.opciones) f.modelData.al(modelData.v); else f.modelData.al(); } }
                         }

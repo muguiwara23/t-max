@@ -1,6 +1,17 @@
 // Lo que Qt le presta al cerebro (src/cerebro.h, clase Trabajador).
 export interface Nativo {
   pedir(url: string, headers: Record<string, string>, timeoutMs: number, onFin: (status: number, body: string, cabeceras: string, error: string) => void): void;
+  /** Lo mismo con otro método y cuerpo. En las cabeceras, ":url" es a dónde llegó. */
+  mandar(metodo: string, url: string, headers: Record<string, string>, cuerpo: string, timeoutMs: number, onFin: (status: number, body: string, cabeceras: string, error: string) => void): void;
+  /** "mide" (bytes, −1 si no está) · "borra" · "carpeta" (la crea). */
+  archivo(modo: 'mide' | 'borra' | 'carpeta', ruta: string): number;
+  /** Dónde se guardan las grabaciones, si no se eligió otra carpeta. */
+  readonly videos: string;
+  /** Cajas de los plugins. `alLlegar` recibe lo que manda cada una. */
+  cajas(alLlegar: (clave: string, texto: string) => void): void;
+  cajaAbrir(clave: string, codigo: string): void;
+  cajaMandar(clave: string, texto: string): void;
+  cajaCerrar(clave: string): void;
   /** Resultado en JSON; si empieza con "!", es un error. */
   sql(modo: string, sql: string, params: string): string;
   /** INSERT OR REPLACE de un arreglo de objetos. Contesta el error, o "". */

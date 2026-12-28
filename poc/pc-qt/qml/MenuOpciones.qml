@@ -37,8 +37,8 @@ Item {
                 required property int index
                 width: l.width; height: modelData.sub ? 58 : 44; radius: 11
                 color: rr.containsMouse || (index === m.cual && !control.conMouse) ? "#343943" : "transparent"
-                Icono { x: 12; anchors.verticalCenter: parent.verticalCenter; visible: nombre !== ""; nombre: op.modelData.puesta ? "check" : op.modelData.icono || ""; lado: 18; color: op.modelData.peligro ? "#FF8A8A" : op.modelData.puesta ? "#D7F36A" : "#A4AAB4" }
-                Letra { x: 42; y: op.modelData.sub ? 9 : 12; width: parent.width - 54; font.pixelSize: 15; text: op.modelData.texto; color: op.modelData.peligro ? "#FF8A8A" : op.modelData.puesta ? "#D7F36A" : "#F4F5F7" }
+                Icono { x: 12; anchors.verticalCenter: parent.verticalCenter; visible: nombre !== ""; nombre: op.modelData.puesta ? "check" : op.modelData.icono || ""; lado: 18; color: op.modelData.peligro ? "#FF8A8A" : op.modelData.puesta ? tema.acento : "#A4AAB4" }
+                Letra { x: 42; y: op.modelData.sub ? 9 : 12; width: parent.width - 54; font.pixelSize: 15; text: op.modelData.texto; color: op.modelData.peligro ? "#FF8A8A" : op.modelData.puesta ? tema.acento : "#F4F5F7" }
                 Letra { visible: !!op.modelData.sub; x: 42; y: 31; width: parent.width - 54; font.pixelSize: 12; color: "#A4AAB4"; text: op.modelData.sub || "" }
                 MouseArea { id: rr; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: m.elegir(op.index) }
             }

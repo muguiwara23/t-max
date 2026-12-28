@@ -11,7 +11,7 @@ mkdirSync(join(here, 'gen'), { recursive: true });
 const pieza = (n) => join(here, 'js/piezas', n);
 const CAMBIOS = [
   [/^expo-sqlite$/, 'sqlite.ts'], [/^expo-secure-store$/, 'llaves.ts'], [/^react-native$/, 'rn.ts'], [/^@tmax\/core$/, 'core.ts'],
-  [/\/platform\/http$/, 'http.ts'], [/\/platform\/notify$/, 'avisos.ts'], [/\/plugins\/runtime$/, 'plugins.ts'], [/^expo-/, 'vacio.ts'],
+  [/\/platform\/http$/, 'http.ts'], [/\/platform\/notify$/, 'avisos.ts'], [/^expo-file-system$/, 'archivos.ts'], [/^expo-/, 'vacio.ts'],
 ];
 const piezas = {
   name: 'piezas',

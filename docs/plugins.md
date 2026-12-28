@@ -15,7 +15,7 @@ Android, Android TV y T-Max PC. Roku no tiene plugins.
 
 ## Seguridad: la caja
 
-El código del plugin corre **encerrado** en una página invisible (WebView; en la PC, un iframe con
+El código del plugin corre **encerrado** en una página invisible (WebView; en T-Max PC con Qt, un motor de JavaScript aparte sin red ni archivos; en la otra T-Max PC, un iframe con
 `sandbox="allow-scripts"`). Esa página:
 
 - **no tiene red propia** (Content-Security-Policy `default-src 'none'`): todo lo que pide pasa por `tmax.fetch`, y

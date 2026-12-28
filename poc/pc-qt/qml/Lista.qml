@@ -12,6 +12,7 @@ Rectangle {
     property bool cargando: false
     property bool moviendo: false // acomodando a mano: la fila marcada se mueve con las flechas o arrastrando
     property string nombreLista
+    property var grabando: [] // claves de los canales que se están grabando
     signal elegir(int fila)
     signal entrarA(int fila)
     signal opcionesDe(string que, int fila, real x, real y)
@@ -62,6 +63,7 @@ Rectangle {
         property bool conEstrella: false
         property bool favorito: false
         property bool apagado: false
+        property bool roja: false
         property string icono
         property var programa: null // lo que está dando ahora
         property int lugar: 0
@@ -75,16 +77,17 @@ Rectangle {
         function opciones(x, y) { const q = mapToItem(null, x, y); l.opcionesDe(que, lugar, q.x, q.y); }
         width: ListView.view ? ListView.view.width : 0
         height: conBarra ? 68 : 58; radius: 14; opacity: apagado ? 0.45 : 1
-        color: l.moviendo && actual ? "#3B4420" : encima ? "#2B3038" : actual ? (l.activa ? "#252930" : "#1C1F24") : "transparent"
+        color: l.moviendo && actual ? tema.acentoOscuro : encima ? "#2B3038" : actual ? (l.activa ? "#252930" : "#1C1F24") : "transparent"
         border.width: actual && l.activa && (!control.conMouse || l.moviendo) ? 2 : 0
-        border.color: "#D7F36A"
+        border.color: tema.acento
         Letra { id: iz; x: 10; width: izquierda ? 46 : 0; text: izquierda; color: "#6C727C"; font.pixelSize: 14; horizontalAlignment: Text.AlignRight; anchors.verticalCenter: parent.verticalCenter }
+        Rectangle { visible: fila.roja; x: 14; y: 8; width: 8; height: 8; radius: 4; color: "#FF4D4D" }
         Image { id: im; x: iz.x + iz.width + 10; width: foto ? 40 : 0; height: 34; source: foto; asynchronous: true; fillMode: Image.PreserveAspectFit; sourceSize: Qt.size(80, 68); anchors.verticalCenter: parent.verticalCenter }
-        Icono { visible: fila.icono !== ""; x: 14; nombre: fila.icono; lado: 18; color: "#D7F36A"; anchors.verticalCenter: parent.verticalCenter }
-        Letra { id: t; x: fila.icono ? 42 : im.x + im.width + (foto ? 12 : 4); width: parent.width - x - 16 - (conMas ? 72 : de.implicitWidth + 10 + (conEstrella && favorito ? 26 : 0)); font.weight: actual ? Font.DemiBold : Font.Normal; color: sonando ? "#D7F36A" : "#F4F5F7"; anchors { verticalCenter: parent.verticalCenter; verticalCenterOffset: conPrograma ? -12 : 0 } }
+        Icono { visible: fila.icono !== ""; x: 14; nombre: fila.icono; lado: 18; color: tema.acento; anchors.verticalCenter: parent.verticalCenter }
+        Letra { id: t; x: fila.icono ? 42 : im.x + im.width + (foto ? 12 : 4); width: parent.width - x - 16 - (conMas ? 72 : de.implicitWidth + 10 + (conEstrella && favorito ? 26 : 0)); font.weight: actual ? Font.DemiBold : Font.Normal; color: sonando ? tema.acento : "#F4F5F7"; anchors { verticalCenter: parent.verticalCenter; verticalCenterOffset: conPrograma ? -12 : 0 } }
         Letra { visible: conPrograma; x: t.x; width: parent.width - x - 16; y: 36; font.pixelSize: 13; color: "#A4AAB4"; text: conPrograma ? programa.titulo : "" }
         Rectangle { visible: conPrograma; x: t.x; y: 57; width: parent.width - x - 16; height: 3; radius: 2; color: "#343943"
-            Rectangle { height: 3; radius: 2; color: "#D7F36A"; width: conPrograma ? parent.width * Math.max(0, Math.min(1, (l.ahora - programa.inicio) / (programa.fin - programa.inicio))) : 0 } }
+            Rectangle { height: 3; radius: 2; color: tema.acento; width: conPrograma ? parent.width * Math.max(0, Math.min(1, (l.ahora - programa.inicio) / (programa.fin - programa.inicio))) : 0 } }
         Letra { id: de; visible: !conMas; text: derecha; color: "#A4AAB4"; font.pixelSize: 14; anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter } }
         MouseArea {
             id: zonaRaton
@@ -98,7 +101,7 @@ Rectangle {
                 if (a >= 0 && a !== v.currentIndex) l.mover(a - v.currentIndex);
             }
         }
-        Icono { visible: conEstrella && (favorito || conMas); nombre: favorito ? "estrella" : "star"; lado: 18; color: favorito ? "#D7F36A" : e2.containsMouse ? "#F4F5F7" : "#A4AAB4"; anchors { right: parent.right; rightMargin: conMas ? 50 : 14; verticalCenter: parent.verticalCenter; verticalCenterOffset: conPrograma ? -12 : 0 } }
+        Icono { visible: conEstrella && (favorito || conMas); nombre: favorito ? "estrella" : "star"; lado: 18; color: favorito ? tema.acento : e2.containsMouse ? "#F4F5F7" : "#A4AAB4"; anchors { right: parent.right; rightMargin: conMas ? 50 : 14; verticalCenter: parent.verticalCenter; verticalCenterOffset: conPrograma ? -12 : 0 } }
         MouseArea { id: e2; visible: conEstrella && !l.moviendo; width: 34; height: parent.height; anchors { right: parent.right; rightMargin: 42 } hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: fila.estrella() }
         Icono { visible: conMas && fila.que !== "propio"; nombre: "mas"; lado: 20; color: e3.containsMouse ? "#F4F5F7" : "#A4AAB4"; anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter; verticalCenterOffset: conPrograma ? -12 : 0 } }
         MouseArea { id: e3; visible: !l.moviendo && fila.que !== "propio"; width: 42; height: parent.height; anchors.right: parent.right; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: fila.opciones(0, height) }
@@ -137,6 +140,7 @@ Rectangle {
             programa: { cerebro.versionGuia; return cerebro.programaEn(dato.fuente, dato.epg, dato.key, l.ahora); }
             titulo: dato.nombre; izquierda: dato.numero; foto: dato.logo; actual: ListView.isCurrentItem; conEstrella: true; favorito: !!dato.favorito
             sonando: l.viendo !== "" && dato.key === l.viendo
+            roja: l.grabando.indexOf(dato.key) >= 0
             onEstrella: l.favorito(index)
             onTocada: { vc.currentIndex = index; l.elegir(index); }
         }

@@ -1,5 +1,4 @@
 // Módulos del iPad que aquí se cambian por otra cosa al armar (js/preparar.mjs): para revisar tipos basta con saber que existen.
-declare module 'expo-file-system';
 declare module 'expo-document-picker';
 declare module 'expo-sharing';
 declare module 'expo-notifications' {

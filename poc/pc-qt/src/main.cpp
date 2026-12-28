@@ -1,6 +1,7 @@
 #include "cerebro.h"
 #include "filas.h"
 #include "control.h"
+#include "grabador.h"
 #include "mpvitem.h"
 #include "registro.h"
 #include <QFile>
@@ -13,6 +14,8 @@
 #include <QStandardPaths>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQmlPropertyMap>
+#include <QColor>
 #include <QQuickWindow>
 #include <QTextStream>
 #include <clocale>
@@ -105,6 +108,12 @@ int main(int argc, char **argv) {
     QObject::connect(&app, &QGuiApplication::commitDataRequest, &registro, [&registro] { registro.limpio(); });
     Cerebro cerebro;
     Control control;
+    Grabador grabador;
+    // El color de la app: las pantallas lo toman de aquí, así cambia al momento en todas.
+    QQmlPropertyMap tema;
+    const auto pintar = [&tema](const QString &c) { const QColor a(c); tema.insert(QStringLiteral("acento"), a); tema.insert(QStringLiteral("acentoClaro"), a.lighter(112)); tema.insert(QStringLiteral("acentoOscuro"), QColor::fromHslF(a.hslHueF(), a.hslSaturationF() * 0.45f, 0.19f)); };
+    pintar(control.leerAjuste(QStringLiteral("acento"), QStringLiteral("#D7F36A")).toString());
+    QObject::connect(&control, &Control::ajusteGuardado, &tema, [&pintar](const QString &n, const QVariant &v) { if (n == QLatin1String("acento")) pintar(v.toString()); });
     Prueba prueba;
     RedDeImagenes red;
     QQmlApplicationEngine motor;
@@ -113,6 +122,8 @@ int main(int argc, char **argv) {
     motor.rootContext()->setContextProperty(QStringLiteral("registro"), &registro);
     motor.rootContext()->setContextProperty(QStringLiteral("cerebro"), &cerebro);
     motor.rootContext()->setContextProperty(QStringLiteral("control"), &control);
+    motor.rootContext()->setContextProperty(QStringLiteral("grabador"), &grabador);
+    motor.rootContext()->setContextProperty(QStringLiteral("tema"), &tema);
     motor.rootContext()->setContextProperty(QStringLiteral("prueba"), &prueba);
     motor.load(QUrl(QStringLiteral("qrc:/qml/Principal.qml")));
     if (motor.rootObjects().isEmpty()) return 2;

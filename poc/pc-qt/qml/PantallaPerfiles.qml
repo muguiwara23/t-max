@@ -23,7 +23,7 @@ Rectangle {
                     readonly property bool foco: rp.containsMouse || (!control.conMouse && index === p.cual)
                     spacing: 12
                     Rectangle {
-                        width: 130; height: 130; radius: 32; color: ["#3B4420", "#233B4A", "#47293B", "#4A3A20", "#2E2A4A"][c.index % 5]; border { width: c.foco ? 4 : 0; color: "#D7F36A" }
+                        width: 130; height: 130; radius: 32; color: [tema.acentoOscuro, "#233B4A", "#47293B", "#4A3A20", "#2E2A4A"][c.index % 5]; border { width: c.foco ? 4 : 0; color: tema.acento }
                         Letra { anchors.centerIn: parent; font.pixelSize: 54; font.weight: Font.Bold; text: (c.modelData.name || "?").charAt(0).toUpperCase() }
                         Icono { visible: !!c.modelData.pin; x: 98; y: 12; nombre: "candado"; lado: 18 }
                         MouseArea { id: rp; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: p.elegido(c.modelData) }

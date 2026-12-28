@@ -177,6 +177,8 @@ void MpvItem::verArchivo(const QString &url, double desde) {
 
 void MpvItem::empezar(const QString &url) {
     if (!m) return;
+    soltarGrabacion();
+    m_subs.clear();
     m_url = url;
     m_ultima = m_dura = 0;
     m_abrioAlguna = false;
@@ -236,7 +238,20 @@ void MpvItem::reproducir(const QString &url, const QVariantMap &cabeceras) {
     Mpv::lib().command_async(m->mpv, 0, c);
 }
 
+void MpvItem::grabar(const QString &archivo) {
+    if (!m) return;
+    m_grabando = !archivo.isEmpty();
+    Mpv::lib().set_property_string(m->mpv, "stream-record", archivo.toUtf8().constData());
+}
+
+void MpvItem::soltarGrabacion() {
+    if (!m_grabando) return;
+    grabar({}); // antes de volver a conectar: si no, mpv escribiría encima de lo ya grabado
+    emit grabacionCortada();
+}
+
 void MpvItem::soltar() {
+    soltarGrabacion();
     const char *c[] = {"stop", nullptr};
     Mpv::lib().command_async(m->mpv, 0, c);
 }
@@ -251,6 +266,7 @@ void MpvItem::parar() {
 
 void MpvItem::falla(const QString &por) {
     if (m_url.isEmpty()) return;
+    soltarGrabacion();
     if (!m_enVivo && m_ultima > 0) m_desde = m_ultima; // una película cortada sigue donde iba
     if (m_intentos >= 5) return poner(QStringLiteral("error"), por);
     poner(QStringLiteral("cargando"), m_abrioAlguna ? QStringLiteral("Se cortó la señal · reconectando…") : por + QStringLiteral(" Intentando otra vez…"));
@@ -265,6 +281,13 @@ void MpvItem::eventos() {
         if (e->event_id == MPV_EVENT_PLAYBACK_RESTART) {
             m_abierto = m_abrioAlguna = true;
             m_intentos = 0;
+            for (const auto &x : std::as_const(m_subs)) {
+                const auto s = x.toMap();
+                const QByteArray u = s[QStringLiteral("url")].toString().toUtf8(), n = s[QStringLiteral("label")].toString().toUtf8(), i = s[QStringLiteral("lang")].toString().toUtf8();
+                const char *c[] = {"sub-add", u.constData(), s[QStringLiteral("poner")].toBool() ? "select" : "auto", n.constData(), i.constData(), nullptr};
+                Mpv::lib().command_async(m->mpv, 0, c);
+            }
+            m_subs.clear();
         } else if (e->event_id == MPV_EVENT_PROPERTY_CHANGE) {
             const auto *p = static_cast<const mpv_event_property *>(e->data);
             if (p->format == MPV_FORMAT_FLAG) (e->reply_userdata == 1 ? m_pausa : m_espera) = *static_cast<int *>(p->data);

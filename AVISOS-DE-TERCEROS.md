@@ -142,6 +142,33 @@ specific language governing permissions and limitations under the License.
 - **Para qué:** las pantallas de la prueba de T-Max PC propia. En Linux se usa el del sistema; en Windows sus librerías van
   junto al programa como archivos aparte (se pueden cambiar), copiadas por `windeployqt`.
 
+## QuickJS-ng 0.19.0 — MIT (solo en la prueba `poc/pc-qt`)
+
+- **Origen:** https://github.com/quickjs-ng/quickjs (commit `1be9d97`, licencia revisada en su repositorio el 2026-12-28).
+- **Para qué:** el motor de JavaScript donde corren encerrados los plugins. Va dentro del programa, sin cambios.
+
+```
+The MIT License (MIT)
+
+Copyright (c) 2017-2026 Fabrice Bellard
+Copyright (c) 2017-2024 Charlie Gordon
+Copyright (c) 2023-2026 Ben Noordhuis
+Copyright (c) 2023-2026 Saúl Ibarra Corretgé
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
+persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
 ## Cabeceras de mpv (`client.h`, `render.h`, `render_gl.h`) — ISC
 
 - **Origen:** https://github.com/mpv-player/mpv, versión 0.37 (carpeta `libmpv`), con su aviso de copyright, sin cambios.

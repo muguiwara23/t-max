@@ -28,7 +28,7 @@ Rectangle {
             if (desde) r.push({ icono: "restart", texto: "Desde el inicio", hace: "inicio" });
             r.push({ icono: "check", texto: visto.visto ? "Ya la vi" : "Marcar como vista", hace: "visto", puesto: !!visto.visto });
         } else if (toca) r.push({ icono: "play", texto: (toca.resume ? "Continuar " : "Ver ") + V.Vod.episodeLabel(toca.episode), hace: "ver" });
-        r.push({ icono: "star", texto: enLista ? "En mi lista" : "Mi lista", hace: "lista", puesto: enLista });
+        if (!f.plugin) r.push({ icono: "star", texto: enLista ? "En mi lista" : "Mi lista", hace: "lista", puesto: enLista });
         return r;
     }
     signal salir()
@@ -55,7 +55,7 @@ Rectangle {
         return { clave: e.key, tipo: "e", serie: t.id, titulo: t.titulo, sub: V.Vod.episodeLabel(e) + (e.titulo && e.titulo !== t.titulo ? " · " + e.titulo : ""), poster: f.poster || t.poster || "", direccion: e.direccion, dur: e.duracion || e.dur || 0, desde: V.Vod.resumeFrom(e.pos, e.dur) || 0 };
     }
     function verEpisodio(e) { reproducir(dato(e), episodios.map(dato), episodios.findIndex((x) => x.key === e.key)); }
-    function marcar(e) { cerebro.pedir("marcarVisto", [e.key, "episode", !e.visto, { title: t.titulo, parentKey: t.id, subtitle: dato(e).sub, poster: dato(e).poster }], () => { p.leer(false); p.cambio(); }); }
+    function marcar(e) { cerebro.pedir("marcarVisto", [e.key, "episode", !e.visto, { title: t.titulo, parentKey: t.id, subtitle: dato(e).sub, poster: dato(e).poster, temporada: e.season, episodio: e.episode }], () => { p.leer(false); p.cambio(); }); }
     function tocar(h) {
         if (h === "lista") return cerebro.pedir("miLista", [clave, !enLista], () => { p.leer(false); p.cambio(); });
         if (h === "visto") return cerebro.pedir("marcarVisto", [clave, "movie", !visto.visto, { title: t.titulo, poster: f.poster || "" }], () => { p.leer(false); p.cambio(); });
@@ -89,7 +89,7 @@ Rectangle {
         id: textos
         x: cartel.x + cartel.width + 40; y: 64; width: Math.min(860, parent.width - x - 48); spacing: 12
         Letra { width: parent.width; font.pixelSize: 32; font.weight: Font.Bold; wrapMode: Text.Wrap; maximumLineCount: 2; text: p.t.titulo || "" }
-        Letra { width: parent.width; visible: text !== ""; color: "#D7F36A"; font.weight: Font.DemiBold
+        Letra { width: parent.width; visible: text !== ""; color: tema.acento; font.weight: Font.DemiBold
             text: [p.f.anio || p.t.anio || "", V.Vod.humanDuration(p.f.duracion) || "", p.temporadas.length ? (p.temporadas.length === 1 ? "1 temporada" : p.temporadas.length + " temporadas") : "", (p.f.generos || []).slice(0, 3).join(", "), V.Vod.cleanRating(String(p.f.calificacion || p.t.calificacion || "")) ? "★ " + V.Vod.cleanRating(String(p.f.calificacion || p.t.calificacion)) : ""].filter((x) => x).join("   ·   ") }
         Letra { width: parent.width; visible: text !== ""; wrapMode: Text.Wrap; lineHeight: 1.2; maximumLineCount: p.tipo === "m" ? 7 : 3; color: "#D3D6DB"; text: p.f.sinopsis || "" }
         Letra { width: parent.width; visible: p.tipo === "m" && text !== ""; font.pixelSize: 14; color: "#A4AAB4"; wrapMode: Text.Wrap; maximumLineCount: 2; text: [(p.f.reparto || []).length ? "Con " + p.f.reparto.slice(0, 6).join(", ") : "", p.f.director ? "Dirige " + p.f.director : ""].filter((x) => x).join("   ·   ") }
@@ -120,7 +120,7 @@ Rectangle {
             readonly property bool actual: index === p.temporada
             width: tt.implicitWidth + 32; height: 40; radius: 20
             readonly property bool foco: actual && p.zona === "temporadas" && !control.conMouse
-            color: foco ? "#D7F36A" : actual ? "#343943" : rt.containsMouse ? "#252930" : "#14161A"
+            color: foco ? tema.acento : actual ? "#343943" : rt.containsMouse ? "#252930" : "#14161A"
             Letra { id: tt; anchors.centerIn: parent; font.pixelSize: 15; font.weight: Font.DemiBold; text: modelData === 0 ? "Especiales" : "Temporada " + modelData; color: parent.foco ? "#0A0B0D" : "#F4F5F7" }
             MouseArea { id: rt; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { p.zona = "temporadas"; p.temporada = index; p.episodio = 0; } }
         }
@@ -139,12 +139,12 @@ Rectangle {
             readonly property var a: modelData
             width: eps.width; height: (actual || control.conMouse) && modelData.sinopsis ? 92 : 60; // con el mouse no crece al pasar: brincaría la lista
              radius: 14
-            color: actual ? "#252930" : "#8014161A"; border { width: actual && !control.conMouse ? 2 : 0; color: "#D7F36A" }
+            color: actual ? "#252930" : "#8014161A"; border { width: actual && !control.conMouse ? 2 : 0; color: tema.acento }
             Letra { x: 18; y: 19; width: 34; color: "#6C727C"; text: ep.modelData.episode }
             Letra { x: 56; y: 19; width: parent.width - 220; font.weight: Font.DemiBold; color: ep.a.visto ? "#A4AAB4" : "#F4F5F7"; text: ep.modelData.titulo || "Episodio " + ep.modelData.episode }
             Letra { visible: ep.height > 60 && !!ep.modelData.sinopsis; x: 56; y: 46; width: parent.width - 90; font.pixelSize: 13; color: "#A4AAB4"; wrapMode: Text.Wrap; maximumLineCount: 2; text: ep.modelData.sinopsis || "" }
-            Letra { anchors { right: parent.right; rightMargin: 18 } y: 21; font.pixelSize: 13; color: ep.a.visto ? "#D7F36A" : "#A4AAB4"; text: ep.a.visto ? "Visto" : V.Vod.humanDuration(ep.modelData.duracion || ep.a.dur) || "" }
-            Rectangle { visible: !ep.a.visto && ep.a.dur > 0 && ep.a.pos >= 30; x: 56; y: 50; width: 180; height: 3; radius: 2; color: "#343943"; Rectangle { height: 3; radius: 2; color: "#D7F36A"; width: parent.visible ? parent.width * ep.a.pos / ep.a.dur : 0 } }
+            Letra { anchors { right: parent.right; rightMargin: 18 } y: 21; font.pixelSize: 13; color: ep.a.visto ? tema.acento : "#A4AAB4"; text: ep.a.visto ? "Visto" : V.Vod.humanDuration(ep.modelData.duracion || ep.a.dur) || "" }
+            Rectangle { visible: !ep.a.visto && ep.a.dur > 0 && ep.a.pos >= 30; x: 56; y: 50; width: 180; height: 3; radius: 2; color: "#343943"; Rectangle { height: 3; radius: 2; color: tema.acento; width: parent.visible ? parent.width * ep.a.pos / ep.a.dur : 0 } }
             MouseArea { id: re; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { p.zona = "episodios"; p.episodio = ep.index; p.verEpisodio(ep.modelData); } }
             Boton { id: bv; property bool sobre: false; visible: control.conMouse && (re.containsMouse || sobre); chico: true; anchors { right: parent.right; rightMargin: 110; verticalCenter: parent.verticalCenter } icono: "check"; puesto: !!ep.a.visto; ayuda: ep.a.visto ? "Marcar como no visto" : "Marcar como visto"; HoverHandler { onHoveredChanged: bv.sobre = hovered } onTocado: p.marcar(ep.modelData) }
         }

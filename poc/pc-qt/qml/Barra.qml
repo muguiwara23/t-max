@@ -20,7 +20,7 @@ Item {
         id: pulgar
         x: 3; width: 6; radius: 3; height: b.alto
         y: Math.max(0, Math.min(1, b.de.visibleArea.yPosition / Math.max(0.0001, 1 - b.de.visibleArea.heightRatio))) * (b.height - b.alto)
-        color: m.pressed ? "#D7F36A" : m.containsMouse ? "#6C727C" : "#343943"
+        color: m.pressed ? tema.acento : m.containsMouse ? "#6C727C" : "#343943"
     }
     MouseArea {
         id: m

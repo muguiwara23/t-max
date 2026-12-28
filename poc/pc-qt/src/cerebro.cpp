@@ -1,8 +1,10 @@
 #include "cerebro.h"
 #include "base.h"
+#include "cajas.h"
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJSEngine>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -23,7 +25,10 @@ static QString archivoGuia(const QString &fuente) {
 
 // ---------- En el hilo del cerebro ----------
 Trabajador::Trabajador() = default;
-Trabajador::~Trabajador() = default;
+Trabajador::~Trabajador() {
+    m_hiloCajas.quit();
+    m_hiloCajas.wait();
+}
 
 bool Trabajador::arrancar() {
     if (m_js) return m_falla.isEmpty();
@@ -44,6 +49,31 @@ void Trabajador::atender(int id, const QString &nombre, const QString &json) {
     if (!arrancar()) return contesta(id, {}, m_falla);
     const QJSValue r = m_js->globalObject().property(QStringLiteral("atender")).call({id, nombre, json});
     if (r.isError()) contesta(id, {}, r.toString());
+}
+
+QString Trabajador::videos() const { return QStandardPaths::writableLocation(qEnvironmentVariableIsSet("TMAX_PRUEBA") ? QStandardPaths::AppDataLocation : QStandardPaths::MoviesLocation) + QStringLiteral("/T-Max"); }
+
+double Trabajador::archivo(const QString &modo, const QString &ruta) {
+    if (modo == QLatin1String("carpeta")) return QDir().mkpath(ruta) ? 1 : 0;
+    if (modo == QLatin1String("borra")) return QFile::remove(ruta) ? 1 : 0;
+    const QFileInfo f(ruta);
+    return f.isFile() ? double(f.size()) : -1;
+}
+
+void Trabajador::cajas(const QJSValue &alLlegar) {
+    m_alLlegar = alLlegar;
+    auto *c = new Cajas;
+    c->moveToThread(&m_hiloCajas);
+    connect(&m_hiloCajas, &QThread::finished, c, &QObject::deleteLater);
+    connect(this, &Trabajador::abrirCaja, c, &Cajas::abrir);
+    connect(this, &Trabajador::mandarCaja, c, &Cajas::mandar);
+    connect(this, &Trabajador::cerrarCaja, c, &Cajas::cerrar);
+    connect(c, &Cajas::mensaje, this, [this](const QString &clave, const QString &texto) {
+        const QJSValue r = m_alLlegar.call({clave, texto});
+        if (r.isError()) qWarning("caja: %s", qPrintable(r.toString()));
+    });
+    m_hiloCajas.setStackSize(8u << 20);
+    m_hiloCajas.start();
 }
 
 QString Trabajador::zona() const { return QString::fromLatin1(QTimeZone::systemTimeZoneId()); }
@@ -89,7 +119,16 @@ QNetworkRequest Trabajador::peticion(const QString &url, const QVariantMap &cabe
 }
 
 void Trabajador::pedir(const QString &url, const QVariantMap &cabeceras, int ms, const QJSValue &fin) {
-    QNetworkReply *r = m_red->get(peticion(url, cabeceras, ms));
+    alTerminar(m_red->get(peticion(url, cabeceras, ms)), fin);
+}
+
+void Trabajador::mandar(const QString &metodo, const QString &url, const QVariantMap &cabeceras, const QString &cuerpo, int ms, const QJSValue &fin) {
+    // En la prueba automática, los servicios de internet son de mentiras.
+    static const QString falsa = qEnvironmentVariableIsSet("TMAX_PRUEBA") ? qEnvironmentVariable("TMAX_RED_FALSA") : QString();
+    alTerminar(m_red->sendCustomRequest(peticion(!falsa.isEmpty() && url.startsWith(QLatin1String("https://")) ? falsa + url.mid(8) : url, cabeceras, ms), metodo.toLatin1(), cuerpo.toUtf8()), fin);
+}
+
+void Trabajador::alTerminar(QNetworkReply *r, const QJSValue &fin) {
     connect(r, &QNetworkReply::redirected, r, &QNetworkReply::redirectAllowed);
     connect(r, &QNetworkReply::finished, this, [r, fin] {
         r->deleteLater();
@@ -98,6 +137,7 @@ void Trabajador::pedir(const QString &url, const QVariantMap &cabeceras, int ms,
         if (r->error() != QNetworkReply::NoError && estado == 0) error = r->error() == QNetworkReply::OperationCanceledError || r->error() == QNetworkReply::TimeoutError ? QStringLiteral("tarde") : QStringLiteral("red");
         QJsonObject h;
         for (const auto &p : r->rawHeaderPairs()) h[QString::fromLatin1(p.first).toLower()] = QString::fromUtf8(p.second);
+        h[QStringLiteral(":url")] = r->url().toString(QUrl::FullyEncoded); // a dónde llegó, si lo mandaron a otro lado
         const QJSValue v = fin.call({estado, QString::fromUtf8(r->readAll()), QString::fromUtf8(QJsonDocument(h).toJson(QJsonDocument::Compact)), error});
         if (v.isError()) qWarning("cerebro: %s", qPrintable(v.toString()));
     });

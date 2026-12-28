@@ -14,7 +14,7 @@ Rectangle {
     function tomar() { e.forceActiveFocus(); }
     function soltar() { e.focus = false; }
     height: titulo ? 70 : 52; radius: 14; color: "#14161A"
-    border { width: e.activeFocus ? 2 : 1; color: e.activeFocus ? "#D7F36A" : "#252930" }
+    border { width: e.activeFocus ? 2 : 1; color: e.activeFocus ? tema.acento : "#252930" }
     Letra { visible: c.titulo !== ""; x: 18; y: 9; text: c.titulo; font.pixelSize: 13; color: "#A4AAB4" }
     Letra { visible: e.text === "" && c.ejemplo !== ""; anchors.fill: e; text: c.ejemplo; font.pixelSize: 18; color: "#4A505A" }
     TextInput {

@@ -1,6 +1,7 @@
 // El cerebro de T-Max para la PC. NO imita a las otras apps: usa su misma parte de datos (clients/ios/src/data, y las
 // opciones por lista y el respaldo de la TV), sin cambiarla. Aquí solo se junta lo que cada pantalla necesita.
 // Corre en el motor de JavaScript de Qt, en su propio hilo; js/piezas pone la base, la red y los relojes.
+import './piezas/red.ts';
 import type { ChannelItem } from '../../../clients/ios/src/data/queries.ts';
 import * as Q from '../../../clients/ios/src/data/queries.ts';
 import * as S from '../../../clients/ios/src/data/sources.ts';
@@ -30,6 +31,14 @@ import { needsAutoRefresh, type SourceSettings, type SubStyle } from '../../../c
 import { episodeKey, orderEpisodes, type VodKind } from '../../../clients/ios/src/data/vod-mapping.ts';
 import type { GroupSortMode, ProgrammeRow } from '../../../clients/ios/src/data/mapping.ts';
 import { deriveStalkerDeviceIds, redact } from '../../../packages/core/src/index.ts';
+import * as PL from '../../../clients/ios/src/data/plugins.ts';
+import * as M from '../../../clients/ios/src/data/meta.ts';
+import * as T from '../../../clients/ios/src/data/trakt.ts';
+import { getSkipMode, setSkipMode, type SkipMode } from '../../../clients/ios/src/data/introdb.ts';
+import * as X from './plugins.ts';
+import * as G from './grabar.ts';
+import * as E from './extras.ts';
+import { encenderCajas } from './piezas/cajas.ts';
 import { lectura } from './piezas/core.ts';
 import { nativo } from './piezas/nativo.ts';
 
@@ -81,6 +90,7 @@ async function sigue(): Promise<void> {
     avisa('Conectando…');
     await refreshSource(s, (m) => avisa(m));
     await LP.afterRefresh(id).catch(() => {});
+    E.olvidarIndices();
     actualizando = '';
     const r = await lista(id);
     avisa(r.lastResult === 'partial' ? `Lista actualizada, pero ${r.lastError ?? 'algo faltó'}` : 'Lista actualizada', true);
@@ -155,6 +165,9 @@ async function props(fuente: string | null, formato: string, enVivo: boolean): P
   return [...await subPropsFor(fuente), ...l, ...F.mpvFitProps(F.fitFor(formato)), ...mpvTolerant(await getTolerant())];
 }
 
+/** Lo que va dentro de una dirección tmax:v:… */
+const leerClave = (clave: string) => JSON.parse(decodeURIComponent(clave.slice(7))) as V.VodPlayItem & { canal?: string; p?: ProgrammeRow };
+
 /** `intento` 0 = la primera vez. Igual que el iPad: en portales, del segundo en adelante se pide sesión nueva. */
 async function enlace(clave: string, intento: number) {
   if (clave.startsWith('tmax:c:')) {
@@ -162,13 +175,16 @@ async function enlace(clave: string, intento: number) {
     const t = await resolvePlayback(c, { forceNewToken: c.source_type === 'stalker' && intento >= 2, alternate: c.source_type !== 'stalker' && intento % 2 === 1 && intento > 1 });
     return { url: t.url, headers: t.headers ?? {}, props: await props(c.source_id, c.key, true) };
   }
-  const x = JSON.parse(decodeURIComponent(clave.slice(7))) as V.VodPlayItem & { canal?: string; p?: ProgrammeRow };
+  const x = leerClave(clave);
   if (x.canal) { // un programa que ya pasó
     const c = await canal(x.canal), t = await catchupTarget(c, x.p!);
     return { url: t.url, headers: t.headers ?? {}, props: await props(c.source_id, c.key, false) };
   }
   const v = await SV.resolveVod(x);
-  return { url: v.uri, headers: v.headers ?? {}, props: await props(x.sourceId, 'vod', false) };
+  const quiere = (await getLangs()).subs, subs = (v.subs ?? []).map((s) => ({ url: s.url, lang: s.lang ?? '', label: s.label ?? '', poner: false }));
+  const el = quiere === 'es' || quiere === 'en' ? subs.find((s) => s.lang.toLowerCase().startsWith(quiere)) : undefined;
+  if (el) el.poner = true;
+  return { url: v.uri, headers: v.headers ?? {}, props: await props(x.sourceId, 'vod', false), subs };
 }
 
 // ---------- Películas y series ----------
@@ -190,6 +206,7 @@ async function titulo(key: string): Promise<V.VodItem> {
 }
 
 async function categorias(l: string, tipo: VodKind, ocultas: boolean) {
+  if (X.esPlugin(l)) return X.categorias(l);
   const o = await LP.getListPrefs(l);
   if (tipo === 'movie' ? !o.movies : !o.series) return { modo: 'provider', categorias: [], apagadas: true, porPaginas: false };
   const st = await esStalker(l);
@@ -200,12 +217,14 @@ async function categorias(l: string, tipo: VodKind, ocultas: boolean) {
 
 const POR_VEZ = 300;
 async function titulos(l: string, tipo: VodKind, cat: string, pagina: number) {
+  if (X.esPlugin(l)) return X.titulos(l, cat, pagina);
   if (SV.isStalkerCat(cat)) { const r = await SV.stalkerItems(cat, pagina + 1); return { titulos: carteles(r.items), mas: r.more }; }
   const r = await V.listVodItems(tipo, l, cat === '__fav' ? V.VOD_FAV : cat, POR_VEZ, pagina * POR_VEZ);
   return { titulos: carteles(r), mas: r.length === POR_VEZ };
 }
 
 async function buscarVod(l: string, tipo: VodKind, texto: string) {
+  if (X.esPlugin(l)) return X.buscar(l, texto);
   if (texto.trim().length < 2) return { titulos: [], mas: false };
   if (await esStalker(l)) {
     const r = (await SV.stalkerSearch(texto, tipo, new Set((await S.listSources()).filter((s) => s.id !== l).map((s) => s.id))));
@@ -225,6 +244,7 @@ async function buscarVod(l: string, tipo: VodKind, texto: string) {
 }
 
 async function inicioVod(l: string, tipo: VodKind) {
+  if (X.esPlugin(l)) return X.inicio(l);
   const st = await esStalker(l);
   const seguir = (await V.continueWatching(tipo, l)).map((u) => ({ id: u.parent_key ?? u.key, clave: u.key, titulo: u.title ?? '', sub: u.subtitle ?? '', poster: u.poster ?? '', pos: u.position, dur: u.duration, visto: false, serie: tipo === 'series' }));
   const filas: { titulo: string; lista: object[] }[] = [{ titulo: 'Continuar viendo', lista: seguir }, { titulo: 'Mi lista', lista: carteles(await V.listVodItems(tipo, l, V.VOD_FAV, 60, 0)) }];
@@ -239,9 +259,18 @@ async function inicioVod(l: string, tipo: VodKind) {
   return filas.filter((f) => f.lista.length);
 }
 
+/** Lo que tarda porque sale de internet: llega después y se acomoda debajo. */
+async function filasVod(l: string, tipo: VodKind) {
+  if (X.esPlugin(l) || await esStalker(l)) return [];
+  const r = [];
+  for (const f of await E.filasDeInternet(l, tipo)) r.push({ titulo: f.titulo, top: f.top, lista: carteles(await V.getVodItems(f.claves)) });
+  return r.filter((f) => f.lista.length);
+}
+
 const jugar = (x: V.VodPlayItem) => `tmax:v:${encodeURIComponent(JSON.stringify(x))}`;
 
 async function ficha(key: string) {
+  if (X.esPlugin(key)) return X.ficha(key, jugar);
   const x = await titulo(key), info = SV.stalkerInfo(x), stk = (await esStalker(x.source_id)) ;
   const u = (await V.userVodFor([key])).get(key);
   const base = { key, titulo: x.title, poster: x.poster ?? '', anio: x.year, calificacion: x.rating, favorita: !!u?.favorite, pos: u?.position ?? 0, dur: u?.duration ?? 0, visto: !!u?.completed, serie: x.kind === 'series' };
@@ -250,7 +279,7 @@ async function ficha(key: string) {
     const s = stk ? SV.stalkerMovieStream(x) : { streamId: x.source_item_id, ext: de?.containerExtension ?? x.ext };
     const durationSec = de?.durationSec ?? (info?.durationMin ? info.durationMin * 60 : null);
     return { ...base, poster: x.poster || de?.poster || '', fondo: de?.backdrop ?? '', sinopsis: de?.synopsis ?? info?.description ?? '', duracion: durationSec, generos: de?.genres ?? [], reparto: de?.cast ?? (info?.actors ?? '').split(/,\s*/).filter((a) => a), director: de?.director ?? info?.director ?? '', anio: de?.year ?? x.year, calificacion: de?.rating ?? x.rating,
-      direccion: jugar({ key, kind: 'movie', sourceId: x.source_id, ...s, title: x.title, poster: x.poster, durationSec }) };
+      direccion: jugar({ key, kind: 'movie', sourceId: x.source_id, ...s, title: x.title, poster: x.poster, durationSec, tmdb: x.tmdb ?? de?.tmdbId ?? null }) };
   }
   const d = stk ? await SV.stalkerSeriesDetail(x) : await V.seriesDetail(x);
   const eps = orderEpisodes(d.episodes);
@@ -260,12 +289,13 @@ async function ficha(key: string) {
       const k = episodeKey(x.source_id, e.sourceItemId), a = vistos.get(k);
       const s = stk ? SV.stalkerEpisodeStream(x, e) : { streamId: e.sourceItemId, ext: e.containerExtension };
       return { key: k, temporada: e.season, episodio: e.episode, titulo: e.title, duracion: e.durationSec, sinopsis: e.synopsis, pos: a?.position ?? 0, dur: a?.duration ?? 0, visto: !!a?.completed, fecha: a?.updated ?? 0,
-        direccion: jugar({ key: k, kind: 'episode', sourceId: x.source_id, ...s, title: x.title, poster: x.poster, parentKey: key, durationSec: e.durationSec, season: e.season, episode: e.episode }) };
+        direccion: jugar({ key: k, kind: 'episode', sourceId: x.source_id, ...s, title: x.title, poster: x.poster, parentKey: key, durationSec: e.durationSec, season: e.season, episode: e.episode, tmdb: x.tmdb ?? d.summary.tmdbId ?? null }) };
     }) };
 }
 
 // ---------- Lo que piden las pantallas ----------
-const AJUSTES = async () => ({ idiomas: await getLangs(), tolerante: await getTolerant(), formato: (await getSetting('format')) ?? 'auto', vista: await getListView(), subtitulos: await getGlobalSubStyle(), perfil: P.currentProfile(), hayPin: !!(await L.parentalPin()), abierto: L.isUnlocked(), bloqueos: L.lockCount(), preguntar: await P.askOnStart() });
+const AJUSTES = async () => ({ idiomas: await getLangs(), tolerante: await getTolerant(), formato: (await getSetting('format')) ?? 'auto', vista: await getListView(), subtitulos: await getGlobalSubStyle(), perfil: P.currentProfile(), hayPin: !!(await L.parentalPin()), abierto: L.isUnlocked(), bloqueos: L.lockCount(), preguntar: await P.askOnStart(),
+  plugins: P.currentProfile().kid ? [] : await X.activos(), saltar: await getSkipMode(), fichas: await M.getMetaPrefs(), trakt: await T.traktStatus() });
 
 const api: Record<string, (...a: never[]) => unknown> = {
   async arrancar(viejas: DatosLista[]) {
@@ -275,6 +305,9 @@ const api: Record<string, (...a: never[]) => unknown> = {
     await L.loadLocks();
     await R.rescheduleReminders().catch(() => {});
     void R.pruneReminders();
+    encenderCajas();
+    await G.encender(enlace);
+    void PL.ensureProPlugins().then(() => PL.updatePlugins()).then((l) => { if (l.length) nativo.avisa('plugins', '{}'); }).catch(() => {});
     const l = await listas();
     const s = l.abierta ? await lista(l.abierta) : null;
     if (s && (!s.lastRefresh || (await LP.getListPrefs(s.id)).onStart || needsAutoRefresh(S.sourceSettings(s), s.lastRefresh, Date.now()))) actualizar(s.id);
@@ -333,6 +366,13 @@ const api: Record<string, (...a: never[]) => unknown> = {
     return out;
   },
   enlace,
+  /** Qué hay en cada video, para saber si la conexión del proveedor está en uso. */
+  async viendo(video: number, clave: string) {
+    if (!clave.startsWith('tmax:')) return G.viendo(video, '', '');
+    if (clave.startsWith('tmax:c:')) { const c = await canal(clave.slice(7)); return G.viendo(video, c.key, c.source_id); }
+    const x = leerClave(clave);
+    G.viendo(video, '', x.canal ? (await canal(x.canal)).source_id : x.localUrl ? '' : x.sourceId);
+  },
   mirando(k: string, fuente: string) { stalkerPlaying(k, fuente || null); },
   async corta(k: string) { return (await stalkerEpg(await canal(k))).map((p) => [p.title, p.description ?? '', p.start, p.end]); },
   /** Qué programas ya pasados se pueden ver. */
@@ -344,18 +384,50 @@ const api: Record<string, (...a: never[]) => unknown> = {
   async formato(k: string) { return F.FIT_LABEL[await F.cycleFit(k)]; },
   async propsFormato(k: string) { await F.loadFits(); return F.mpvFitProps(F.fitFor(k)); },
 
-  categorias, titulos, buscarVod, inicioVod, ficha,
+  categorias, titulos, buscarVod, inicioVod, filasVod, ficha,
   async ocultarCategoria(l: string, tipo: string, id: string, si: boolean) { await LP.setCatHidden(l, tipo, [id], si); },
   async modoCategorias(l: string, tipo: string, m: LP.CatMode) { await LP.setCatMode(l, tipo, m); },
   async ordenarCategorias(l: string, tipo: string, ids: string[]) { await LP.saveCatOrder(l, tipo, ids); await LP.setCatMode(l, tipo, 'manual'); },
   async miLista(key: string, si: boolean) { const x = await titulo(key); if (await esStalker(x.source_id)) await SV.rememberStalkerItem(x); await V.toggleVodFavorite(x, si); },
-  async avance(p: V.ProgressInput) {
+  async avance(p: V.ProgressInput, clave: string) {
+    if (X.esPlugin(p.key)) { const x = leerClave(clave); return V.saveProgress({ ...p, extra: JSON.stringify({ plugin: x.plugin, season: x.season, episode: x.episode }) }); }
     const k = p.parentKey ?? p.key, x = VISTOS.get(k);
     if (x && await esStalker(x.source_id)) await SV.rememberStalkerItem(x); // para que siga en "Continuar viendo" al volver a abrir
     await V.saveProgress(p);
   },
-  async marcarVisto(key: string, tipo: 'movie' | 'episode', si: boolean, info: { title: string; parentKey?: string; subtitle?: string; poster?: string }) { await V.setWatched(key, tipo, si, info); },
+  async marcarVisto(key: string, tipo: 'movie' | 'episode', si: boolean, info: { title: string; parentKey?: string; subtitle?: string; poster?: string; temporada?: number; episodio?: number }) {
+    await V.setWatched(key, tipo, si, info);
+    if (!X.esPlugin(key)) void E.traktVisto(key, si, info.parentKey, info.temporada, info.episodio).catch(() => {});
+  },
   async olvidarAvance(key: string, serie: boolean) { if (serie) await V.forgetSeriesProgress(key); else await V.forgetProgress([key]); },
+
+  saltos: (clave: string) => { const x = leerClave(clave); return x.canal || x.plugin || x.localUrl ? { modo: 'off', partes: [] } : E.saltos(x); },
+  async trakt(que: 'start' | 'pause' | 'stop', clave: string, pct: number) { const x = leerClave(clave); if (!x.canal && !x.plugin && !x.localUrl) await E.trakt(que, x, pct); },
+  async modoSaltar(m: SkipMode) { await setSkipMode(m); },
+  async fichas(p: Partial<M.MetaPrefs>) {
+    if (p.tmdbKey && !(await M.testTmdbKey(p.tmdbKey))) throw new Error('TMDB no aceptó esa llave.');
+    if (p.addonUrl && !(await M.testAddon(p.addonUrl))) throw new Error('Ese servidor no contestó.');
+    await M.setMetaPrefs(p);
+  },
+  async traktLlaves(id: string, secreto: string) { await T.setTraktApp(id, secreto); },
+  traktConectar: E.conectarTrakt, traktDejar: E.dejarDeConectar, traktSalir: T.traktDisconnect,
+  versionNueva: E.versionNueva,
+
+  plugins: X.todos,
+  async pluginVer(url: string) { const m = await PL.previewPlugin(url); return { nombre: m.name, version: m.version, autor: m.author ?? '', descripcion: m.description ?? '', sitios: m.hosts }; },
+  async pluginPoner(url: string) { return (await PL.installPlugin(url)).manifest.name; },
+  pluginQuitar: PL.removePlugin, pluginPrender: PL.setPluginEnabled, pluginMover: PL.movePlugin, pluginOpciones: PL.setPluginSettings,
+  pluginsBuscarNuevos: () => PL.updatePlugins(true),
+
+  grabaciones: G.lista,
+  async grabarYa(k: string, titulo: string, fin: number) { return G.grabarYa(await canal(k), titulo, fin); },
+  pararCanal: G.pararCanal, pararGrabacion: G.parar, grabacionAbrio: G.abrio, grabacionCerro: G.cerro, quitarGrabacion: G.quitar, carpetaGrabaciones: G.elegirCarpeta, grabacionesMarcadas: G.marcadas,
+  async programarGrabacion(k: string, p: { titulo: string; descripcion: string; inicio: number; fin: number }) {
+    const c = await canal(k);
+    await G.programar(c, { source_id: c.source_id, epg_id: c.epg_id ?? '', start: p.inicio, end: p.fin, title: p.titulo, description: p.descripcion });
+  },
+  /** Una grabación, lista para el reproductor de películas. */
+  verGrabacion: (r: { id: string; titulo: string; archivo: string }) => jugar({ key: `rec:${r.id}`, kind: 'movie', sourceId: 'dvr', streamId: r.id, ext: null, title: r.titulo, localUrl: r.archivo }),
 
   ajustes: AJUSTES,
   async idiomas(a: { audio: 'auto' | 'es' | 'en'; subs: 'off' | 'auto' | 'es' | 'en' }) { await setLangs(a); },

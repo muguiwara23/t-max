@@ -56,7 +56,7 @@ Rectangle {
             readonly property string foto: modelData.tipo === "canal" ? x_.logo || "" : modelData.tipo === "programa" ? x_.canal.logo || "" : x_.poster || ""
             width: v.width; height: modelData.titulo ? 46 : 64; radius: 14
             color: modelData.titulo ? "transparent" : rb.containsMouse ? "#2B3038" : index === p.fila && !p.escribiendo && !control.conMouse ? "#252930" : "transparent"
-            border { width: !modelData.titulo && index === p.fila && !p.escribiendo && !control.conMouse ? 2 : 0; color: "#D7F36A" }
+            border { width: !modelData.titulo && index === p.fila && !p.escribiendo && !control.conMouse ? 2 : 0; color: tema.acento }
             Letra { visible: !!f.modelData.titulo; x: 4; y: 16; font.pixelSize: 18; font.weight: Font.Bold; text: f.modelData.titulo || "" }
             Image { visible: !f.modelData.titulo; x: 14; anchors.verticalCenter: parent.verticalCenter; width: 48; height: 48; source: f.foto; asynchronous: true; fillMode: Image.PreserveAspectFit; sourceSize: Qt.size(96, 96) }
             Letra { visible: !f.modelData.titulo; x: 78; y: f.modelData.tipo === "canal" ? 21 : 11; width: parent.width - 96; font.weight: Font.DemiBold; text: f.modelData.tipo === "canal" ? f.x_.nombre : f.x_.titulo || "" }

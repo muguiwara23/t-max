@@ -18,8 +18,15 @@ Rectangle {
     signal aviso(string texto)
     signal pistas(var props)
     signal verCanal(string clave)
+    signal revisarVersion()
+    property var plugins: []
+    property string trakt // código que hay que escribir en su página
+    property bool ocupado: false
+    readonly property var colores: [["Lima", "#D7F36A"], ["Azul", "#6CB8FF"], ["Naranja", "#FFA24C"], ["Rosa", "#FF7DB8"], ["Morado", "#B79BFF"], ["Turquesa", "#4FDCCB"]]
+    function irA(id) { seccion = secciones.findIndex((s) => s.id === id); }
+    function leerPlugins() { cerebro.pedir("plugins", [], (r) => p.plugins = r, (e) => p.aviso(e)); cerebro.pedir("ajustes", [], (r) => p.ajustes(r)); }
     color: "#0A0B0D"
-    readonly property var secciones: [{ id: "canales", t: "Canales", i: "live" }, { id: "video", t: "Video y sonido", i: "pistas" }, { id: "subs", t: "Subtítulos", i: "subtitles" }, { id: "ocultos", t: "Ocultos", i: "noojo" }, { id: "programas", t: "Mis programas", i: "campana" },
+    readonly property var secciones: [{ id: "canales", t: "Canales", i: "live" }, { id: "video", t: "Video y sonido", i: "pistas" }, { id: "subs", t: "Subtítulos", i: "subtitles" }, { id: "vod", t: "Películas y series", i: "movies" }, { id: "plugins", t: "Plugins", i: "plugins" }, { id: "color", t: "Color", i: "color" }, { id: "ocultos", t: "Ocultos", i: "noojo" }, { id: "programas", t: "Mis programas", i: "campana" },
         { id: "perfiles", t: "Perfiles", i: "persona" }, { id: "padres", t: "Control parental", i: "candado" }, { id: "respaldo", t: "Respaldo", i: "descarga" }, { id: "diag", t: "Diagnóstico", i: "info" }]
     readonly property string cual: secciones[seccion].id
     readonly property var si: [{ v: true, t: "Sí" }, { v: false, t: "No" }]
@@ -27,6 +34,7 @@ Rectangle {
     onCualChanged: leer()
     function leer() {
         cerebro.pedir("ajustes", [], (r) => p.ajustes(r));
+        if (cual === "plugins") cerebro.pedir("plugins", [], (r) => p.plugins = r);
         if (cual === "perfiles") cerebro.pedir("perfiles", [], (r) => p.perfiles = r);
         if (cual === "programas") cerebro.pedir("recordatorios", [], (r) => p.recordatorios = r);
         if (cual === "diag") cerebro.pedir("registro", [], (r) => p.registroTexto = r);
@@ -46,15 +54,15 @@ Rectangle {
     Boton { x: 24; y: 24; icono: "back"; onTocado: p.salir() }
     Letra { x: 96; y: 30; font.pixelSize: 30; font.weight: Font.Bold; text: "Ajustes" }
     Column {
-        x: 24; y: 96; width: 270; spacing: 4
+        x: 24; y: 92; width: 270; spacing: 2
         Repeater {
             model: p.secciones
             Rectangle {
                 required property var modelData
                 required property int index
                 readonly property bool actual: index === p.seccion
-                width: 270; height: 50; radius: 13; color: rs.containsMouse ? "#2B3038" : actual ? "#252930" : "transparent"; border { width: actual && !p.dentro && !control.conMouse ? 2 : 0; color: "#D7F36A" }
-                Icono { x: 16; anchors.verticalCenter: parent.verticalCenter; nombre: modelData.i; lado: 20; color: actual ? "#D7F36A" : "#A4AAB4" }
+                width: 270; height: 42; radius: 12; color: rs.containsMouse ? "#2B3038" : actual ? "#252930" : "transparent"; border { width: actual && !p.dentro && !control.conMouse ? 2 : 0; color: tema.acento }
+                Icono { x: 16; anchors.verticalCenter: parent.verticalCenter; nombre: modelData.i; lado: 20; color: actual ? tema.acento : "#A4AAB4" }
                 Letra { x: 50; anchors.verticalCenter: parent.verticalCenter; font.weight: actual ? Font.DemiBold : Font.Normal; text: modelData.t }
                 MouseArea { id: rs; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { p.seccion = index; p.dentro = true; op.alInicio(); } }
             }
@@ -88,6 +96,19 @@ Rectangle {
                 { texto: "Opacidad del fondo", opciones: [25, 50, 75, 100].map((n) => ({ v: n, t: n + " %" })), valor: s.opacity, al: (v) => p.sub({ opacity: v }) },
                 { texto: "Altura", opciones: [{ v: 100, t: "Abajo" }, { v: 95, t: "Normal" }, { v: 88, t: "Más arriba" }, { v: 80, t: "Alto" }], valor: s.position, al: (v) => p.sub({ position: v }) },
                 { texto: "Negrita", opciones: p.si, valor: s.bold, al: (v) => p.sub({ bold: v }) }];
+            case "vod": return [
+                { texto: "Saltar intro, resumen y créditos", sub: "Con TheIntroDB, una base de datos comunitaria: se le pregunta por el número del título que ves. No todos los títulos tienen datos.", opciones: [{ v: "off", t: "Apagado" }, { v: "button", t: "Con un botón" }, { v: "auto", t: "Solo" }], valor: a.saltar, al: (v) => p.manda("modoSaltar", [v]) },
+                { titulo: "Recomendaciones del inicio" },
+                { texto: "De dónde salen", sub: "Solo se piden listas públicas de lo más visto; nunca se manda qué ves. Con TMDB salen en español y también por plataforma.", opciones: [{ v: "cinemeta", t: "Cinemeta" }, { v: "tmdb", t: "TMDB" }, { v: "addon", t: "Mi servidor" }], valor: a.fichas.source, al: (v) => p.fuenteFichas(v) }]
+                .concat(a.fichas.source === "tmdb" ? [{ texto: "Tu llave de TMDB", sub: "Es gratis: themoviedb.org → Ajustes → API. Se guarda solo en esta computadora. This product uses the TMDB API but is not endorsed or certified by TMDB.", boton: "Cambiar", al: () => p.pideLlave() }] : a.fichas.source === "addon" ? [{ texto: "Tu servidor", sub: a.fichas.addonUrl, boton: "Cambiar", al: () => p.pideServidor() }] : [],
+                [{ titulo: "Trakt" }, a.trakt.connected ? { texto: "Conectado" + (a.trakt.user ? " como " + a.trakt.user : ""), sub: "Se manda a tu cuenta qué película o episodio ves y tu avance.", boton: "Desconectar", al: () => p.manda("traktSalir", []) }
+                    : a.trakt.hasApp ? { texto: p.trakt ? "Escribe este código: " + p.trakt : "Conectar con tu cuenta", sub: p.trakt ? "En trakt.tv/activate, desde el celular o aquí mismo. Se conecta solo al aceptarlo." : "Te doy un código para escribir en la página de Trakt.", opciones: p.trakt ? [{ v: "abrir", t: "Abrir la página" }, { v: "no", t: "Cancelar" }] : [{ v: "si", t: "Conectar" }, { v: "llaves", t: "Cambiar llaves" }], valor: "", al: (v) => p.conTrakt(v) }
+                    : { texto: "Llevar la cuenta de lo que ves en Trakt", sub: "Opcional. Crea tu app gratis en trakt.tv/oauth/applications (redirect: urn:ietf:wg:oauth:2.0:oob) y pega aquí sus dos llaves. Las mismas que usas en las otras T-Max sirven.", boton: "Poner llaves", al: () => p.llavesTrakt() }]);
+            case "plugins": return [{ texto: "Agregar un plugin", sub: "Pega la dirección de su manifiesto (termina en .json). Corre encerrado: solo se conecta a los sitios que declara y no ve tus listas ni contraseñas.", boton: p.ocupado ? "Un momento…" : "Agregar", al: () => p.agregarPlugin() }]
+                .concat(p.plugins.length ? [{ texto: "Buscar versiones nuevas", sub: "También se revisa solo, una vez al día.", boton: "Buscar", al: () => cerebro.pedir("pluginsBuscarNuevos", [], (l) => { p.aviso(l.length ? "Se actualizó: " + l.join(", ") : "Todos están al día."); p.leerPlugins(); }, (e) => p.aviso(e)) }] : [], ...p.plugins.map((x) => [{ titulo: x.nombre },
+                    { texto: "Versión " + x.version + (x.autor ? " · " + x.autor : ""), sub: (x.descripcion ? x.descripcion + "  " : "") + "Se conecta a: " + x.sitios.join(", "), opciones: [{ v: true, t: "Encendido" }, { v: false, t: "Apagado" }].concat(x.fijo ? [] : [{ v: "quitar", t: "Quitar" }]), valor: x.activo, al: (v) => p.conPlugin(x, v) }]
+                    .concat(x.campos.map((c) => ({ texto: c.nombre, sub: c.valor || c.ayuda, boton: "Cambiar", al: () => p.pregunta({ titulo: c.nombre, texto: "", campo: true, valor: c.valor, ejemplo: c.ayuda, si: "Guardar" }, (t) => { const o = {}; for (const y of x.campos) o[y.clave] = y.clave === c.clave ? t : y.valor; cerebro.pedir("pluginOpciones", [x.id, o], p.leerPlugins, (e) => p.aviso(e)); }) })))));
+            case "color": return [{ texto: "Color de T-Max", sub: "Cambia al momento en todas las pantallas de esta computadora.", opciones: p.colores.map((c) => ({ v: c[1].toLowerCase(), t: c[0] })), valor: String(tema.acento), al: (v) => control.guardarAjuste("acento", v) }];
             case "ocultos": return (p.ocultos.grupos.length + p.ocultos.canales.length ? [] : [{ texto: "No hay nada oculto", sub: "Para ocultar un grupo o un canal, abre su menú: clic derecho, los tres puntos o la tecla O." }])
                 .concat(p.ocultos.grupos.length ? [{ titulo: "Grupos" }] : [], p.ocultos.grupos.map((g) => ({ texto: g.nombre, sub: g.cuantos + " canales", boton: "Mostrar", al: () => cerebro.pedir("ocultarGrupo", [p.lista, g.sid, false], () => { p.leer(); p.cambio(); }) })),
                         p.ocultos.canales.length ? [{ titulo: "Canales" }] : [], p.ocultos.canales.map((c) => ({ texto: c.nombre, boton: "Mostrar", al: () => cerebro.pedir("ocultarCanal", [c.key, false], () => { p.leer(); p.cambio(); }) })));
@@ -105,10 +126,32 @@ Rectangle {
                 { texto: "Importar respaldo", sub: "De T-Max de iPad, iPhone, Android, TV o PC. Trae listas, favoritos, grupos y canales acomodados, ocultos, perfiles y avance.", boton: "Elegir archivo", al: () => p.ir("importar") },
                 { texto: "Exportar respaldo", sub: "Para iPad, iPhone, Android o esta PC. Lleva tus contraseñas tal cual: guárdalo bien.", boton: "Guardar", al: () => p.ir("exportar") },
                 { texto: "Exportar para T-Max TV", sub: "Se sube desde la página del celular en la tele.", boton: "Guardar", al: () => p.ir("exportar-tv") }];
-            case "diag": return [{ texto: "Registro", sub: "Lo que ha pasado con los canales y las listas. No lleva direcciones ni contraseñas.", opciones: [{ v: "g", t: "Guardar" }, { v: "a", t: "Actualizar" }, { v: "b", t: "Borrar" }], valor: "", al: (v) => { if (v === "g") p.ir("guardar-registro"); else if (v === "a") p.leer(); else cerebro.pedir("borrarRegistro", [], p.leer); } }];
+            case "diag": return [{ texto: "T-Max " + Qt.application.version, sub: "Se revisa sola una vez al día.", boton: "Buscar versión nueva", al: () => p.revisarVersion() }, { texto: "Registro", sub: "Lo que ha pasado con los canales y las listas. No lleva direcciones ni contraseñas.", opciones: [{ v: "g", t: "Guardar" }, { v: "a", t: "Actualizar" }, { v: "b", t: "Borrar" }], valor: "", al: (v) => { if (v === "g") p.ir("guardar-registro"); else if (v === "a") p.leer(); else cerebro.pedir("borrarRegistro", [], p.leer); } }];
             }
             return [];
         }
+    }
+    function pideLlave() { pregunta({ titulo: "Tu llave de TMDB", texto: "La «API Key» o el «Read Access Token».", campo: true, valor: aj.fichas.tmdbKey, si: "Guardar" }, (t) => { if (t) manda("fichas", [{ source: "tmdb", tmdbKey: t }], () => { p.aviso("Llave guardada"); p.cambio(); }); }); }
+    function pideServidor() { pregunta({ titulo: "Dirección de tu servidor", texto: "Con el formato de Cinemeta (manifest.json).", campo: true, valor: aj.fichas.addonUrl, ejemplo: "https://…/manifest.json", si: "Guardar" }, (t) => { if (t) manda("fichas", [{ source: "addon", addonUrl: t }], p.cambio); }); }
+    function fuenteFichas(v) { if (v === "tmdb" && !aj.fichas.tmdbKey) return pideLlave(); if (v === "addon" && !aj.fichas.addonUrl) return pideServidor(); manda("fichas", [{ source: v }], p.cambio); }
+    function llavesTrakt() { pregunta({ titulo: "Client ID de tu app de Trakt", campo: true, si: "Seguir" }, (id) => { if (id) p.pregunta({ titulo: "Client Secret", campo: true, oculto: true, si: "Guardar" }, (s) => { if (s) p.manda("traktLlaves", [id, s]); }); }); }
+    function conTrakt(v) {
+        if (v === "llaves") return llavesTrakt();
+        if (v === "abrir") return Qt.openUrlExternally("https://trakt.tv/activate");
+        if (v === "no") { trakt = ""; return cerebro.pedir("traktDejar", []); }
+        cerebro.pedir("traktConectar", [], (x) => p.trakt = x.codigo, (e) => p.aviso(e));
+    }
+    function agregarPlugin() {
+        if (ocupado) return;
+        pregunta({ titulo: "Dirección del plugin", campo: true, ejemplo: "https://…/manifest.json", si: "Revisar" }, (u) => {
+            if (!u) return;
+            p.ocupado = true;
+            cerebro.pedir("pluginVer", [u], (m) => { p.ocupado = false; p.pregunta({ titulo: "¿Instalar «" + m.nombre + "»?", texto: [m.descripcion, (m.autor ? "De " + m.autor + ". " : "") + "Versión " + m.version + ".", "Solo podrá conectarse a: " + m.sitios.join(", ")].filter((t) => t).join("\n"), si: "Instalar" }, () => { p.ocupado = true; cerebro.pedir("pluginPoner", [u], (n) => { p.ocupado = false; p.aviso("«" + n + "» quedó instalado. Está en Plugins, en el menú de la izquierda."); p.leerPlugins(); }, (e) => { p.ocupado = false; p.aviso(e); }); }); }, (e) => { p.ocupado = false; p.aviso(e); });
+        });
+    }
+    function conPlugin(x, v) {
+        if (v === "quitar") return pregunta({ titulo: "¿Quitar «" + x.nombre + "»?", texto: "Se borran también sus opciones y su avance.", si: "Quitar", peligro: true }, () => cerebro.pedir("pluginQuitar", [x.id], p.leerPlugins, (e) => p.aviso(e)));
+        cerebro.pedir("pluginPrender", [x.id, v], p.leerPlugins, (e) => p.aviso(e));
     }
     function perfil(x, v) {
         if (v === "usar") { if (x.id !== aj.perfil.id) p.ir("perfil:" + x.id); return; }

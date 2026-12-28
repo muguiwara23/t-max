@@ -5,8 +5,8 @@ export const ensureNotifyPermission = (): Promise<boolean> => Promise.resolve(tr
 export function notifyAt(at: number, title: string, body: string, data: NotifData): Promise<string | null> {
   const falta = at - Date.now();
   if (falta <= 2000 || falta > 24 * 86400000) return Promise.resolve(null);
-  return Promise.resolve(String(nativo.despues(falta, () => nativo.avisa('recordatorio', JSON.stringify({ title, body, ...data })))));
+  return Promise.resolve(String(nativo.despues(falta, () => nativo.avisa('recordatorio', JSON.stringify({ title, body: body.replace(' · deja T-Max abierto para que grabe', ''), ...data })))));
 }
-export const notifyNow = (title: string, body: string): Promise<void> => { nativo.avisa('recordatorio', JSON.stringify({ title, body })); return Promise.resolve(); };
+export const notifyNow = (title: string, body: string): Promise<void> => { nativo.avisa('noticia', JSON.stringify({ title, body: body.replace('T-Max → DVR', 'Grabaciones') })); return Promise.resolve(); };
 export const cancelNotify = (id: string | null | undefined): Promise<void> => { if (id) nativo.cancelar(Number(id)); return Promise.resolve(); };
 export const onNotificationTap = (): (() => void) => () => {};

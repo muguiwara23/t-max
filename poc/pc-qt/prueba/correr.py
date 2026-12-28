@@ -19,7 +19,7 @@ def xtream(accion, q):
     if accion == 'get_live_streams': return [{'num': 1, 'name': 'Canal X', 'stream_id': 7, 'category_id': '1'}]
     if accion == 'get_vod_categories': return [{'category_id': '10', 'category_name': 'Acción X'}, {'category_id': '11', 'category_name': 'Drama X'}]
     if accion == 'get_vod_streams':
-        return [{'stream_id': i, 'name': f'Película X {i}', 'category_id': '10' if i < 30 else '11', 'stream_icon': f'{base}/cartel/{i}.png', 'rating': str(i % 10), 'added': str(1700000000 + i), 'container_extension': 'm3u8', 'year': '2020'} for i in range(1, 41)]
+        return [{'stream_id': i, 'name': f'Película X {i}', 'category_id': '10' if i < 30 else '11', 'stream_icon': f'{base}/cartel/{i}.png', 'rating': str(i % 10), 'added': str(1700000000 + i), 'container_extension': 'm3u8', 'year': '2020', 'tmdb': str(1000 + i)} for i in range(1, 41)]
     if accion == 'get_series_categories': return [{'category_id': '20', 'category_name': 'Series X'}]
     if accion == 'get_series': return [{'series_id': 5, 'name': 'Serie X', 'category_id': '20', 'cover': f'{base}/cartel/3.png', 'last_modified': '1700000000'}]
     if accion == 'get_vod_info':
@@ -63,14 +63,55 @@ def stalker(q, cab):
     return {'js': []}
 
 
+# Los servicios de internet que usa la app (recomendaciones, Trakt, saltar intro, versión nueva), de mentiras: con
+# TMAX_RED_FALSA todo lo que iría a https://sitio/… llega aquí como /otro/sitio/…
+trakt = []
+
+
+def otro(ruta, metodo, cuerpo):
+    sitio, _, r = ruta.partition('/')
+    if sitio == 'v3-cinemeta.strem.io':
+        n = [7, 3, 900, 21] if r == 'catalog/movie/top.json' else [5, 6, 8, 11] if 'Action' in r else [30] if 'Drama' in r else []
+        return {'metas': [{'id': f'tt{i}', 'name': f'Película X {i}', 'releaseInfo': '2020'} for i in n]}
+    if sitio == 'api.theintrodb.org': return {'intro': [{'start_ms': 0, 'end_ms': 60000}], 'credits': [{'start_ms': 200000, 'end_ms': None}]} if 'tmdb_id=1040' in r else {}
+    if sitio == 'github.com': return {'apps': {'pc': {'version': '99.0.0', 'notes': 'Notas inventadas', 'page': 'https://github.com/muguiwara23/t-max/releases/tag/pc-v99.0.0'}}}
+    if sitio == 'api.trakt.tv':
+        d = json.loads(cuerpo or '{}')
+        if r == 'oauth/device/code': return {'device_code': 'D', 'user_code': 'ABCD1234', 'verification_url': 'https://trakt.tv/activate', 'interval': 5, 'expires_in': 600} if d.get('client_id') == 'llave1' else None
+        if r == 'oauth/device/token': return {'access_token': 'A', 'refresh_token': 'R', 'expires_in': 7776000, 'created_at': int(time.time())}
+        if r == 'users/settings': return {'user': {'username': 'inventado'}}
+        trakt.append((r, d))
+        return {}
+    falta.append('red ' + sitio)
+    return None
+
+
 class Callado(http.server.SimpleHTTPRequestHandler):
     # /movie/… y /series/… son el mismo video de siempre: así distingue el núcleo una película de un canal.
     def translate_path(self, path):
         d = path.split('?')[0]
         return super().translate_path('/' + ('c.m3u8' if d.endswith('.m3u8') else d.rsplit('/', 1)[1]))
 
+    def do_POST(self):
+        self.do_GET()
+
     def do_GET(self):
         u = urllib.parse.urlsplit(self.path)
+        b = None
+        if self.path.startswith('/otro/'):
+            r = otro(self.path[6:], self.command, self.rfile.read(int(self.headers.get('Content-Length') or 0)).decode())
+            if r is None: return self.send_error(404)
+            b = json.dumps(r).encode()
+        elif u.path == '/plugin/manifest.json':
+            b = json.dumps({'tmaxPlugin': 1, 'id': 'inventado', 'name': 'Plugin inventado', 'version': '1.0.0', 'author': 'La prueba', 'entry': 'plugin.js', 'hosts': ['127.0.0.1'], 'settings': [{'key': 'sitio', 'label': 'Sitio', 'type': 'url'}]}).encode()
+        elif u.path == '/plugin/plugin.js': b = (pathlib.Path(__file__).parent / 'plugin.js').read_text(encoding='utf-8').replace('BASE', base).encode()
+        elif u.path == '/plugin/datos.json': b = json.dumps({'fila': 'Obras de prueba'}).encode()
+        elif u.path == '/plugin/s.srt': b = '1\n00:00:00,000 --> 00:03:00,000\nSubtítulo aparte\n'.encode()
+        if b is not None:
+            self.send_response(200)
+            self.send_header('Content-Length', str(len(b)))
+            self.end_headers()
+            return self.wfile.write(b)
         if u.path == '/portal.php':
             r = stalker(dict(urllib.parse.parse_qsl(u.query)), self.headers)
             b = (r if isinstance(r, str) else json.dumps(r)).encode()
@@ -137,7 +178,7 @@ r.unlink(missing_ok=True)
 env = {k: v for k, v in os.environ.items() if not k.startswith(('QT_PLUGIN', 'QT_ROOT', 'QML'))}
 env['PATH'] = os.pathsep.join(d for d in env.get('PATH', '').split(os.pathsep) if os.sep + 'Qt' + os.sep not in d)
 try:
-    code = subprocess.run([str(app)], env={**env, 'TMAX_PRUEBA': base + '/l.m3u'}, timeout=900).returncode
+    code = subprocess.run([str(app)], env={**env, 'TMAX_PRUEBA': base + '/l.m3u', 'TMAX_RED_FALSA': base + '/otro/'}, timeout=900).returncode
 except subprocess.TimeoutExpired:
     code = 'se quedó trabada'
 print(r.read_text(encoding='utf-8') if r.exists() else 'La app no dejó resultado.')
@@ -147,5 +188,6 @@ datos = pathlib.Path(os.environ['APPDATA']) if os.name == 'nt' else pathlib.Path
 pasos = datos / 'T-Max' / 'T-Max Qt (prueba automatica)' / 'pasos.txt'
 if code != 0 and pasos.exists():
     print('--- últimos pasos ---', *pasos.read_text(encoding='utf-8', errors='replace').splitlines()[-25:], sep='\n')
+print('Trakt recibió:', [(r, x.get('progress'), (x.get('movie') or {}).get('ids')) for r, x in trakt])
 if falta: print('el portal rechazó:', falta[:5])
 sys.exit(0 if code == 0 and r.exists() and r.read_text(encoding='utf-8').startswith('OK') else 1)

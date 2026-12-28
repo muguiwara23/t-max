@@ -73,7 +73,7 @@ Rectangle {
         x: 96; y: 26; width: parent.width - g.anchoVideo - 152; spacing: 8
         Letra { width: parent.width; color: "#A4AAB4"; text: g.canal.nombre ? g.canal.numero + " · " + g.canal.nombre : "" }
         Letra { width: parent.width; font.pixelSize: 28; font.weight: Font.Bold; text: g.marcada.titulo || "Sin información" }
-        Letra { width: parent.width; color: "#D7F36A"; font.weight: Font.DemiBold; text: g.marcada.titulo ? g.dia(g.marcada.inicio) + ", " + g.hora(g.marcada.inicio) + " – " + g.hora(g.marcada.fin) : "" }
+        Letra { width: parent.width; color: tema.acento; font.weight: Font.DemiBold; text: g.marcada.titulo ? g.dia(g.marcada.inicio) + ", " + g.hora(g.marcada.inicio) + " – " + g.hora(g.marcada.fin) : "" }
         Letra { width: parent.width; color: "#A4AAB4"; wrapMode: Text.Wrap; maximumLineCount: 4; lineHeight: 1.15; text: g.marcada.descripcion || "" }
     }
 
@@ -116,7 +116,7 @@ Rectangle {
                 MouseArea { id: rn; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { g.fila = f.index; g.aAhora(); g.elegir(f.index, true, ({})); } }
                 Image { id: im; x: 12; width: f.dato.logo ? 40 : 0; height: 32; anchors.verticalCenter: parent.verticalCenter; source: f.dato.logo; asynchronous: true; fillMode: Image.PreserveAspectFit; sourceSize: Qt.size(80, 64) }
                 Letra { x: im.x + im.width + (f.dato.logo ? 10 : 0); width: parent.width - x - 10; anchors.verticalCenter: parent.verticalCenter; text: f.dato.numero + "  " + f.dato.nombre; font.pixelSize: 15; font.weight: f.mia ? Font.DemiBold : Font.Normal
-                    color: g.viendo !== "" && f.dato.key === g.viendo ? "#D7F36A" : "#F4F5F7" }
+                    color: g.viendo !== "" && f.dato.key === g.viendo ? tema.acento : "#F4F5F7" }
             }
             Item {
                 x: g.anchoCanal; width: parent.width - x; height: parent.height; clip: true
@@ -129,7 +129,7 @@ Rectangle {
                         x: (modelData.desde - g.desde) * g.porMs
                         width: Math.max(2, (Math.min(modelData.fin, g.desde + g.alcance) - modelData.desde) * g.porMs - 4)
                         height: parent.height; radius: 12
-                        color: marcado ? "#D7F36A" : rp.containsMouse ? "#343943" : !modelData.titulo ? "#101216" : enVivo ? "#252930" : "#1C1F24"
+                        color: marcado ? tema.acento : rp.containsMouse ? "#343943" : !modelData.titulo ? "#101216" : enVivo ? "#252930" : "#1C1F24"
                         Letra { x: 12; width: parent.width - 20; anchors.verticalCenter: parent.verticalCenter; visible: parent.width > 40; font.pixelSize: 15
                             text: parent.modelData.titulo || "Sin información"; font.weight: parent.enVivo ? Font.DemiBold : Font.Normal
                             color: parent.marcado ? "#0A0B0D" : !parent.modelData.titulo ? "#6C727C" : "#F4F5F7" }
@@ -144,7 +144,7 @@ Rectangle {
     Rectangle {
         readonly property real lugar: (g.ahora - g.desde) * g.porMs
         visible: lugar >= 0 && lugar < rejilla.width - g.anchoCanal
-        x: rejilla.x + g.anchoCanal + lugar - 1; y: horas.y + 28; width: 2; height: rejilla.y + rejilla.height - y; color: "#D7F36A"; opacity: 0.5
+        x: rejilla.x + g.anchoCanal + lugar - 1; y: horas.y + 28; width: 2; height: rejilla.y + rejilla.height - y; color: tema.acento; opacity: 0.5
     }
     Rectangle {
         visible: { cerebro.versionGuia; return !g.hay; }

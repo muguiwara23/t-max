@@ -4,14 +4,18 @@ import TMax 1.0
 Item {
     id: p
     property string lista    // id de la lista abierta
-    property string tipo: "m" // m = películas · s = series
-    readonly property string clase: tipo === "m" ? "movie" : "series"
+    property string tipo: "m" // m = películas · s = series · p = plugins (la "lista" es plugin.<id>)
+    property string nombre    // en plugins: cuál se está viendo
+    property bool varios: false
+    signal pideCambiar(real x, real y)
+    readonly property string clase: tipo === "s" ? "series" : "movie"
     property bool activa: true
     property string zona: "categorias" // categorias · texto (buscar) · contenido
     property int categoria: 0
     property int fila: 0        // en Inicio: cuál fila; en la cuadrícula no se usa
     property var columnas: ({}) // en Inicio: en qué cartel iba cada fila
-    readonly property int fijas: 3
+    readonly property int fijas: tipo === "p" ? 2 : 3
+    property int vueltaInicio: 0
     property var cats: []
     property string modo: "provider"
     property bool apagadas: false
@@ -42,7 +46,23 @@ Item {
         inicioOtraVez();
     }
     /** Después de ver algo o de tocar "Mi lista": las filas del inicio. */
-    function inicioOtraVez() { const l = lista, t = tipo; if (l) cerebro.pedir("inicioVod", [lista, clase], (r) => { if (l === p.lista && t === p.tipo) { p.filas = r; p.fila = Math.min(p.fila, Math.max(0, r.length - 1)); } }); }
+    function inicioOtraVez() { 
+        const l = lista, t = tipo, v = ++vueltaInicio; if (!l) return;
+        const sirve = () => v === p.vueltaInicio && l === p.lista && t === p.tipo, pon = (r) => { // se sigue parado en la misma fila aunque lleguen otras arriba
+            const y = inicio.contentY, c = {}, era = p.filas[p.fila] ? p.filas[p.fila].titulo : "";
+            r.forEach((f, i) => { const j = p.filas.findIndex((q) => q.titulo === f.titulo); if (j >= 0 && p.columnas[j]) c[i] = p.columnas[j]; });
+            const i = r.findIndex((f) => f.titulo === era);
+            p.filas = r; p.columnas = c; p.fila = i >= 0 ? i : Math.min(p.fila, Math.max(0, r.length - 1)); inicio.contentY = y;
+        };
+        cerebro.pedir("inicioVod", [lista, clase], (r) => {
+            if (!sirve()) return;
+            pon(deInternet.de === l + t ? juntar(r, deInternet.filas) : r);
+            cerebro.pedir("filasVod", [l, p.clase], (x) => { if (!sirve() || !x.length) return; const nuevas = JSON.stringify(x) !== JSON.stringify(deInternet.filas) || deInternet.de !== l + t; deInternet = { de: l + t, filas: x }; if (nuevas) pon(juntar(r, x)); }, () => {});
+        }, (e) => { if (sirve()) p.error = e; });
+    }
+    property var deInternet: ({ de: "", filas: [] }) // las últimas: al volver de ver algo ya están ahí
+    /** El Top 10 va después de "Continuar viendo"; las demás, al final. */
+    function juntar(r, x) { const i = r.length && r[0].titulo === "Continuar viendo" ? 1 : 0; return r.slice(0, i).concat(x.filter((f) => f.top), r.slice(i), x.filter((f) => !f.top)); }
     function soltarTexto() { buscador.focus = false; }
     function mostrar() {
         vuelta++; pagina = 0; hayMas = false; pidiendo = false; error = ""; ti.poner([]);
@@ -56,7 +76,7 @@ Item {
         const falla = (e) => { if (v !== p.vuelta) return; p.pidiendo = false; p.hayMas = false; p.error = e; };
         pidiendo = true;
         if (categoria === 1) cerebro.pedir("buscarVod", [lista, clase, buscador.text], llega, falla);
-        else cerebro.pedir("titulos", [lista, clase, categoria === 2 ? "__fav" : cats[categoria - fijas].id, pagina], llega, falla);
+        else cerebro.pedir("titulos", [lista, clase, categoria === 2 && tipo !== "p" ? "__fav" : cats[categoria - fijas].id, pagina], llega, falla);
     }
     function irCategoria(i) { categoria = Math.max(0, Math.min(totalCategorias - 1, i)); espera.restart(); }
     // Al recorrer categorías con el botón apretado no se pide cada una: solo donde se detiene.
@@ -114,7 +134,9 @@ Item {
     Rectangle {
         id: izquierda
         width: 290; height: parent.height; radius: 20; color: "#14161A"
-        Letra { x: 24; y: 20; font.pixelSize: 22; font.weight: Font.Bold; text: p.tipo === "m" ? "Películas" : "Series" }
+        Letra { id: cual; x: 24; y: 20; width: Math.min(implicitWidth, parent.width - 60); font.pixelSize: 22; font.weight: Font.Bold; text: p.tipo === "p" ? p.nombre : p.tipo === "m" ? "Películas" : "Series" }
+        Icono { visible: p.tipo === "p" && p.varios; x: cual.x + cual.width + 6; anchors.verticalCenter: cual.verticalCenter; nombre: "abajo"; lado: 18; color: "#A4AAB4" }
+        MouseArea { width: parent.width; height: 58; enabled: p.tipo === "p" && p.varios; cursorShape: Qt.PointingHandCursor; onClicked: { const q = mapToItem(null, 20, height); p.pideCambiar(q.x, q.y); } }
         Barra { de: listaCategorias }
         ListView {
             id: listaCategorias
@@ -130,7 +152,7 @@ Item {
                 readonly property var g: index < p.fijas ? null : p.cats[index - p.fijas] || null
                 width: ListView.view.width; height: 48; radius: 13
                 color: rc.containsMouse ? "#2B3038" : actual ? (p.activa && p.zona === "categorias" ? "#252930" : "#1C1F24") : "transparent"
-                border { width: actual && p.activa && p.zona === "categorias" && !control.conMouse ? 2 : 0; color: "#D7F36A" }
+                border { width: actual && p.activa && p.zona === "categorias" && !control.conMouse ? 2 : 0; color: tema.acento }
                 Letra { x: 14; width: parent.width - 28 - n.width; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 15; font.weight: f.actual ? Font.DemiBold : Font.Normal; text: f.g ? f.g.nombre : p.nombreCategoria(f.index) }
                 Letra { id: n; anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter } font.pixelSize: 13; color: "#6C727C"; text: f.g && f.g.cuantos ? Number(f.g.cuantos).toLocaleString(Qt.locale("es_MX"), "f", 0) : "" }
                 MouseArea { id: rc; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; acceptedButtons: Qt.LeftButton | Qt.RightButton; onClicked: (e) => { if (e.button === Qt.RightButton) { if (f.g) { const q = mapToItem(null, e.x, e.y); p.opcionesCategoria(f.g, q.x, q.y); } return; } p.soltarTexto(); p.categoria = f.index; p.mostrar(); p.zona = "categorias"; p.alContenido(); } }
@@ -168,7 +190,7 @@ Item {
                         required property var modelData
                         required property int index
                         y: 4; width: 150; height: 275
-                        t: modelData; avanzado: p.parte(modelData)
+                        t: modelData; avanzado: p.parte(modelData); lugar: ff.modelData.top ? index + 1 : 0
                         marcado: p.activa && p.zona === "contenido" && p.fila === ff.index && p.columna(ff.index) === index
                         onOpciones: (x, y) => p.opcionesTitulo(modelData, ff.modelData.titulo === "Continuar viendo", x, y)
                         onTocado: { p.zona = "contenido"; p.fila = ff.index; p.ponerColumna(ff.index, index); p.abrir(modelData); }
@@ -184,7 +206,7 @@ Item {
         Rectangle {
             visible: p.categoria === 1
             x: 4; y: 6; width: Math.min(620, parent.width - 8); height: 54; radius: 27; color: "#14161A"
-            border { width: buscador.activeFocus ? 2 : 0; color: "#D7F36A" }
+            border { width: buscador.activeFocus ? 2 : 0; color: tema.acento }
             Icono { x: 20; anchors.verticalCenter: parent.verticalCenter; nombre: "search"; lado: 20; color: "#A4AAB4" }
             Letra { x: 54; anchors.verticalCenter: parent.verticalCenter; visible: !buscador.text; color: "#6C727C"; text: p.tipo === "m" ? "Buscar una película" : "Buscar una serie" }
             TextInput {
@@ -235,10 +257,10 @@ Item {
         Letra {
             anchors.centerIn: parent; width: Math.min(implicitWidth, parent.width - 40); wrapMode: Text.Wrap; horizontalAlignment: Text.AlignHCenter; color: "#A4AAB4"
             visible: p.enFilas ? !p.filas.length : !p.cuantosAqui
-            text: !p.lista ? "Primero agrega tu lista." : p.apagadas ? (p.tipo === "m" ? "Las películas" : "Las series") + " de esta lista están apagadas. Se encienden en Mis listas → Opciones."
+            text: !p.lista ? "Primero agrega tu lista." : p.tipo === "p" && p.enFilas ? (p.error !== "" ? p.error : p.leyendo ? "Preguntando al plugin…" : "Este plugin no tiene inicio: usa Buscar.") : p.apagadas ? (p.tipo === "m" ? "Las películas" : "Las series") + " de esta lista están apagadas. Se encienden en Mis listas → Opciones."
                 : p.leyendo || (!p.enFilas && p.pidiendo) ? (p.porPaginas ? "Preguntando al portal…" : "Un momento…") : p.error !== "" ? p.error
-                : !p.cats.length ? "Esta lista no trae " + (p.tipo === "m" ? "películas" : "series") + ", o todavía se está actualizando."
-                : p.categoria === 1 ? (buscador.text.length > 1 ? "No encontré nada con ese nombre." : "Escribe parte del nombre.") : p.categoria === 2 ? "Aquí sale lo que agregues con «Mi lista»." : p.enFilas ? "Elige una categoría a la izquierda." : "Esta categoría está vacía."
+                : !p.cats.length && p.tipo !== "p" ? "Esta lista no trae " + (p.tipo === "m" ? "películas" : "series") + ", o todavía se está actualizando."
+                : p.categoria === 1 ? (buscador.text.length > 1 ? "No encontré nada con ese nombre." : "Escribe parte del nombre.") : p.categoria === 2 && p.tipo !== "p" ? "Aquí sale lo que agregues con «Mi lista»." : p.enFilas ? "Elige una categoría a la izquierda." : "Esta categoría está vacía."
         }
     }
 }

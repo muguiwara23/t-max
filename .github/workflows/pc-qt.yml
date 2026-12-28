@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
   push:
     branches: ['prueba/qt']
-    paths: ['poc/pc-qt/**', 'packages/core/**', 'clients/ios/src/data/**', 'clients/tv/src/backup.ts', 'clients/tv/src/listPrefs.ts', 'contracts/fixtures/xmltv/**', '.github/workflows/pc-qt.yml']
+    paths: ['poc/pc-qt/**', 'packages/core/**', 'clients/ios/src/data/**', 'clients/ios/src/plugins/**', 'clients/tv/src/backup.ts', 'clients/tv/src/listPrefs.ts', 'contracts/fixtures/xmltv/**', '.github/workflows/pc-qt.yml']
 
 concurrency:
   group: pc-qt-${{ github.ref }}
@@ -119,6 +119,7 @@ jobs:
           7z e mpv.7z libmpv-2.dll -oT-Max-Qt -y | Select-Object -Last 3
           if (!(Test-Path T-Max-Qt/libmpv-2.dll)) { exit 1 }
           copy ../../LICENSE T-Max-Qt/LICENCIA.txt
+          copy ../../AVISOS-DE-TERCEROS.md T-Max-Qt/
           "{0:N0} MB" -f ((dir T-Max-Qt -Recurse | measure Length -Sum).Sum / 1MB)
       - uses: actions/upload-artifact@v4
         with: { name: T-Max-Qt-Windows, path: poc/pc-qt/T-Max-Qt, retention-days: 14 }

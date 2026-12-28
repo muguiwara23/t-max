@@ -5,6 +5,7 @@
 #include <QHash>
 #include <QJSValue>
 #include <QNetworkAccessManager>
+#include <QNetworkReply>
 #include <QObject>
 #include <QThread>
 #include <QTimer>
@@ -12,17 +13,29 @@
 #include <memory>
 
 class Base;
+class Cajas;
 class QQmlEngine;
 
 /** Vive en el hilo del cerebro: el motor de JavaScript y todo lo que le presta (js/piezas/nativo.ts). */
 class Trabajador : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString zona READ zona CONSTANT)
+    Q_PROPERTY(QString videos READ videos CONSTANT) // carpeta de grabaciones, si no se eligió otra
 public:
     Trabajador();
     ~Trabajador() override;
     QString zona() const;
+    QString videos() const;
     Q_INVOKABLE void pedir(const QString &url, const QVariantMap &cabeceras, int ms, const QJSValue &fin);
+    /** Lo mismo con otro método (POST, HEAD…) y cuerpo. */
+    Q_INVOKABLE void mandar(const QString &metodo, const QString &url, const QVariantMap &cabeceras, const QString &cuerpo, int ms, const QJSValue &fin);
+    /** Archivos de grabaciones: "mide" (bytes, −1 si no está) · "borra" · "carpeta" (la crea). */
+    Q_INVOKABLE double archivo(const QString &modo, const QString &ruta);
+    /** Cajas de los plugins (src/cajas.h). `alLlegar(clave, texto)` recibe lo que mandan. */
+    Q_INVOKABLE void cajas(const QJSValue &alLlegar);
+    Q_INVOKABLE void cajaAbrir(const QString &clave, const QString &codigo) { emit abrirCaja(clave, codigo); }
+    Q_INVOKABLE void cajaMandar(const QString &clave, const QString &texto) { emit mandarCaja(clave, texto); }
+    Q_INVOKABLE void cajaCerrar(const QString &clave) { emit cerrarCaja(clave); }
     Q_INVOKABLE QString sql(const QString &modo, const QString &orden, const QString &params);
     Q_INVOKABLE QString meter(const QString &tabla, const QString &cols, const QString &filas);
     Q_INVOKABLE QString llave(const QString &modo, const QString &nombre, const QString &valor);
@@ -41,7 +54,11 @@ signals:
     void contestado(int id, const QString &json, const QString &error);
     void avisado(const QString &que, const QString &json);
     void guiaLista(const QString &fuente, const GuiaP &guia);
+    void abrirCaja(const QString &clave, const QString &codigo);
+    void mandarCaja(const QString &clave, const QString &texto);
+    void cerrarCaja(const QString &clave);
 private:
+    void alTerminar(QNetworkReply *r, const QJSValue &fin);
     bool arrancar();
     QNetworkRequest peticion(const QString &url, const QVariantMap &cabeceras, int ms) const;
     class QJSEngine *m_js = nullptr;
@@ -50,6 +67,8 @@ private:
     QHash<int, QTimer *> m_relojes;
     QHash<QString, GuiaP> m_guias;
     int m_reloj = 0;
+    QThread m_hiloCajas;
+    QJSValue m_alLlegar;
     QString m_falla;
 };
 

@@ -32,6 +32,8 @@ public:
     Q_INVOKABLE void raton(const QString &que, double x, double y, int giro = 0);
     /** Esconde la flecha del mouse mientras se ve un video. */
     Q_INVOKABLE void esconderFlecha(bool si);
+    /** 0 = normal · 1 = que la computadora no se duerma (grabando) · 2 = que tampoco se apague la pantalla (viendo algo). */
+    Q_INVOKABLE void despierta(int cuanto);
     /** Ajustes sueltos de esta computadora (volumen…). */
     Q_INVOKABLE QVariant leerAjuste(const QString &nombre, const QVariant &porOmision) const;
     Q_INVOKABLE void guardarAjuste(const QString &nombre, const QVariant &valor);
@@ -45,6 +47,7 @@ signals:
     void boton(const QString &nombre, const QString &codigo, const QString &hace);
     void cambioAsignaciones();
     void cambioAsignando();
+    void ajusteGuardado(const QString &nombre, const QVariant &valor);
 private:
     static QString clave(const QKeyEvent *e);
     static QString nombre(const QString &clave);
@@ -56,4 +59,7 @@ private:
     bool m_sinFlecha = false, m_conMouse = false, m_hayPunto = false;
     void ponerMouse(bool si) { if (si != m_conMouse) { m_conMouse = si; emit cambioMouse(); } }
     QQuickWindow *m_ventana = nullptr;
+    int m_despierta = 0;
+    unsigned m_permiso = 0; // Linux: el que dio el protector de pantalla
+    class QTimer *m_toque = nullptr;
 };

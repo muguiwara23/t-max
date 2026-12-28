@@ -14,7 +14,7 @@ Row {
         Rectangle {
             id: carril
             anchors.verticalCenter: parent.verticalCenter; width: parent.width; height: 5; radius: 3; color: "#59FFFFFF"
-            Rectangle { height: parent.height; radius: 3; width: parent.width * (v.mudo ? 0 : v.nivel / 100); color: "#D7F36A" }
+            Rectangle { height: parent.height; radius: 3; width: parent.width * (v.mudo ? 0 : v.nivel / 100); color: tema.acento }
         }
         Rectangle { width: 14; height: 14; radius: 7; color: "#F4F5F7"; anchors.verticalCenter: parent.verticalCenter; x: (parent.width - 14) * (v.mudo ? 0 : v.nivel / 100) }
         MouseArea {

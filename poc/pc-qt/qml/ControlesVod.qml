@@ -24,6 +24,23 @@ Item {
         return r.concat([{ icono: "pistas", texto: "Audio", hace: "audio" }, { icono: "subtitles", texto: "Subtítulos", hace: "subtitulos" }, { icono: "speed", texto: "Velocidad " + vel + "×", hace: "velocidad" },
             { icono: "flotante", texto: "Ventana flotante", hace: "flotante" }, { icono: "info", texto: "Información", hace: "info" }, { icono: "close", texto: "Salir", hace: "salir" }]);
     }
+    // Saltar intro, resumen y créditos (se enciende en Ajustes → Películas y series)
+    property var partes: ({ modo: "off", partes: [] })
+    property var saltadas: []
+    readonly property var parte: { if (!peli || partes.modo === "off" || destino >= 0) return null; for (const s of partes.partes) if (pos >= s.start && pos < (s.end === null ? (dur > 0 ? dur : 1e9) : s.end) - 1) return s; return null; }
+    readonly property bool ofrece: !!parte && partes.modo === "button"
+    readonly property string queSalta: !parte ? "" : parte.kind === "intro" ? "Saltar intro" : parte.kind === "recap" ? "Saltar resumen" : siguiente ? "Siguiente episodio" : "Saltar créditos"
+    onParteChanged: if (parte && partes.modo === "auto" && saltadas.indexOf(parte.start) < 0 && video.estado === "viendo") saltarParte()
+    function saltarParte() {
+        const s = parte; if (!s) return;
+        saltadas = saltadas.concat([s.start]);
+        if (s.kind === "credits" && siguiente) return alSiguiente();
+        destino = s.end === null ? Math.max(0, dur - 2) : s.end; llegar.stop(); brincar.restart();
+        if (partes.modo === "auto") aviso(s.kind === "intro" ? "Intro saltada" : s.kind === "recap" ? "Resumen saltado" : "Créditos saltados");
+    }
+    property string enTrakt
+    function trakt(que, pct) { if (!peli || peli.tipo === "p" || peli.tipo === "g" || enTrakt === peli.clave + que) return; enTrakt = peli.clave + que; cerebro.pedir("trakt", [que, peli.direccion, pct === undefined ? (dur > 0 ? pos / dur * 100 : 0) : pct], () => {}, () => {}); }
+    Connections { target: c.video; enabled: c.peli !== null; function onEstadoChanged() { if (c.video.estado === "viendo") c.trakt("start"); else if (c.video.estado === "pausa") c.trakt("pause"); } }
     property int nivel: 100
     property bool mudo: false
     signal nuevoNivel(int n)
@@ -33,16 +50,17 @@ Item {
     signal aviso(string texto)
 
     function empezar(peli_, lista_, cual_) {
-        peli = peli_; lista = lista_; cual = cual_; pos = peli.desde || 0; dur = peli.dur || 0; destino = -1; vel = 1; sinSiguiente = false; fila = "botones"; boton = 2; visibles = true; esconder.restart();
+        peli = peli_; lista = lista_; cual = cual_; pos = peli.desde || 0; dur = peli.dur || 0; destino = -1; vel = 1; sinSiguiente = false; fila = "botones"; boton = 2; visibles = true; esconder.restart(); saltadas = []; partes = { modo: "off", partes: [] };
+        const k = peli.clave; cerebro.pedir("saltos", [peli.direccion], (x) => { if (c.peli && c.peli.clave === k) c.partes = x; }, () => {});
         video.verArchivo(peli.direccion, peli.desde || 0);
     }
     function guardar(fin) {
         if (!peli || (!fin && pos < 1)) return;
         if (peli.tipo === "p") return; // un programa pasado no lleva cuenta
-        cerebro.pedir("avance", [{ key: peli.clave, kind: peli.tipo === "e" ? "episode" : "movie", position: pos, duration: dur, ended: !!fin, parentKey: peli.serie || null, title: peli.titulo, subtitle: peli.sub || null, poster: peli.poster || null }]);
+        cerebro.pedir("avance", [{ key: peli.clave, kind: peli.tipo === "e" ? "episode" : "movie", position: pos, duration: dur, ended: !!fin, parentKey: peli.serie || null, title: peli.titulo, subtitle: peli.sub || null, poster: peli.poster || null }, peli.direccion]);
     }
-    function terminar() { guardar(false); video.parar(); peli = null; visibles = false; }
-    function alSiguiente() { const n = siguiente; if (!n) return; guardar(true); empezar(n, lista, cual + 1); }
+    function terminar() { guardar(false); trakt("stop"); video.parar(); peli = null; visibles = false; }
+    function alSiguiente() { const n = siguiente; if (!n) return; guardar(true); trakt("stop", 100); empezar(n, lista, cual + 1); }
     function mostrar() { visibles = true; esconder.restart(); }
     /** Varios toques seguidos se juntan en un solo salto. */
     function saltar(s) {
@@ -63,7 +81,7 @@ Item {
             if (++n % 10 === 0 && c.video.estado === "viendo") c.guardar(false);
         }
     }
-    Connections { target: c.video; enabled: c.peli !== null; function onTermino() { if (c.siguiente && !c.sinSiguiente) c.alSiguiente(); else { c.guardar(true); c.pos = 0; c.salir(); } } }
+    Connections { target: c.video; enabled: c.peli !== null; function onTermino() { if (c.siguiente && !c.sinSiguiente) c.alSiguiente(); else { c.guardar(true); c.trakt("stop", 100); c.pos = 0; c.salir(); } } }
 
     function tocar(h) {
         mostrar();
@@ -75,6 +93,7 @@ Item {
         else if (h === "salir") salir(); else pide(h);
     }
     function accion(a) {
+        if (ofrece && !visibles && a === "ok") return saltarParte();
         if (avisa && !visibles) { if (a === "ok") return alSiguiente(); if (a === "atras") { sinSiguiente = true; return; } }
         if (a === "pausa") return tocar("pausa");
         if (a === "canalmas") return siguiente ? alSiguiente() : saltar(60); if (a === "canalmenos") return saltar(-60);
@@ -102,8 +121,8 @@ Item {
             id: barra
             readonly property double punto: c.dur > 0 ? Math.max(0, Math.min(1, (c.destino >= 0 ? c.destino : c.pos) / c.dur)) : 0
             x: 48; y: 154; width: parent.width - 96; height: c.fila === "barra" || rb.containsMouse ? 8 : 5; radius: 4; color: "#59FFFFFF"
-            Rectangle { height: parent.height; radius: 4; color: "#D7F36A"; width: parent.width * barra.punto }
-            Rectangle { width: 18; height: 18; radius: 9; color: "#D7F36A"; anchors.verticalCenter: parent.verticalCenter; x: parent.width * barra.punto - 9; visible: c.fila === "barra" || c.destino >= 0 || rb.containsMouse }
+            Rectangle { height: parent.height; radius: 4; color: tema.acento; width: parent.width * barra.punto }
+            Rectangle { width: 18; height: 18; radius: 9; color: tema.acento; anchors.verticalCenter: parent.verticalCenter; x: parent.width * barra.punto - 9; visible: c.fila === "barra" || c.destino >= 0 || rb.containsMouse }
             Rectangle { visible: rb.containsMouse && c.dur > 0; x: Math.max(0, Math.min(parent.width - width, rb.mouseX - 12 - width / 2)); y: -44; width: aqui.implicitWidth + 20; height: 28; radius: 9; color: "#F2252930"; Letra { id: aqui; anchors.centerIn: parent; font.pixelSize: 13; text: V.Vod.clock(Math.max(0, Math.min(1, (rb.mouseX - 12) / barra.width)) * c.dur) } }
             MouseArea { id: rb; anchors { fill: parent; margins: -12 } hoverEnabled: true; cursorShape: Qt.PointingHandCursor; function va(x) { if (c.dur > 0) { c.destino = Math.max(0, Math.min(c.dur - 3, (x - 12) / barra.width * c.dur)); c.mostrar(); } } onPressed: (e) => va(e.x); onPositionChanged: (e) => { if (pressed) va(e.x); } onReleased: { llegar.stop(); brincar.restart(); } }
         }
@@ -127,12 +146,19 @@ Item {
         Volumen { visible: control.conMouse && parent.width > 1250; anchors { right: parent.right; rightMargin: 48; bottom: parent.bottom; bottomMargin: 60 } nivel: c.nivel; mudo: c.mudo; onPoner: (n) => c.nuevoNivel(n); onCallar: c.callar() }
         Letra { anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 18 } font.pixelSize: 14; color: "#A4AAB4"; text: c.fila === "barra" ? "← → para moverte 10 segundos · déjalo apretado para ir más rápido" : (c.botones[c.boton] || { texto: "" }).texto }
     }
+    Boton {
+        visible: c.ofrece && !c.avisa
+        anchors { right: parent.right; rightMargin: 48 }
+        y: c.visibles ? parent.height - 370 : parent.height - 120
+        icono: "next"; texto: c.queSalta; marcado: true
+        onTocado: c.saltarParte()
+    }
     Rectangle {
         visible: c.avisa
         anchors { right: parent.right; rightMargin: 48 }
         y: c.visibles ? parent.height - 420 : parent.height - 140
         width: 400; height: 92; radius: 20; color: "#E6121418"
-        Letra { x: 22; y: 18; font.pixelSize: 14; color: "#D7F36A"; font.weight: Font.DemiBold; text: "Siguiente episodio en " + Math.max(0, Math.ceil(c.dur - c.pos)) + " s" }
+        Letra { x: 22; y: 18; font.pixelSize: 14; color: tema.acento; font.weight: Font.DemiBold; text: "Siguiente episodio en " + Math.max(0, Math.ceil(c.dur - c.pos)) + " s" }
         Letra { x: 22; y: 40; width: parent.width - 44; font.weight: Font.DemiBold; text: c.siguiente ? c.siguiente.sub : "" }
         Letra { x: 22; y: 64; font.pixelSize: 12; color: "#A4AAB4"; text: control.conMouse ? "Clic: verlo ya" : "OK: verlo ya · Atrás: no" }
         MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: c.alSiguiente() }

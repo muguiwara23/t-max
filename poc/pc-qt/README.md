@@ -22,6 +22,7 @@ clic pausa. La pantalla se acomoda sola a lo último que se usó: mouse, o tecla
 | D | Poner o quitar de Favoritos |
 | O | Opciones de lo marcado (canal, grupo, categoría o título). Con el mouse: clic derecho o «…» |
 | B | Buscar en canales, guía, películas y series |
+| R | Grabar el canal, o dejar de grabarlo |
 | P | Ventana flotante (se arrastra; doble clic u OK para regresar) |
 | I | Datos: resolución, cuadros perdidos, si decodifica la tarjeta de video |
 | M / Menú | Menú. En **Ajustes → Control remoto**: ver qué manda cada botón del control y asignarlo |
@@ -40,6 +41,11 @@ clic pausa. La pantalla se acomoda sola a lo último que se usó: mouse, o tecla
   emparejado con los canales sí es el compartido. Un archivo por lista.
 - Las direcciones de lo que se reproduce son claves `tmax:…`: la de verdad se pide en cada conexión (`MpvItem::pideEnlace`),
   porque las de los portales caducan. Antes de pedir otra se cuelga la anterior: muchos servidores dejan una sola a la vez.
+- `src/cajas.cpp` + `js/caja.js`: cada plugin corre encerrado en su propio motor (QuickJS-ng), en otro hilo, sin red ni
+  archivos, con tope de memoria y de tiempo. Lo administra el mismo `clients/ios/src/plugins/runtime.ts` de las otras apps.
+- `js/grabar.ts` + `src/grabador.cpp`: grabaciones en `.mkv`, sin volver a codificar. Cada una usa un mpv escondido; si el
+  proveedor deja una sola conexión, graba el mismo video que se está viendo (y cambiar de canal la termina).
+- `js/extras.ts`: recomendaciones, saltar intro, Trakt y aviso de versión, con las reglas compartidas.
 - `src/registro.cpp`: si la app se cierra sola, al volver a abrir lo avisa y deja `cierre-anterior.txt` con los últimos
   pasos. Sin direcciones ni contraseñas; no se manda a ningún lado.
 - `js/mapa.js`: un `Map`/`Set` rápido (el de Qt busca uno por uno) y las funciones que a ese motor le faltan.
@@ -51,8 +57,9 @@ clic pausa. La pantalla se acomoda sola a lo último que se usó: mouse, o tecla
   `TMAX_MPV="nombre=valor;…"` prueba ajustes.
 
 ## Límites conocidos
-- Todavía no: plugins, grabación, Trakt, carteles y listas de TMDB, saltar intro, temporizador para dormir.
-- Stalker: probado con un portal inventado; falta uno real. Muchos portales dejan ver un solo canal a la vez por MAC, así que
+- Las grabaciones programadas necesitan que T-Max esté abierta a esa hora.
+- Las filas de recomendaciones no salen en portales Stalker (no dan su catálogo completo).
+- Stalker: muchos portales dejan ver un solo canal a la vez por MAC, así que
   «4 canales» puede no servir ahí.
 - Las películas de una lista M3U no traen sinopsis ni reparto: se ve lo que trae la lista.
 - El avance no se comparte solo con iPad ni TV: se lleva y se trae con el respaldo.
