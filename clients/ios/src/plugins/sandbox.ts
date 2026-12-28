@@ -43,7 +43,7 @@ const RUNTIME = `(function () {
     register: function (p) { if (p && typeof p === 'object') plugin = p; },
     fetch: function (url, opts) {
       opts = opts || {};
-      return ask({ t: 'fetch', url: String(url), method: String(opts.method || 'GET').toUpperCase(), headers: opts.headers || {}, body: opts.body == null ? null : String(opts.body) })
+      return ask({ t: 'fetch', url: String(url), method: String(opts.method || 'GET').toUpperCase(), headers: opts.headers || {}, timeoutMs: opts.timeoutMs, body: opts.body == null ? null : String(opts.body) })
         .then(function (r) {
           return {
             ok: r.status >= 200 && r.status < 300, status: r.status, url: r.url, headers: r.headers || {},
@@ -78,9 +78,9 @@ const RUNTIME = `(function () {
       addName(name, name);
       return (asyncPart || '') + 'function ' + name + '(';
     });
-    body = body.replace(/^\\s*export\\s+const\\s+([A-Za-z_$][\\w$]*)\\s*=/gm, function (_, name) {
+    body = body.replace(/^\\s*export\\s+(const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*=/gm, function (_, kind, name) {
       addName(name, name);
-      return 'const ' + name + ' =';
+      return kind + ' ' + name + ' =';
     });
     body = body.replace(/^\\s*export\\s*\\{([\\w$,\\s]+)\\}[ \\t]*;?[ \\t]*$/gm, function (_, list) {
       list.split(',').map(function (n) { return n.trim(); }).filter(Boolean).forEach(function (n) {
@@ -178,7 +178,7 @@ const RUNTIME = `(function () {
         return { items: matches.slice(at, at + Math.min(500, Math.max(1, (opts.limit || 50) | 0))), total: matches.length };
       }
     });
-    var volatileStore = useCatalog || apiVersion === 7;
+    var volatileStore = useCatalog || env.server === true;
     var bucket = volatileStore ? Object.create(null) : store;
     var prefix = '@tmax:ttl:';
     function bytesOf(s) { return encodeURIComponent(s).replace(/%../g, '.').length; }
@@ -240,7 +240,12 @@ const RUNTIME = `(function () {
       html: Object.freeze({ select: selectHtml }),
       meta: Object.assign(function (query) { return service({ service: 'meta', query: query }); }, apiVersion >= 9 ? { byTitle: true } : {}),
       tmdb: function (path, params) { return service({ service: 'tmdb', path: path, params: params }); },
-      plugins: apiVersion >= 20 ? Object.freeze({ call: function (alias, method, arg) {
+      plugins: apiVersion >= 20 ? Object.freeze({
+        providers: apiVersion >= 31 ? function (alias) { return service({ service: 'providers', alias: alias }); } : undefined,
+        callAll: apiVersion >= 31 ? function (alias, method, arg, options) {
+          return service({ service: 'callAll', alias: alias, method: method, arg: arg, only: options && options.only });
+        } : undefined,
+        call: function (alias, method, arg) {
         return service({ service: 'call', alias: alias, method: method, arg: arg });
       } }) : undefined,
       catalog: useCatalog ? catalog : undefined,
@@ -252,7 +257,7 @@ const RUNTIME = `(function () {
           return ([4, 6, 8, 10].includes(i) ? '-' : '') + v.toString(16).padStart(2, '0');
         }).join('');
       } }),
-      sleep: function (ms) { return new Promise(function (done) { setTimeout(done, Math.min(3000, ms)); }); },
+      sleep: function (ms) { return new Promise(function (done) { setTimeout(done, Math.max(0, Math.min(10000, Number(ms) || 0))); }); },
       fetch: async function (url, opts) {
         if (opts && opts.body && typeof opts.body === 'object' && has(opts.body, 'json')) {
           opts = Object.assign({}, opts, { body: JSON.stringify(opts.body.json),
@@ -267,6 +272,9 @@ const RUNTIME = `(function () {
           }).join('&');
           opts = Object.assign({}, opts, { body: encoded,
             headers: Object.assign({}, opts.headers, { 'Content-Type': 'application/x-www-form-urlencoded' }) });
+        }
+        if (opts && opts.body && typeof opts.body === 'object' && typeof opts.body.text === 'string') {
+          opts = Object.assign({}, opts, { body: opts.body.text });
         }
         var r = await tmax.fetch(url, opts), text = await r.text();
         return Object.assign({}, r, { text: function () { return text; }, json: function () { return JSON.parse(text); } });

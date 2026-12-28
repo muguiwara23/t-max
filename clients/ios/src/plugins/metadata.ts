@@ -3,7 +3,7 @@ export function tmdbQuery(path: unknown, params: unknown = {}): string {
   if (typeof path !== 'string' || path.length > 256 ||
       !/^\/(discover|trending|search|movie|tv|find|genre|configuration|person|collection)(\/[a-zA-Z0-9_-]+)*$/.test(path) ||
       !params || typeof params !== 'object' || Array.isArray(params)) throw Error('invalid_request');
-  const entries = Object.entries(params);
+  const entries = Object.entries(params).sort(([a], [b]) => a.localeCompare(b));
   if (entries.length > 20) throw Error('invalid_request');
   return path + '?' + entries.map(([k, v]) => {
     if (!/^[a-zA-Z0-9_.]{1,64}$/.test(k) || /key|token|session|auth|callback/i.test(k) ||
@@ -75,5 +75,46 @@ export class MetadataQueue {
     });
     this.pending.set(key, result);
     return result;
+  }
+}
+
+// El usuario puede cambiar la llave sin reiniciar la caja. Las respuestas se
+// separan por revisión de la configuración, no por el valor de la credencial.
+export class MetadataCache {
+  private rows = new Map<string, { until: number; value: Row | null; size: number }>();
+  private size = 0;
+  private requests = new Map<string, Promise<Row | null>>();
+  private tokens = new Map<string, { at: number; left: number }>();
+
+  async read(key: string, kind: 'meta' | 'tmdb', playback: boolean, load: () => Promise<Row | null>, now = Date.now()) {
+    const old = this.rows.get(key);
+    if (old && old.until > now) return old.value;
+    const pending = this.requests.get(key);
+    if (pending) return pending;
+    const max = kind === 'meta' ? 30 : 40;
+    const period = kind === 'meta' ? 60000 : 10000;
+    const prior = this.tokens.get(kind);
+    const available = prior ? Math.min(max, prior.left + Math.max(0, now - prior.at) * max / period) : max;
+    // No dejar que la portada consuma las últimas dos consultas.
+    if (available < (playback ? 1 : 3)) throw Error('rate_limited');
+    this.tokens.set(kind, { at: now, left: available - 1 });
+    const task = Promise.resolve().then(load).then(value => {
+      const size = key.length + JSON.stringify(value).length;
+      if (size > 1024 * 1024) return value;
+      if (old) this.size -= old.size;
+      this.rows.delete(key);
+      const ttl = value == null ? 30000 : kind === 'meta' ? 1800000 : 600000;
+      this.rows.set(key, { value, size, until: now + ttl });
+      this.size += size;
+      while (this.rows.size > 128 || this.size > 2097152) {
+        const first = this.rows.keys().next().value;
+        if (first === undefined) break;
+        this.size -= this.rows.get(first)!.size;
+        this.rows.delete(first);
+      }
+      return value;
+    }).finally(() => this.requests.delete(key));
+    this.requests.set(key, task);
+    return task;
   }
 }

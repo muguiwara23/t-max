@@ -24,11 +24,11 @@ import {
 import { formProblem, DomainPermissions, type PermissionKind } from './permissions';
 import { pc } from '../platform/pc';
 import { hasPluginMetadataKey, pluginArt, pluginMetadata } from '../data/meta';
-import { lookup, MetadataQueue } from './metadata';
-import { checked, contract, destination, repoOf, RequestBudget } from './protocol';
+import { lookup, MetadataCache, MetadataQueue, tmdbQuery } from './metadata';
+import { authorDoor, providerInfo, checked, contract, destination, repoOf, RequestBudget } from './protocol';
 import { Alert, Platform } from 'react-native';
 import { logEvent } from '../data/diag';
-import { pluginOptions, listPlugins, pluginSession, getPlugin, getPluginCode, getPluginStore, onPluginCodeChanged, setPluginStore } from '../data/plugins';
+import { type PluginInfo, pluginOptions, listPlugins, pluginSession, getPlugin, getPluginCode, getPluginStore, onPluginCodeChanged, setPluginStore } from '../data/plugins';
 
 const CALL_TIMEOUT = 60000;
 const START_TIMEOUT = 20000;
@@ -52,7 +52,10 @@ interface Box {
   send: ((s: string) => void) | null;
   budget: RequestBudget;
   metadata: MetadataQueue;
+  cache: MetadataCache;
   serving: boolean;
+  waiting: number;
+  tail: Promise<void>;
   busy: number;
   started: Promise<void>;
   startOk: () => void;
@@ -109,7 +112,7 @@ function stop(id: string, why: string): void {
 function touch(b: Box): void {
   if (b.idle) clearTimeout(b.idle);
   b.idle = setTimeout(() => {
-    if (b.calls.size === 0) stop(b.id, 'Sin uso.');
+    if (b.calls.size === 0 && !b.waiting && !b.serving) stop(b.id, 'Sin uso.');
     else touch(b);
   }, IDLE_STOP);
 }
@@ -131,7 +134,7 @@ async function boxFor(id: string): Promise<Box> {
     started.catch(() => {});
     const session = info.manifest.kinoAccess === 'server' ? pluginSession(id) : undefined;
     if (info.manifest.kinoAccess === 'server' && !session) throw new PluginError('Abre Ajustes → Plugins e inicia sesión en tu servidor.');
-    b = { id, session, budget: new RequestBudget(), metadata: new MetadataQueue(), serving: false, busy: 0, grants: new DomainPermissions(), key: `${id}#${++seq}`, manifest: info.manifest, send: null, started, startOk: ok, startFail: fail, calls: new Map(), idle: null, logs: 0 };
+    b = { id, session, budget: new RequestBudget(), metadata: new MetadataQueue(), cache: new MetadataCache(), serving: false, waiting: 0, tail: Promise.resolve(), busy: 0, grants: new DomainPermissions(), key: `${id}#${++seq}`, manifest: info.manifest, send: null, started, startOk: ok, startFail: fail, calls: new Map(), idle: null, logs: 0 };
     const box = b;
     const t = setTimeout(() => box.startFail(new PluginError('El plugin tardó demasiado en arrancar.')), START_TIMEOUT);
     started.then(() => clearTimeout(t), () => clearTimeout(t));
@@ -161,7 +164,7 @@ export function handleBoxMessage(key: string, data: string, send: (s: string) =>
       void (async () => {
         const [code, info, store] = await Promise.all([getPluginCode(b.id), getPlugin(b.id), getPluginStore(b.id)]);
         if (boxes.get(b.id) !== b || !code || !info?.enabled) return b.startFail(new PluginError('Ese plugin ya no está instalado.'));
-        send(JSON.stringify({ t: 'load', code, engine: info.manifest.engine, catalog: info.manifest.kinoCatalog, apiVersion: b.manifest.kinoVersion ?? b.manifest.apiVersion, device: Platform.isTV ? 'tv' : 'phone', large: b.manifest.kinoLarge, provider: !!b.manifest.kinoProtocol?.provides, settings: b.session ? { server: b.session.server, user: b.session.user } : pluginOptions(info), store: b.session ? {} : store }));
+        send(JSON.stringify({ t: 'load', code, engine: info.manifest.engine, catalog: info.manifest.kinoCatalog, apiVersion: b.manifest.kinoVersion ?? b.manifest.apiVersion, device: Platform.isTV ? 'tv' : 'phone', large: b.manifest.kinoLarge, server: !!b.session, provider: !!b.manifest.kinoProtocol?.provides, settings: b.session ? { server: b.session.server, user: b.session.user } : pluginOptions(info), store: b.session ? {} : store }));
       })().catch((e: unknown) => b.startFail(new PluginError(String(e))));
       break;
     case 'loaded':
@@ -190,17 +193,21 @@ export function handleBoxMessage(key: string, data: string, send: (s: string) =>
     case 'fetch': {
       // Solo asociar un fallo si hay una única operación candidata en esta caja.
       const pending = b.calls.size === 1 ? [...b.calls.values()][0] : undefined;
+      const startedAt = Date.now();
       const reply = (r: Record<string, unknown>) => {
         if (boxes.get(b.id) !== b) return;
-        if (b.manifest.engine === 'kino' && (!r.ok || Number(r.status) >= 400)) {
+        if (b.manifest.engine === 'kino' && (!r.ok || Number(r.status) >= 400) && r.code !== 'not_declared') {
           const step = pending?.stage ?? 'consulta';
           const op = m.t === 'fetch' ? (m.method === 'POST' ? 'POST' : m.method === 'GET' ? 'GET' : 'otro método')
-            : m.service === 'call' ? 'proveedor' : 'metadatos';
+            : m.service === 'meta' || m.service === 'tmdb' ? 'metadatos' : 'proveedor';
           const reason = r.ok ? 'HTTP ' + Number(r.status) : String(r.error ?? 'Error');
           log(b, step + ' · ' + (reason.startsWith(op + ' ') ? reason : op + ' · ' + reason));
         }
-        if (pending && b.manifest.engine === 'kino' && !r.ok && typeof r.error === 'string') {
-          const source = m.t === 'fetch' ? 'Red' : m.service === 'call' ? 'Proveedor' : 'TMDB';
+        if (pending && b.manifest.engine === 'kino' && r.ok && m.t === 'fetch' && Date.now() - startedAt >= 3000) {
+          log(b, pending.stage + ' · Consulta lenta (incluye permisos) · ' + (Date.now() - startedAt) + ' ms');
+        }
+        if (pending && b.manifest.engine === 'kino' && !r.ok && r.code !== 'not_declared' && typeof r.error === 'string') {
+          const source = m.t === 'fetch' ? 'Red' : m.service === 'meta' || m.service === 'tmdb' ? 'TMDB' : 'Proveedor';
           pending.hints ??= new Set();
           if (pending.hints.size < 3) pending.hints.add(source + ' · ' + r.error);
         }
@@ -243,7 +250,9 @@ export function onPermissionsChanged(update: () => void): () => void {
 }
 export function pluginPermissions(id: string) { return boxes.get(id)?.grants.list() ?? []; }
 export function forgetPermission(id: string, key: string) {
-  boxes.get(id)?.grants.forget(key);
+  const box = boxes.get(id);
+  box?.grants.forget(key);
+  if (box && key.startsWith('metadatos:')) box.cache = new MetadataCache();
   notifyPermissions();
 }
 
@@ -268,6 +277,48 @@ async function askDomain(b: Box, host: string, kind: PermissionKind): Promise<bo
   return allowed && boxes.get(b.id) === b;
 }
 
+function origin(p: PluginInfo, b: Box) {
+  const m = p.manifest;
+  if (p.id === b.id || m.engine !== 'kino' || m.kinoAccess) return null;
+  const repo = repoOf(m.manifestUrl);
+  return repo && repo === repoOf(m.entryUrl) ? repo : null;
+}
+
+async function invokeProvider(b: Box, target: PluginInfo, d: { repo: string; door: string; method: string },
+  input: unknown, live: () => boolean, group: boolean) {
+  const protocol = target.manifest.kinoProtocol;
+  if (!protocol || protocol.adult !== b.manifest.kinoProtocol?.adult) throw Error('provider_missing');
+  if (!b.budget.take(d.repo + ':' + d.door, 30, 10000)) throw Error('rate_limited');
+  const spec = contract(protocol.provides, d.door, d.method);
+  const arg = checked(input === undefined ? {} : input, spec.input, spec.types, true);
+  const label = d.repo + ' · ' + d.door + '.' + d.method + ' · ' + target.manifest.version;
+  if (!live() || (!group && !await askDomain(b, label, 'comunicación')) || !live()) throw Error('denied');
+  const provider = await boxFor(target.id);
+  if (provider.waiting >= 8 || b.serving || !live()) throw Error('provider_busy');
+  const deadline = Date.now() + 10000;
+  const previous = provider.tail;
+  let release!: () => void;
+  provider.tail = new Promise<void>(resolve => { release = resolve; });
+  provider.waiting++;
+  try {
+    await previous;
+    if (boxes.get(provider.id) !== provider || !live() || b.serving ||
+        provider.manifest.version !== target.manifest.version || provider.manifest.entryUrl !== target.manifest.entryUrl ||
+        JSON.stringify(provider.manifest.kinoProtocol) !== JSON.stringify(target.manifest.kinoProtocol)) throw Error('provider_missing');
+    if (Date.now() >= deadline) throw Error('timeout');
+    provider.serving = true;
+    let result: unknown;
+    try {
+      result = (await call(target.id, spec.fn, [arg], provider, live, deadline)).value;
+    } catch { throw Error(Date.now() >= deadline ? 'timeout' : 'provider_failed'); }
+    return checked(result, spec.output, spec.types, false);
+  } finally {
+    provider.serving = false;
+    provider.waiting--;
+    release();
+  }
+}
+
 async function service(b: Box, m: Record<string, unknown>) {
   const base = { t: 'fetched', id: m.id };
   const active = [...b.calls.keys()];
@@ -279,47 +330,61 @@ async function service(b: Box, m: Record<string, unknown>) {
     if (m.service === 'call' && api >= 20) {
       if (b.serving) throw Error('provider_busy');
       const d = destination(b.manifest.kinoProtocol?.consumes, m.alias, m.method);
-      if (!b.budget.take(d.repo + ':' + d.door, 30, 10000)) throw Error('rate_limited');
-      const candidates = (await listPlugins()).filter(p => p.id !== b.id &&
-        p.manifest.engine === 'kino' && !p.manifest.kinoAccess &&
-        repoOf(p.manifest.manifestUrl) === d.repo && repoOf(p.manifest.entryUrl) === d.repo);
+      const candidates = (await listPlugins()).filter(p => origin(p, b) === d.repo);
       const matches = candidates.filter(p => p.enabled);
       if (!candidates.length) throw Error('provider_absent');
       if (!matches.length) throw Error('provider_disabled');
       if (matches.length > 1) throw Error('provider_ambiguous');
-      const target = matches[0];
-      if (!target || !target.manifest.kinoProtocol ||
-          target.manifest.kinoProtocol.adult !== b.manifest.kinoProtocol?.adult) throw Error('provider_missing');
-      const spec = contract(target.manifest.kinoProtocol.provides, d.door, d.method);
-      const arg = checked(m.arg === undefined ? {} : m.arg, spec.input, spec.types, true);
-      const label = d.repo + ' · ' + d.door + '.' + d.method + ' · ' + target.manifest.version;
-      if (!live() || !await askDomain(b, label, 'comunicación') || !live()) throw Error('denied');
-      const provider = await boxFor(target.id);
-      if (provider.serving || b.serving || !live() || JSON.stringify(provider.manifest) !== JSON.stringify(target.manifest)) throw Error('provider_busy');
-      provider.serving = true;
-      let result: unknown;
-      try {
-        result = (await call(target.id, spec.fn, [arg], provider, live)).value;
-      } catch { throw Error('provider_failed'); }
-      finally { provider.serving = false; }
-      value = checked(result, spec.output, spec.types, false);
+      value = await invokeProvider(b, matches[0]!, d, m.arg, live, false);
+    } else if ((m.service === 'providers' || m.service === 'callAll') && api >= 31) {
+      if (b.serving) throw Error('provider_busy');
+      const all = m.service === 'callAll';
+      if (all && typeof m.method !== 'string') throw Error('bad_input');
+      const d = authorDoor(b.manifest.kinoProtocol?.consumes, m.alias, all ? m.method : undefined);
+      const only = m.only;
+      if (only !== undefined && (!Array.isArray(only) || only.length > 32 || only.some(x => typeof x !== 'string'))) throw Error('bad_input');
+      if (!b.budget.take('authors', 30, 10000)) throw Error('rate_limited');
+      if (!await askDomain(b, 'Autor ' + d.author + ' · ' + d.door + ' · plugins actuales y futuros', 'comunicación') || !live()) throw Error('denied');
+      const targets = (await listPlugins()).flatMap(p => {
+        const repo = origin(p, b);
+        if (!p.enabled || !repo?.startsWith(d.author + '/') || (Array.isArray(only) && !only.includes(repo)) ||
+            p.manifest.kinoProtocol?.adult !== b.manifest.kinoProtocol?.adult ||
+            !providerInfo(p.manifest.kinoProtocol?.provides, d.door, d.calls)) return [];
+        return [{ repo, id: p.id.slice(5), name: p.manifest.name, version: p.manifest.version, target: p }];
+      }).sort((x, y) => x.name.localeCompare(y.name)).slice(0, 32);
+      value = all ? await Promise.all(targets.map(async ({ repo, id, name, target }) => {
+        try {
+          const result = await invokeProvider(b, target, { repo, door: d.door, method: String(m.method) }, m.arg, live, true);
+          return { repo, id, name, ok: true, value: result };
+        } catch (e) {
+          const code = e instanceof Error && /^(provider_missing|bad_input|bad_output|timeout|rate_limited)$/.test(e.message) ? e.message : 'provider_failed';
+          return { repo, id, name, ok: false, code };
+        }
+      })) : targets.map(({ repo, id, name, version }) => ({ repo, id, name, version }));
     } else if (m.service === 'meta' || m.service === 'tmdb') {
-      const key = JSON.stringify([active, m.service, m.query, m.path, m.params]);
-      if (key.length > 16384) throw Error('invalid_request');
-      value = await b.metadata.run(key, async () => {
+      const playback = active.some(n => b.calls.get(n)?.stage === 'resolve');
+      const query = m.query as { ids?: unknown; type?: unknown } | undefined;
+      const key = m.service === 'tmdb' ? tmdbQuery(m.path, m.params) : JSON.stringify(query);
+      if (!key || key.length > 16384) throw Error('invalid_request');
+      const kind = m.service;
+      value = await b.metadata.run(JSON.stringify([active, kind, key]), async () => {
         if (!live() || !await askDomain(b, 'TMDB', 'metadatos') || !live()) throw Error('denied');
-        if (!await hasPluginMetadataKey()) throw Error('no_tmdb_key');
-        if (!b.budget.take('metadata', 30, 60000)) throw Error('rate_limited');
-        const get = (path: string, params?: unknown) => {
-          if (!live() || !b.budget.take('tmdb', 20, 10000)) throw Error('rate_limited');
-          return pluginMetadata(path, params);
+        if (!await hasPluginMetadataKey()) {
+          b.cache = new MetadataCache();
+          throw Error('no_tmdb_key');
+        }
+        const cache = b.cache;
+        const get = async (path: string, params?: unknown) => {
+          if (!live()) throw Error('denied');
+          const result = await cache.read(tmdbQuery(path, params), 'tmdb', playback, () => pluginMetadata(path, params));
+          if (!result) throw Error('not_found');
+          return result;
         };
-        if (m.service === 'tmdb') return get(String(m.path), m.params);
-        else {
-          const query = m.query as { ids?: unknown; type?: unknown } | undefined;
+        if (kind === 'tmdb') return get(String(m.path), m.params);
+        return cache.read('meta:' + key, 'meta', playback, async () => {
           const row = await lookup(api >= 9 ? query : { ids: query?.ids, type: query?.type }, get);
           return row && { ...row, poster: pluginArt(row.poster), backdrop: pluginArt(row.backdrop) };
-        }
+        });
       });
     } else throw Error('not_declared');
     return { ...base, ok: true, value };
@@ -328,6 +393,7 @@ async function service(b: Box, m: Record<string, unknown>) {
       denied: 'Permiso denegado.', no_tmdb_key: 'Configura la llave de TMDB en Ajustes y pulsa Probar y guardar.',
       invalid_request: 'Consulta inválida.', rate_limited: 'Demasiadas consultas.', not_found: 'Sin resultados.',
       not_declared: 'Función no declarada.', provider_missing: 'Falta un proveedor compatible y activo.',
+      timeout: 'El proveedor tardó demasiado.',
       provider_absent: 'No se encontró el proveedor del repositorio declarado.',
       provider_disabled: 'El proveedor está desactivado en Ajustes → Plugins.',
       provider_ambiguous: 'Hay varios proveedores activos para este repositorio.',
@@ -336,7 +402,8 @@ async function service(b: Box, m: Record<string, unknown>) {
       invalid_key: 'Revisa la clave configurada en Ajustes.', unavailable: 'Servicio no disponible.',
     };
     const code = e instanceof Error && Object.prototype.hasOwnProperty.call(errors, e.message) ? e.message : 'unavailable';
-    return { ...base, ok: false, code, error: errors[code] };
+    const publicCode = ['provider_absent', 'provider_disabled', 'provider_ambiguous'].includes(code) ? 'provider_missing' : code;
+    return { ...base, ok: false, code: publicCode, error: errors[code] };
   }
 }
 
@@ -388,7 +455,9 @@ async function doFetch(b: Box, m: Record<string, unknown>): Promise<Record<strin
     }
   }
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT);
+  const timeoutMs = gated && typeof m.timeoutMs === 'number' && Number.isFinite(m.timeoutMs) && m.timeoutMs > 0
+    ? Math.max(500, Math.min(FETCH_TIMEOUT, Math.ceil(m.timeoutMs))) : FETCH_TIMEOUT;
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     let payload = method === 'POST' && typeof m.body === 'string' ? m.body : undefined;
     // La contraseña solo sale hacia la ruta de autenticación del origen elegido.
@@ -398,8 +467,8 @@ async function doFetch(b: Box, m: Record<string, unknown>): Promise<Record<strin
       headers['Content-Type'] = 'application/json';
     }
     if (external && desktop) {
-      const r = await desktop.pluginRequest(url, post ? String(m.body) : null);
-      return { t: 'fetched', id, ok: true, status: r.status, body: r.body, url, headers: {} };
+      const r = await desktop.pluginRequest(url, post ? String(m.body) : null, timeoutMs);
+      return { t: 'fetched', id, ok: true, status: r.status, body: r.body, url: r.url || url, headers: {} };
     }
     const res = await fetch(url, { method, headers, body: payload, signal: ctrl.signal,
       ...(external || b.session ? { credentials: 'omit' as const, redirect: 'error' as const } : {}) });
@@ -441,7 +510,7 @@ async function doFetch(b: Box, m: Record<string, unknown>): Promise<Record<strin
 
 // ---- pedirle algo al plugin ----
 
-async function call(id: string, method: string, args: unknown[], expected?: Box, live?: () => boolean): Promise<{ value: unknown; manifest: PluginManifest; box: Box }> {
+async function call(id: string, method: string, args: unknown[], expected?: Box, live?: () => boolean, deadline?: number): Promise<{ value: unknown; manifest: PluginManifest; box: Box }> {
   const b = expected ?? await boxFor(id);
   try {
     await b.started;
@@ -450,13 +519,14 @@ async function call(id: string, method: string, args: unknown[], expected?: Box,
     if (boxes.get(id) === b) stop(id, 'No arrancó.');
     throw e;
   }
+  if (deadline && Date.now() >= deadline) throw Error('timeout');
   if (!b.send || boxes.get(id) !== b || (live && !live())) throw new PluginError('La caja del plugin no está lista.');
   const n = ++seq;
   const value = await new Promise<unknown>((res, rej) => {
     const timer = setTimeout(() => {
       b.calls.delete(n);
       rej(new PluginError('El plugin tardó demasiado en contestar.'));
-    }, expected ? 10000 : CALL_TIMEOUT);
+    }, deadline ? Math.max(1, deadline - Date.now()) : CALL_TIMEOUT);
     b.calls.set(n, { res, rej, timer, stage: ['home', 'browse', 'search', 'resolve', 'details', 'episodes'].includes(method) ? method : 'servicio' });
     b.send!(JSON.stringify({ t: 'call', id: n, method, args }));
   }).catch((err: unknown) => {

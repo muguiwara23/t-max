@@ -1,4 +1,4 @@
-// Solo para consultas de plugins con permiso temporal. Sin cookies, proxy ni redirecciones.
+// Solo para consultas de plugins con permiso temporal. Sin cookies ni proxy. Solo GET puede seguir hasta tres saltos del mismo origen.
 use std::net::{IpAddr, ToSocketAddrs};
 use tauri_plugin_http::reqwest;
 
@@ -20,7 +20,7 @@ fn public(ip: IpAddr) -> bool {
 }
 
 #[tauri::command]
-pub async fn plugin_request(url: String, form: Option<String>) -> Result<serde_json::Value, String> {
+pub async fn plugin_request(url: String, form: Option<String>, timeout_ms: u64) -> Result<serde_json::Value, String> {
     let denied = "Consulta de plugin bloqueada";
     let failed = "No se pudo consultar el sitio";
     let parsed = reqwest::Url::parse(&url).map_err(|_| denied)?;
@@ -37,11 +37,25 @@ pub async fn plugin_request(url: String, form: Option<String>) -> Result<serde_j
         return Err(denied.into());
     }
     // Conservar el nombre para TLS, fijar las IP ya revisadas para la conexión.
+    let origin = parsed.origin();
+    let redirects = if form.is_some() {
+        reqwest::redirect::Policy::none()
+    } else {
+        reqwest::redirect::Policy::custom(move |attempt| {
+            let next = attempt.url();
+            if attempt.previous().len() <= 3 && next.origin() == origin
+                && next.username().is_empty() && next.password().is_none() {
+                attempt.follow()
+            } else {
+                attempt.stop()
+            }
+        })
+    };
     let client = reqwest::Client::builder()
         .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
+        .redirect(redirects)
         .resolve_to_addrs(&host, &addresses)
-        .timeout(std::time::Duration::from_secs(30))
+        .timeout(std::time::Duration::from_millis(timeout_ms.clamp(500, 30000)))
         .build().map_err(|_| failed)?;
     let request = match form {
         Some(body) => {
@@ -70,7 +84,7 @@ pub async fn plugin_request(url: String, form: Option<String>) -> Result<serde_j
         }
         bytes.extend_from_slice(&chunk);
     }
-    Ok(serde_json::json!({ "status": status.as_u16(), "body": String::from_utf8_lossy(&bytes) }))
+    Ok(serde_json::json!({ "url": response.url().as_str(), "status": status.as_u16(), "body": String::from_utf8_lossy(&bytes) }))
 }
 
 #[cfg(test)]

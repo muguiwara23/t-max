@@ -90,7 +90,7 @@ export default function PluginsScreen({ progressVersion, onPlay }: { progressVer
 
   useEffect(() => {
     const load = () => void listPlugins().then((l) => {
-      const on = l.filter((p) => p.enabled);
+      const on = l.filter((p) => p.enabled && !p.manifest.kinoAuxiliary);
       setPlugins(on);
       setPid((cur) => (cur && on.some((p) => p.id === cur) ? cur : on[0]?.id ?? null));
     }).catch(() => {});
@@ -157,7 +157,7 @@ export default function PluginsScreen({ progressVersion, onPlay }: { progressVer
   if (!plugin) {
     return (
       <View style={styles.empty}>
-        <T color={colors.textSecondary}>No hay plugins activos. Agrégalos o enciéndelos en Ajustes → Plugins.</T>
+        <T color={colors.textSecondary}>No hay pestañas de contenido activas. Revísalas en Ajustes → Plugins.</T>
       </View>
     );
   }

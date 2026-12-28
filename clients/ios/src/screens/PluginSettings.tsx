@@ -5,12 +5,14 @@ import { useEffect, useState } from 'react';
 import { Alert, Image, Keyboard, StyleSheet, TextInput, View } from 'react-native';
 
 import { IS_PRO } from '../edition';
-import { installPlugin, listPlugins, movePlugin, onPluginsChanged, previewPlugin, removePlugin, setPluginEnabled, setPluginSettings, updatePlugins, type PluginInfo } from '../data/plugins';
+import { installPlugin, listPlugins, movePlugin, onPluginsChanged, previewPlugin, removePlugin, setPluginEnabled, setPluginTab, setPluginSettings, updatePlugins, type PluginInfo } from '../data/plugins';
 import { forgetPermission, onPermissionsChanged, pluginErrorText, pluginPermissions } from '../plugins/runtime';
 import { colors, font, radius } from '../theme';
 import { Button, Switch, T } from '../ui/kit';
 import Pressable from '../ui/Press';
 import Icon from '../ui/Icon';
+import KinoExplorer from './KinoExplorer';
+import { declaredRepos, repoOf } from '../plugins/protocol';
 import { useIsPhone } from '../ui/layout';
 
 function PluginAccess({ manifest: m, installed = false }: { manifest: PluginManifest; installed?: boolean }) {
@@ -59,6 +61,7 @@ function PluginAccess({ manifest: m, installed = false }: { manifest: PluginMani
 
 export default function PluginSettings() {
   const phone = useIsPhone();
+  const [explore, setExplore] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [list, setList] = useState<PluginInfo[]>([]);
   const [url, setUrl] = useState('');
@@ -75,7 +78,6 @@ export default function PluginSettings() {
   const check = async () => {
     Keyboard.dismiss();
     setMsg(null);
-    setPreview(null);
     setPreview(null);
     setBusy('check');
     try {
@@ -121,13 +123,18 @@ export default function PluginSettings() {
     }
   };
 
+  if (explore && !IS_PRO) return <KinoExplorer list={list} close={() => setExplore(false)} remove={remove}
+    access={manifest => <PluginAccess key={manifest.manifestUrl} manifest={manifest} />} />;
   return (
     <>
-      <T kind="title" weight="bold">Plugins</T>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+        <T kind="title" weight="bold">Plugins</T>
+        {!IS_PRO && <Button variant="primary" label="Explorar Kino" disabled={!!busy} onPress={() => { setMsg(null); setExplore(true); }} />}
+      </View>
       <T color={colors.textSecondary}>
         {IS_PRO
           ? 'Estos plugins vienen integrados en esta app.'
-          : 'Un plugin agrega contenido en su propia pestaña "Plugins". Pega la dirección de su manifiesto (termina en .json).'}
+          : 'Explora el índice de Kino o pega aquí la dirección de un manifiesto individual.'}
       </T>
 
       {!IS_PRO && (
@@ -157,7 +164,7 @@ export default function PluginSettings() {
       {msg && <T color={msg.bad ? colors.danger : colors.textSecondary}>{msg.text}</T>}
 
       {list.length === 0 && !IS_PRO ? <T color={colors.textTertiary}>Todavía no hay plugins.</T> : null}
-      {list.map((p, i) => <PluginCard key={p.id} p={p} open={expanded === p.id}
+      {list.map((p, i) => <PluginCard key={p.id + String(p.updated)} p={p} list={list} open={expanded === p.id}
         toggle={() => setExpanded((id) => id === p.id ? null : p.id)} first={i === 0} last={i === list.length - 1} onRemove={() => remove(p)} />)}
 
       {list.length > 0 && !IS_PRO && (
@@ -168,7 +175,7 @@ export default function PluginSettings() {
   );
 }
 
-function PluginCard({ p, first, last, onRemove, open, toggle }: { open: boolean; toggle: () => void; p: PluginInfo; first: boolean; last: boolean; onRemove: () => void }) {
+function PluginCard({ p, list, first, last, onRemove, open, toggle }: { list: PluginInfo[]; open: boolean; toggle: () => void; p: PluginInfo; first: boolean; last: boolean; onRemove: () => void }) {
   const [vals, setVals] = useState<Record<string, string>>(p.settings);
   const [saved, setSaved] = useState(false);
   const locked = IS_PRO || p.pro;
@@ -191,6 +198,13 @@ function PluginCard({ p, first, last, onRemove, open, toggle }: { open: boolean;
         <View style={{ gap: 8 }}>
           <T kind="caption" color={colors.textSecondary}>Versión {m.version}{m.author ? ` · ${m.author}` : ''}</T>
           {m.description ? <T kind="caption" color={colors.textSecondary}>{m.description}</T> : null}
+          {m.engine === 'kino' && !locked && <Switch label="Mostrar pestaña de contenido" value={!m.kinoAuxiliary}
+            onChange={v => void setPluginTab(p.id, v).catch(e => Alert.alert('Plugins', pluginErrorText(e)))} />}
+          {m.kinoAuxiliary && <T kind="caption">Auxiliar activo bajo demanda cuando está encendido.</T>}
+          {declaredRepos(m.kinoProtocol?.consumes).map(repo => {
+            const target = list.find(x => repoOf(x.manifest.manifestUrl) === repo);
+            return <T key={repo} kind="caption">{repo} · {target ? target.enabled ? 'Activo' : 'Desactivado' : 'Sin instalar'}</T>;
+          })}
           <PluginAccess manifest={m} installed />
           {!locked && <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
             {!first && <Button compact label="Subir" onPress={() => void movePlugin(p.id, -1)} />}

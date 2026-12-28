@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { checked, contract, destination, repoOf, RequestBudget } from '../src/plugins/protocol.ts';
-import { lookup, tmdbQuery, MetadataQueue } from '../src/plugins/metadata.ts';
+import { authorDoor, declaredRepos, providerInfo, checked, contract, destination, repoOf, RequestBudget } from '../src/plugins/protocol.ts';
+import { lookup, tmdbQuery, MetadataQueue, MetadataCache } from '../src/plugins/metadata.ts';
 
 test('Una llamada requiere alias, puerta, método y tipos compatibles', () => {
   const consumes = { cine: { repo: 'demo/test', door: 'movies', calls: ['one'] } };
@@ -55,4 +55,43 @@ test('Metadatos agrupa consultas simultáneas, limita la concurrencia y libera e
   assert.deepEqual(results.slice(0, 16), results.slice(16));
   await assert.rejects(queue.run('0', async () => { throw Error('sin llave'); }));
   assert.equal(await queue.run('0', async () => 'ok'), 'ok');
+});
+
+test('La portada puede consultar 21 filas y deja margen al reproducir', async () => {
+  const cache = new MetadataCache();
+  const load = async () => ({ title: 'Demo' });
+  for (let i = 0; i < 38; i++) await cache.read('/tv/' + i, 'tmdb', false, load, 0);
+  await assert.rejects(cache.read('más', 'tmdb', false, load, 0), /rate_limited/);
+  await cache.read('meta:42', 'meta', true, load, 0);
+  await cache.read('/tv/42', 'tmdb', true, load, 0);
+  await cache.read('/tv/43', 'tmdb', true, load, 0);
+  await assert.rejects(cache.read('/tv/44', 'tmdb', true, load, 0));
+  await cache.read('/tv/44', 'tmdb', true, load, 250);
+});
+
+test('Caché por caja, sin fallos guardados y con caducidad', async () => {
+  const cache = new MetadataCache();
+  let calls = 0;
+  const load = async () => ({ n: ++calls });
+  assert.equal(tmdbQuery('/tv/1', { b: 2, a: 1 }), tmdbQuery('/tv/1', { a: 1, b: 2 }));
+  await assert.rejects(cache.read('x', 'tmdb', false, async () => { throw Error('fallo'); }, 0));
+  await Promise.all([1, 2].map(() => cache.read('x', 'tmdb', false, load, 0)));
+  await cache.read('x', 'tmdb', false, load, 599999);
+  assert.equal(calls, 1);
+  await cache.read('x', 'tmdb', false, load, 600000);
+  await new MetadataCache().read('x', 'tmdb', false, load, 600000);
+  assert.equal(calls, 3);
+});
+
+test('Una puerta por autor no amplía permisos ni sustituye una llamada individual', () => {
+  const group = { author: 'Demo', door: 'movies', calls: ['search'] };
+  const spec = { mine: group, aux: { repo: 'Demo/test' } };
+  assert.equal(authorDoor(spec, 'mine', 'search').author, 'demo');
+  assert.throws(() => authorDoor(spec, 'mine', 'details'));
+  assert.throws(() => authorDoor({ mine: { ...group, repo: 'demo/test' } }, 'mine'));
+  assert.throws(() => destination(spec, 'mine', 'search'));
+  assert.deepEqual(declaredRepos(spec), ['demo/test']);
+  const provides = { movies: { calls: { search: { out: 'string' } } } };
+  assert.ok(providerInfo(provides, 'movies', ['search']));
+  assert.ok(!providerInfo(provides, 'movies', ['search', 'details']));
 });

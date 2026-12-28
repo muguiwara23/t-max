@@ -33,6 +33,8 @@ export interface PluginManifest {
   kinoCatalog?: boolean;
   kinoVersion?: number;
   kinoLarge?: boolean;
+  kinoAuxiliary?: boolean;
+  kinoTabExplicit?: boolean;
   kinoProtocol?: { provides?: unknown; consumes?: unknown; adult: boolean };
   /** Las solicitudes abiertas requieren confirmación local, nunca se convierten en comodines. */
   kinoNetwork?: { fetch: boolean; stream: boolean };
@@ -251,6 +253,8 @@ export function parsePluginManifest(raw: unknown, manifestUrl: string): PluginMa
         effective = Math.max(level, effective);
       }
     }
+    native.kinoAuxiliary = !!provides && !m.capabilities.includes('home') && !m.capabilities.includes('channels');
+    if (m.setup) warnings.push('La configuración desde la pantalla de otro plugin no está disponible. Revisa los ajustes manuales.');
     native.kinoVersion = effective;
     native.kinoLarge = m.apiVersion >= 13 && m.capabilities.includes('storageLarge');
     if (provides || consumes) native.kinoProtocol = { provides, consumes, adult: m.adult === true };
@@ -544,7 +548,9 @@ export function kinoModuleWarnings(code: string): string[] {
   if (/^\s*import\s/m.test(code)) messages.push('Importa módulos externos. Solo se admiten archivos autónomos.');
   if (/^\s*export\s+default\b/m.test(code)) messages.push('La exportación predeterminada no está implementada.');
   const optional = ['cookies', 'identity', 'browser', 'player', 'progress', 'notifications', 'schedule'];
-  const missing = optional.filter(name => code.includes('kino.' + name + '.'));
+  const missing = optional.filter(name => new RegExp('\\bkino[0-9]*\\.' + name + '\\.').test(code));
+  if (/\bkino\d*\.crypto\.(?!uuid\b)/.test(code)) missing.push('crypto (solo UUID)');
+  if (/\bkino\d*\.plugins\.setup/.test(code)) missing.push('configuración entre plugins');
   if (missing.length) messages.push('Posibles funciones no disponibles: ' + missing.join(', ') + '.');
   return messages;
 }

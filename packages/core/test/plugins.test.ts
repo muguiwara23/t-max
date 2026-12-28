@@ -228,3 +228,11 @@ test('Kino convierte opciones, valida listas e ignora valores que no declaró', 
   assert.throws(() => kinoConfig(m.settings, {}, true));
   assert.deepEqual(kinoConfig(m.settings, { auto: 'false', mode: 'a', name: 'ok' }, true), { auto: false, mode: 'a', name: 'ok' });
 });
+
+test('Kino distingue auxiliares de catálogos y advierte sobre funciones parciales', () => {
+  const m = { ...kino, apiVersion: 31, provides: { demo: {} } };
+  assert.equal(parsePluginManifest(m, MANIFEST_URL).kinoAuxiliary, false);
+  assert.equal(parsePluginManifest({ ...m, capabilities: ['search', 'resolve'] }, MANIFEST_URL).kinoAuxiliary, true);
+  assert.match(kinoModuleWarnings('kino2.browser.capture()').join(), /browser/);
+  assert.match(kinoModuleWarnings('kino.crypto.hash()').join(), /UUID/);
+});

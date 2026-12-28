@@ -468,3 +468,16 @@ test('Autorizar GET no concede permiso para enviar un formulario', async () => {
   assert.equal(await p.request('envío de formulario', 'medio.test', async () => false), false);
   assert.equal(p.list().length, 2);
 });
+
+test('Kino respeta el plazo de consulta y carga exportaciones let y var', async () => {
+  const box = boot(`
+    export let home = async () => { await kino.fetch('https://medio.test/info', { timeoutMs: 2500 }); return []; };
+    export var resolve = () => ({ url: 'https://medio.test/archivo' });
+  `, ['medio.test'], (_, request) => {
+    assert.equal(request.timeoutMs, 2500);
+    return { status: 200, body: '' };
+  }, {}, 'kino');
+  assert.equal((await box.ready).t, 'loaded');
+  await box.call('home');
+  assert.equal(box.asked.length, 1);
+});

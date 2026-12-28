@@ -120,17 +120,29 @@ export async function installPlugin(manifestUrl: string, opts: { pro?: boolean; 
     manifest.kinoWarnings = [...(manifest.kinoWarnings ?? []), ...kinoModuleWarnings(code)];
   }
   const db = await getDb();
-  const prev = await db.getFirstAsync<{ pro: number }>('SELECT pro FROM plugins WHERE id = ?', [manifest.id]);
+  const prev = await db.getFirstAsync<{ pro: number; manifest_url: string }>('SELECT pro, manifest_url FROM plugins WHERE id = ?', [manifest.id]);
   if (prev?.pro && !opts.pro) throw new PluginError('Ese plugin ya viene integrado en esta app.');
+  if (prev && manifest.engine === 'kino' && prev.manifest_url !== manifest.manifestUrl) {
+    throw new PluginError('Otro origen ya usa este identificador. Se conservó la instalación actual.');
+  }
+  if (prev && manifest.engine === 'kino') {
+    const before = await getPlugin(manifest.id);
+    if (before?.manifest.kinoTabExplicit) {
+      manifest.kinoTabExplicit = true;
+      manifest.kinoAuxiliary = before.manifest.kinoAuxiliary;
+    }
+  }
   const now = Date.now();
   const sort = (await db.getFirstAsync<{ n: number }>('SELECT COALESCE(MAX(sort), -1) + 1 AS n FROM plugins'))?.n ?? 0;
-  await db.runAsync(
+  const saved = await db.runAsync(
     `INSERT INTO plugins (id, manifest_url, manifest, code, enabled, sort, settings, pro, installed, updated, last_check)
      VALUES (?, ?, ?, ?, 1, ?, NULL, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET manifest_url = excluded.manifest_url, manifest = excluded.manifest, code = excluded.code,
-       pro = excluded.pro, updated = excluded.updated, last_check = excluded.last_check`,
+       pro = excluded.pro, updated = excluded.updated, last_check = excluded.last_check
+       WHERE excluded.id NOT LIKE 'kino.%' OR plugins.manifest_url = excluded.manifest_url`,
     [manifest.id, manifest.manifestUrl, JSON.stringify(manifest), code, sort, opts.pro ? 1 : 0, now, now, now],
   );
+  if (!saved.changes) throw new PluginError('No se reemplazó un plugin de otro origen.');
   changed();
   const info = await getPlugin(manifest.id);
   if (!info) throw new PluginError('No se pudo guardar el plugin.');
@@ -142,9 +154,20 @@ export async function removePlugin(id: string): Promise<void> {
   const db = await getDb();
   const r = await db.runAsync('DELETE FROM plugins WHERE id = ? AND pro = 0', [id]);
   if (!r.changes) return;
+  await writes.get(id)?.catch(() => {});
   await db.runAsync('DELETE FROM plugin_store WHERE plugin_id = ?', [id]);
   await db.runAsync("DELETE FROM user_vod WHERE key LIKE ? ESCAPE '\\'", [`${pluginKeyPrefix(id).replace(/[%_\\]/g, '\\$&')}%`]);
   pluginCodeChanged(id);
+  changed();
+}
+
+// Ocultar una pestaña no desactiva al proveedor ni detiene sus servicios.
+export async function setPluginTab(id: string, show: boolean) {
+  const p = await getPlugin(id);
+  if (!p || p.pro || p.manifest.engine !== 'kino') return;
+  const db = await getDb();
+  const manifest = { ...p.manifest, kinoAuxiliary: !show, kinoTabExplicit: true };
+  await db.runAsync('UPDATE plugins SET manifest = ? WHERE id = ? AND updated = ?', [JSON.stringify(manifest), id, p.updated]);
   changed();
 }
 
@@ -215,6 +238,7 @@ export async function movePlugin(id: string, dir: -1 | 1): Promise<void> {
 // ---- lo que cada plugin guarda para sí (tmax.storage) ----
 
 export async function getPluginStore(id: string): Promise<Record<string, string>> {
+  await writes.get(id)?.catch(() => {});
   const db = await getDb();
   const rows = await db.getAllAsync<{ key: string; value: string }>('SELECT key, value FROM plugin_store WHERE plugin_id = ?', [id]);
   return Object.fromEntries(rows.map((r) => [r.key, r.value]));

@@ -13,7 +13,7 @@ export function repoOf(url: string): string | null {
 export function destination(consumes: unknown, alias: unknown, method: unknown) {
   if (!name(alias) || !name(method)) throw Error('not_declared');
   const spec = own(consumes, alias);
-  if (!record(spec) || !name(spec.door) || !Array.isArray(spec.calls) || spec.calls.length > 16 ||
+  if (!record(spec) || spec.author !== undefined || !name(spec.door) || !Array.isArray(spec.calls) || spec.calls.length > 16 ||
       !spec.calls.includes(method) || typeof spec.repo !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(spec.repo)) throw Error('not_declared');
   return { repo: spec.repo.toLowerCase(), door: spec.door, method };
 }
@@ -65,4 +65,27 @@ export class RequestBudget {
     this.events.set(key, recent);
     return true;
   }
+}
+
+// Solo se buscan proveedores instalados. Ni las descripciones ni el autor
+// indicado en texto libre sustituyen el origen real del manifiesto y del código.
+export function authorDoor(consumes: unknown, alias: unknown, method?: unknown) {
+  const spec = own(consumes, String(alias));
+  if (!name(alias) || !record(spec) || spec.repo !== undefined ||
+      typeof spec.author !== 'string' || !/^[\w-]{1,39}$/.test(spec.author) || !name(spec.door) ||
+      !Array.isArray(spec.calls) || !spec.calls.length || spec.calls.length > 16 || !spec.calls.every(name) ||
+      (method !== undefined && !spec.calls.includes(method))) throw Error('not_declared');
+  return { author: spec.author.toLowerCase(), door: spec.door, calls: spec.calls as string[] };
+}
+
+export function declaredRepos(consumes: unknown): string[] {
+  if (!record(consumes)) return [];
+  return [...new Set(Object.values(consumes).flatMap(s => record(s) && typeof s.repo === 'string' &&
+    /^[\w.-]+\/[\w.-]+$/.test(s.repo) ? [s.repo.toLowerCase()] : []))];
+}
+
+export function providerInfo(provides: unknown, door: string, methods: string[]) {
+  return methods.every(method => {
+    try { contract(provides, door, method); return true; } catch { return false; }
+  });
 }
