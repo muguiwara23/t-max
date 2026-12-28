@@ -88,6 +88,7 @@ test('Una puerta por autor no amplía permisos ni sustituye una llamada individu
   const spec = { mine: group, aux: { repo: 'Demo/test' } };
   assert.equal(authorDoor(spec, 'mine', 'search').author, 'demo');
   assert.throws(() => authorDoor(spec, 'mine', 'details'));
+  assert.throws(() => authorDoor(spec, 'mine', null));
   assert.throws(() => authorDoor({ mine: { ...group, repo: 'demo/test' } }, 'mine'));
   assert.throws(() => destination(spec, 'mine', 'search'));
   assert.deepEqual(declaredRepos(spec), ['demo/test']);

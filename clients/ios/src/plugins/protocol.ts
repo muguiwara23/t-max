@@ -74,7 +74,7 @@ export function authorDoor(consumes: unknown, alias: unknown, method?: unknown) 
   if (!name(alias) || !record(spec) || spec.repo !== undefined ||
       typeof spec.author !== 'string' || !/^[\w-]{1,39}$/.test(spec.author) || !name(spec.door) ||
       !Array.isArray(spec.calls) || !spec.calls.length || spec.calls.length > 16 || !spec.calls.every(name) ||
-      (method !== undefined && !spec.calls.includes(method))) throw Error('not_declared');
+      (method !== undefined && (!name(method) || !spec.calls.includes(method)))) throw Error('not_declared');
   return { author: spec.author.toLowerCase(), door: spec.door, calls: spec.calls as string[] };
 }
 
