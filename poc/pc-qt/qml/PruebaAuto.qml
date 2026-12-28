@@ -15,7 +15,11 @@ Item {
     function vid(i) { for (let k = 0, n = 0; k < lista.length; k++) if (lista[k].conexiones !== undefined && n++ === i) return lista[k]; }
     property string porque
     /** La imagen del video i se ve bien en su lugar. */
-    function seVe(i) { const v = vid(i); porque = prueba.imagen(r, v.x, v.y, v.width, v.height); return porque === ""; }
+    function seVe(i) {
+        const v = vid(i), an = Math.min(v.width, v.height * 16 / 9), al = an * 9 / 16; // sin las franjas negras
+        porque = prueba.imagen(r, v.x + (v.width - an) / 2, v.y + (v.height - al) / 2, an, al);
+        return porque === "";
+    }
     readonly property var pasos: [
         ["la lista carga", null, () => cerebro.grupos.cuantos > 0],
         ["entra al grupo con OK", Qt.Key_Return, () => cerebro.canales.cuantos > 3],

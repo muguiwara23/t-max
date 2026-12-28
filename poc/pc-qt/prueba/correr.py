@@ -20,8 +20,11 @@ with open(videos / 'l.m3u', 'w', encoding='utf-8') as f:
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 r = pathlib.Path('prueba.txt')
 r.unlink(missing_ok=True)
+# Sin el Qt de quien compila: la app tiene que funcionar solo con lo que lleva.
+env = {k: v for k, v in os.environ.items() if not k.startswith(('QT_PLUGIN', 'QT_ROOT', 'QML'))}
+env['PATH'] = os.pathsep.join(d for d in env.get('PATH', '').split(os.pathsep) if os.sep + 'Qt' + os.sep not in d)
 try:
-    code = subprocess.run([str(app)], env={**os.environ, 'TMAX_PRUEBA': base + '/l.m3u'}, timeout=240).returncode
+    code = subprocess.run([str(app)], env={**env, 'TMAX_PRUEBA': base + '/l.m3u'}, timeout=240).returncode
 except subprocess.TimeoutExpired:
     code = 'se quedó trabada'
 print(r.read_text(encoding='utf-8') if r.exists() else 'La app no dejó resultado.')
