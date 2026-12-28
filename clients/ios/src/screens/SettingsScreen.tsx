@@ -787,7 +787,7 @@ function PcSettings() {
   const [hw, setHw] = useState(pcGet('pcHwdec', 'auto-safe'));
   const [secs, setSecs] = useState(pcGet('pcCacheSecs', ''));
   const [extra, setExtra] = useState(pcGet('pcMpvExtra', ''));
-  const [full, setFull] = useState(pcGet('pcAutoFull') === '1');
+  const [full, setFull] = useState(pcGet('pcAutoFull', '1') === '1');
   const [keys, setKeys] = useState(pcKeys());
   const [waiting, setWaiting] = useState<PcAction | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
@@ -842,7 +842,7 @@ function PcSettings() {
 
       <T kind="title" weight="bold" style={{ marginTop: 12 }}>Pantalla</T>
       <View style={[styles.card, { flexWrap: 'wrap' }]}>
-        <Chip label={full ? 'Pantalla completa al abrir un canal: sí' : 'Pantalla completa al abrir un canal: no'} active={full}
+        <Chip label={full ? 'Llenar todo el monitor al abrir un video: sí' : 'Llenar todo el monitor al abrir un video: no'} active={full}
           onPress={() => { setFull(!full); pcSet('pcAutoFull', full ? '0' : '1'); }} />
       </View>
 

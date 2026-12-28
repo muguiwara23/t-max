@@ -21,8 +21,8 @@ import { FIT_LABEL, FITS, fitFor, mpvFitProps, setFit, type Fit } from '../data/
 import { hhmm, type ProgrammeRow } from '../data/mapping';
 import { setSleep, sleepUntil } from '../data/sleep';
 import { markWatched, programmesFor, renameChannel, toggleFavorite, type ChannelItem } from '../data/queries';
-import { IS_PC, pc, pcGet } from '../platform/pc';
 import { usePcKeys } from '../platform/usePcKeys';
+import { PC_VIDEO_BG, usePcFullscreen } from '../platform/usePcFullscreen';
 import RenameModal from '../ui/RenameModal';
 import Scrim from '../ui/Scrim';
 import { colors, radius } from '../theme';
@@ -245,6 +245,7 @@ export default function PlayerScreen({ list, startIndex, onClose, autoRecord, on
   // T-Max PC: atajos de teclado (se cambian en Ajustes → Computadora).
   const pcMuted = useRef(false);
   usePcKeys({
+    fullscreen: () => pcFull?.toggle(),
     channelUp: () => go(-1),
     channelDown: () => go(1),
     back: () => (panel !== 'none' ? setPanel('none') : leave()),
@@ -255,12 +256,8 @@ export default function PlayerScreen({ list, startIndex, onClose, autoRecord, on
       void video.current?.setProp('mute', pcMuted.current ? 'yes' : 'no');
     },
   });
-  // T-Max PC: pantalla completa de la ventana al abrir un canal (si se eligió en Ajustes → Computadora).
-  useEffect(() => {
-    if (!IS_PC || pcGet('pcAutoFull') !== '1') return;
-    void pc()?.setFullscreen(true);
-    return () => void pc()?.setFullscreen(false);
-  }, []);
+  // T-Max PC: pantalla completa del monitor (sola al abrir, botón, doble clic o tecla F).
+  const pcFull = usePcFullscreen(poke);
   const cur = progs.find((p) => p.start <= now && p.end > now);
   const next = progs.find((p) => p.start >= (cur?.end ?? now));
   const pct = cur ? Math.min(100, ((now - cur.start) / (cur.end - cur.start)) * 100) : 0;
@@ -346,7 +343,7 @@ export default function PlayerScreen({ list, startIndex, onClose, autoRecord, on
         onProgress={onProgress}
         onBeforeReconnect={beforeReconnect}
       />
-      <Pressable style={StyleSheet.absoluteFill} onPress={() => (overlay ? (setOverlay(false), setPanel('none')) : poke())} />
+      <Pressable nativeID={PC_VIDEO_BG} style={StyleSheet.absoluteFill} onPress={() => (overlay ? (setOverlay(false), setPanel('none')) : poke())} />
       <RenameModal visible={renaming} current={nameOf(channel)} original={channel.original_name ?? channel.name}
         onClose={() => setRenaming(false)}
         onSave={(name) => {
@@ -480,6 +477,7 @@ export default function PlayerScreen({ list, startIndex, onClose, autoRecord, on
               <Ctl compact={compact} icon="next" label="Canal siguiente" big onPress={() => { go(1); poke(); }} />
               <View style={{ width: 16 }} />
               <Ctl compact={compact} icon="list" label="Lista de canales" onPress={() => { setPanel((p) => (p === 'channels' ? 'none' : 'channels')); poke(); }} />
+              {pcFull && <Ctl compact={compact} icon={pcFull.full ? 'collapse' : 'expand'} label={pcFull.full ? 'Salir de pantalla completa' : 'Pantalla completa'} onPress={() => { pcFull.toggle(); poke(); }} />}
               {Platform.OS === 'android' && <Ctl compact={compact} icon="expand" label="Imagen en imagen" onPress={() => video.current?.pip()} />}
               <Ctl compact={compact} icon="dvr" label={rec ? 'Detener grabación' : 'Grabar'} active={!!rec} onPress={() => { if (rec) void stopRec(); else nowActions(); poke(); }} />
               <Ctl compact={compact} icon="settings" label="Más opciones" onPress={() => { poke(); setPanel((p) => (p === 'more' ? 'none' : 'more')); }} />
@@ -491,7 +489,7 @@ export default function PlayerScreen({ list, startIndex, onClose, autoRecord, on
   );
 }
 
-function Ctl({ compact, icon, label, onPress, big, active }: { compact?: boolean; icon: 'subtitles' | 'audio' | 'prev' | 'next' | 'list' | 'dvr' | 'expand' | 'settings'; label: string; onPress: () => void; big?: boolean; active?: boolean }) {
+function Ctl({ compact, icon, label, onPress, big, active }: { compact?: boolean; icon: 'subtitles' | 'audio' | 'prev' | 'next' | 'list' | 'dvr' | 'expand' | 'collapse' | 'settings'; label: string; onPress: () => void; big?: boolean; active?: boolean }) {
   const s = compact ? (big ? 46 : 40) : big ? 60 : 52;
   return (
     <Pressable accessibilityLabel={label} onPress={onPress} style={[styles.ctl, { width: s, height: s, borderRadius: s / 2 }, active && { backgroundColor: colors.live }]}>

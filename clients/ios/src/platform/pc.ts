@@ -49,7 +49,7 @@ export const PC_ACTIONS: { id: PcAction; label: string; def: string }[] = [
   { id: 'channelUp', label: 'Canal anterior', def: 'ArrowUp' },
   { id: 'channelDown', label: 'Canal siguiente', def: 'ArrowDown' },
   { id: 'back', label: 'Salir / regresar', def: 'Escape' },
-  { id: 'fullscreen', label: 'Pantalla completa (ventana)', def: 'f' },
+  { id: 'fullscreen', label: 'Pantalla completa', def: 'f' },
   { id: 'mute', label: 'Silenciar', def: 'm' },
   { id: 'playPause', label: 'Pausa / seguir', def: ' ' },
   { id: 'seekBack', label: 'Atrasar 10 s (películas y series)', def: 'ArrowLeft' },

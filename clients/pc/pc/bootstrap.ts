@@ -18,7 +18,7 @@ import { pcMpvExtra, selfTest, setMpvLog } from '../shims/expo-mpv';
 import { installPcEpgReader } from './epgReader';
 import { goesThroughRust } from './net';
 
-export const PC_VERSION = '0.3.3';
+export const PC_VERSION = '0.3.4';
 
 const nativeFetch = globalThis.fetch.bind(globalThis);
 (globalThis as { __tmaxNativeFetch?: typeof fetch }).__tmaxNativeFetch = nativeFetch;
@@ -49,7 +49,12 @@ Alert.alert = (title: string, msg?: string, buttons?: AlertButton[]) => {
 
 // Ventana transparente: el video (mpv) se dibuja detrás de la página.
 const css = document.createElement('style');
-css.textContent = 'html,body,#root{background:transparent!important;} body{overflow:hidden;}';
+css.textContent = `html,body,#root{background:transparent!important;} body{overflow:hidden;}
+/* Barras de desplazamiento discretas (las de Windows salen blancas). */
+::-webkit-scrollbar{width:10px;height:10px;} ::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent;}
+::-webkit-scrollbar-thumb{background:#FFFFFF2E;border-radius:5px;border:2px solid transparent;background-clip:content-box;} ::-webkit-scrollbar-thumb:hover{background-color:#FFFFFF59;}
+/* Ratón quieto mientras se ve un video (usePcFullscreen). */
+.tmax-sin-puntero,.tmax-sin-puntero *{cursor:none!important;}`;
 document.head.appendChild(css);
 
 async function applyMpvSettings(): Promise<void> {

@@ -148,3 +148,27 @@ test('Internet Archive: una dirección propia que es un solo item sale como seri
   // El archive.org inventado contesta lo mismo a todo, así que la "colección" sí tiene cosas: salen como películas.
   assert.equal(rows[0]!.items[0]!.type, 'movie');
 });
+
+test('Internet Archive: la misma película en varias calidades → la mejor, no la primera', async () => {
+  const manifest = parsePluginManifest(JSON.parse(readFileSync(new URL('manifest.json', PLUGIN_DIR), 'utf8')), 'https://plugins.ejemplo.test/m.json');
+  const o = (name: string, format: string, size: number, extra = {}) => ({ name, source: 'original', format, size: String(size), length: '372', ...extra });
+  const d = (name: string, original: string, size: number, extra = {}) => ({ name, source: 'derivative', original, format: '512Kb MPEG4', size: String(size), length: '372', ...extra });
+  const files = [
+    o('X_64k.mp4', 'MPEG4', 2_300_000), o('X_256k.mp4', 'MPEG4', 14_600_000), o('X_DVD.mpeg', 'MPEG2', 280_300_000), o('X_VCD.mpg', 'MPEG1', 62_000_000),
+    d('X_64k_512kb.mp4', 'X_64k.mp4', 25_000_000, { height: '120' }), d('X_256k_512kb.mp4', 'X_256k.mp4', 25_100_000, { height: '240' }),
+    d('X_DVD_512kb.mp4', 'X_DVD.mpeg', 25_800_000, { height: '480' }),
+    { name: 'A_corto.mp4', source: 'original', format: 'h.264', size: '9000000', length: '60' },
+  ];
+  const pick = async (list: unknown[]) => {
+    const box = boot(readFileSync(new URL('plugin.js', PLUGIN_DIR), 'utf8'), manifest.hosts, () => ({ status: 200, body: JSON.stringify({ files: list }) }));
+    await box.ready;
+    return ((await box.call('resolve', 'x')) as { url: string }).url.split('/').pop();
+  };
+  // "A_corto.mp4" va primero por nombre y dura otra cosa: no se mezcla con las demás.
+  assert.equal(await pick(files), 'A_corto.mp4');
+  assert.equal(await pick(files.slice(0, -1)), 'X_DVD_512kb.mp4');
+  // Sin alturas: gana una que no sea la chiquita.
+  assert.equal(await pick(files.slice(0, -1).map((f) => ({ ...f, height: undefined }))), 'X_256k.mp4');
+  // Si solo existe la chiquita, se usa.
+  assert.equal(await pick(files.slice(0, 1)), 'X_64k.mp4');
+});

@@ -40,7 +40,9 @@ que se haga para el iPad le llega también a la PC.
 - **Motor de video:** mpv dentro de T-Max, **VLC** en su ventana o mpv en su ventana (para canales que fallen).
 - **Opciones de mpv:** decodificación por hardware, segundos de buffer y opciones extra (nombre=valor).
 - **Atajos de teclado** a tu gusto (canal arriba/abajo, salir, pantalla completa, silencio, pausa, adelantar…).
-- **Pantalla completa** automática al abrir un canal.
+- **Pantalla completa** de verdad (todo el monitor) al abrir un canal, película o plugin, desde 0.3.4; se apaga aquí.
+  Se entra y sale con el botón, doble clic en el video o la tecla F; Escape sale del video y la ventana regresa a su
+  tamaño (`clients/ios/src/platform/usePcFullscreen.ts`).
 - **Exportar para la TV** (formato de T-Max TV) además del respaldo normal para iPhone/iPad/Android. Lleva también
   los plugins instalados (la TV los vuelve a bajar).
 

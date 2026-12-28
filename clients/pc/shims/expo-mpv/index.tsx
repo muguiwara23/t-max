@@ -142,6 +142,8 @@ function ensureMpv(): Promise<boolean> {
       await init({
         initialOptions: {
           vo: 'gpu-next',
+          // Sin tarjeta de video (o sin su controlador) dibuja con el procesador, en vez de no mostrar nada.
+          'gpu-sw': 'yes',
           hwdec: localStorage.getItem('tmax.pcHwdec') || 'auto-safe',
           ...(localStorage.getItem('tmax.pcCacheSecs') ? { 'cache-secs': localStorage.getItem('tmax.pcCacheSecs')!, 'demuxer-readahead-secs': localStorage.getItem('tmax.pcCacheSecs')! } : {}),
           'keep-open': 'no',

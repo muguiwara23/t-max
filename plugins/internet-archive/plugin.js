@@ -5,7 +5,8 @@
 // Cambios para T-Max (2026-12-27): API de T-Max (tmax.register / tmax.fetch / tmax.settings) en lugar de la de la
 // app original; la búsqueda recibe solo el texto escrito; una dirección propia que es un solo item con varios
 // videos se muestra como serie (sus videos son los episodios); sin pantalla propia (T-Max dibuja las suyas);
-// funciones de orden por parecido copiadas del SDK original (sdk/kino-rank.mjs, misma licencia).
+// funciones de orden por parecido copiadas del SDK original (sdk/kino-rank.mjs, misma licencia); si una ficha trae la misma
+// película en varias calidades, se elige la mejor.
 //
 // Sitios: archive.org y *.archive.org (las descargas redirigen a un nodo de almacenamiento de archive.org).
 
@@ -341,10 +342,31 @@ function rank(f) {
   return i === -1 ? FORMAT_RANK.length : i;
 }
 
-function bestPlayable(files, original) {
-  const family = files.filter((f) => (f.name === original.name || f.original === original.name) && PLAYABLE_EXT.test(f.name));
-  family.sort((a, b) => rank(a) - rank(b));
-  return family[0] || null;
+// Muchas fichas viejas traen LA MISMA película en varias calidades, cada una como "original" (…_64k, …_256k, …_DVD):
+// si duran casi lo mismo son la misma. Las que no dicen cuánto duran no se juntan.
+function sameFilm(originals) {
+  const base = originals[0];
+  const len = Number(base && base.length) || 0;
+  if (!len) return base ? [base] : [];
+  return originals.filter((f) => f === base || Math.abs((Number(f.length) || 0) - len) <= Math.max(3, len * 0.03));
+}
+
+// Versiones para internet muy lento de los años 2000 (160x120, 6 cuadros por segundo): solo si no hay otra.
+function tiny(f) {
+  const h = Number(f.height) || 0;
+  if (h) return h < 200;
+  const len = Number(f.length) || 0;
+  return len > 0 && Number(f.size) > 0 && (Number(f.size) * 8) / len < 150000;
+}
+
+// El mejor archivo reproducible: primero h.264; entre los demás, el de más altura y luego el más pesado.
+function bestPlayable(files, originals) {
+  const names = new Set(originals.map((f) => f.name));
+  const list = files.filter((f) => PLAYABLE_EXT.test(f.name) && (names.has(f.name) || names.has(f.original)));
+  const h264 = (f) => (rank(f) < 2 ? rank(f) : 2);
+  list.sort((a, b) =>
+    tiny(a) - tiny(b) || h264(a) - h264(b) || (Number(b.height) || 0) - (Number(a.height) || 0) || rank(a) - rank(b) || (Number(b.size) || 0) - (Number(a.size) || 0));
+  return list[0] || null;
 }
 
 function downloadUrl(id, name) {
@@ -400,14 +422,15 @@ async function resolve(ref) {
   const wanted = cut === -1 ? null : ref.slice(cut + 1);
   const meta = await metadata(id);
   const originals = videoOriginals(meta.files);
-  const original = wanted ? originals.find((f) => f.name === wanted) : originals[0];
+  const group = wanted ? originals.filter((f) => f.name === wanted) : sameFilm(originals);
+  const original = group[0];
   if (!original) throw new Error("Este título no tiene video.");
-  const file = bestPlayable(meta.files, original);
+  const file = bestPlayable(meta.files, group);
   if (!file) throw new Error("No hay una versión que se pueda reproducir (mp4 o webm).");
   const seconds = Number(file.length || original.length || 0);
   return {
     url: downloadUrl(id, file.name),
-    subtitles: subtitlesFor(id, meta.files, original),
+    subtitles: group.flatMap((f) => subtitlesFor(id, meta.files, f)),
     durationSec: seconds > 0 ? Math.round(seconds) : null,
   };
 }

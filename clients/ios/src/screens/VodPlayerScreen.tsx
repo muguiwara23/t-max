@@ -5,8 +5,8 @@ import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { PanResponder, Platform, ScrollView, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 
-import { IS_PC, pc, pcGet } from '../platform/pc';
 import { usePcKeys } from '../platform/usePcKeys';
+import { PC_VIDEO_BG, usePcFullscreen } from '../platform/usePcFullscreen';
 import Scrim from '../ui/Scrim';
 import Pressable from '../ui/Press';
 import { redact } from '@tmax/core';
@@ -304,6 +304,7 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
   const seekBy = (delta: number) => seekTo(live.current.pos + delta);
   // T-Max PC: atajos de teclado (se cambian en Ajustes → Computadora).
   usePcKeys({
+    fullscreen: () => pcFull?.toggle(),
     playPause: () => { state === 'paused' ? mpv.current?.play() : mpv.current?.pause(); poke(); },
     seekBack: () => { seekBy(-10); poke(); },
     seekForward: () => { seekBy(10); poke(); },
@@ -312,11 +313,8 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
     mute: () => void mpv.current?.setMuted(!vodMuted.current).then(() => { vodMuted.current = !vodMuted.current; }),
   });
   const vodMuted = useRef(false);
-  useEffect(() => {
-    if (!IS_PC || pcGet('pcAutoFull') !== '1') return;
-    void pc()?.setFullscreen(true);
-    return () => void pc()?.setFullscreen(false);
-  }, []);
+  // T-Max PC: pantalla completa del monitor (sola al abrir, botón, doble clic o tecla F).
+  const pcFull = usePcFullscreen(poke);
 
   const openTracks = async (kind: 'audio' | 'subs') => {
     poke();
@@ -423,7 +421,7 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
           setOverlay(true);
         }}
       />
-      <Pressable style={StyleSheet.absoluteFill} onPress={() => (overlay ? (setOverlay(false), setPanel('none')) : poke())} />
+      <Pressable nativeID={PC_VIDEO_BG} style={StyleSheet.absoluteFill} onPress={() => (overlay ? (setOverlay(false), setPanel('none')) : poke())} />
 
       {seg && skipMode === 'button' && panel === 'none' ? (
         <Pressable onPress={() => doSkip(seg)} style={styles.skip} accessibilityLabel={skipLabel(seg)}>
@@ -558,6 +556,7 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
                 <Icon name={state === 'paused' ? 'play' : 'pause'} size={28} color={colors.onAccent} />
               </Pressable>
               <Ctl compact={compact} icon="forward" label="Adelante 30 segundos" caption="30" big onPress={() => seekBy(30)} />
+              {pcFull && <Ctl compact={compact} icon={pcFull.full ? 'collapse' : 'expand'} label={pcFull.full ? 'Salir de pantalla completa' : 'Pantalla completa'} onPress={() => { pcFull.toggle(); poke(); }} />}
               {Platform.OS === 'android' && <Ctl compact={compact} icon="expand" label="Imagen en imagen" onPress={() => void mpv.current?.enterPictureInPicture().catch(() => {})} />}
               <View style={{ width: 16 }} />
               {next ? (

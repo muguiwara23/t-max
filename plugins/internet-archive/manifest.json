@@ -2,7 +2,7 @@
   "tmaxPlugin": 1,
   "id": "internet-archive",
   "name": "Internet Archive",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Películas y animación clásica de dominio público de archive.org.",
   "author": "T-Max (adaptado de un plugin Apache 2.0)",
   "homepage": "https://github.com/muguiwara23/t-max/tree/main/plugins/internet-archive",

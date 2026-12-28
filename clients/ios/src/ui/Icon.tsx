@@ -3,7 +3,7 @@ import Svg, { Circle, Path, Rect } from 'react-native-svg';
 export type IconName =
   | 'live' | 'movies' | 'series' | 'bell' | 'dvr' | 'settings' | 'search' | 'guide' | 'star' | 'starFilled'
   | 'play' | 'pause' | 'prev' | 'next' | 'back' | 'chevron' | 'chevronDown' | 'subtitles' | 'audio' | 'list'
-  | 'expand' | 'close' | 'plus' | 'refresh' | 'trash' | 'edit' | 'replay' | 'forward' | 'check' | 'restart' | 'skipNext'
+  | 'expand' | 'collapse' | 'close' | 'plus' | 'refresh' | 'trash' | 'edit' | 'replay' | 'forward' | 'check' | 'restart' | 'skipNext'
   | 'speed' | 'multi' | 'aspect' | 'puzzle';
 
 interface Props {
@@ -37,6 +37,7 @@ export default function Icon({ name, size = 22, color = '#F4F5F7' }: Props) {
     case 'subtitles': body = <><Rect x={3} y={5} width={18} height={14} rx={2} {...s} /><Path d="M10 10.5a2 2 0 1 0 0 3M17 10.5a2 2 0 1 0 0 3" {...s} /></>; break;
     case 'audio': body = <><Path d="M4 9v6h4l5 4V5L8 9z" {...s} /><Path d="M16.5 9a4 4 0 0 1 0 6" {...s} /></>; break;
     case 'list': body = <Path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" {...s} />; break;
+    case 'collapse': body = <Path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" {...s} />; break;
     case 'expand': body = <Path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" {...s} />; break;
     case 'close': body = <Path d="M18 6 6 18M6 6l12 12" {...s} />; break;
     case 'plus': body = <Path d="M12 5v14M5 12h14" {...s} />; break;
