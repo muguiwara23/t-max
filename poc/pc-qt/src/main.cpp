@@ -76,6 +76,9 @@ public:
 };
 
 int main(int argc, char **argv) {
+    // Qt 6.8 limpia la memoria de JavaScript «por partes» y con la parte de datos se cae (dentro de Qt6Qml, solo a veces).
+    // Con 0 limpia de una vez, como en las versiones anteriores. No quitar sin pasar la prueba de esfuerzo (prueba/correr.py).
+    qputenv("QV4_GC_TIMELIMIT", "0");
 #ifdef Q_OS_LINUX
     // Con EGL, mpv puede usar la tarjeta de video (VA-API) sin copiar cada cuadro.
     if (!qEnvironmentVariableIsSet("QT_XCB_GL_INTEGRATION")) qputenv("QT_XCB_GL_INTEGRATION", "xcb_egl");

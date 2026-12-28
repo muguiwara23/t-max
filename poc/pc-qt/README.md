@@ -47,7 +47,7 @@ clic pausa. La pantalla se acomoda sola a lo último que se usó: mouse, o tecla
 - `src/control.cpp`: todo botón se vuelve una acción; las pantallas (`qml/`) solo conocen acciones.
 - `qml/PruebaAuto.qml` + `prueba/correr.py`: se recorre sola y revisa que la imagen salga bien (se corre en Windows y Linux).
 - Compilar aquí: `npm ci && npm run preparar && cmake -B build -G Ninja && cmake --build build`.
-- `TMAX_REGISTRO=<carpeta>` guarda el registro de mpv (trae direcciones: no publicarlo). `TMAX_DESDE="nombre del paso"` empieza la prueba automática ahí.
+- `TMAX_REGISTRO=<carpeta>` guarda el registro de mpv (trae direcciones: no publicarlo). `TMAX_DESDE="nombre del paso"` empieza la prueba automática ahí; `TMAX_DESDE=ESFUERZO` hace la prueba de esfuerzo.
   `TMAX_MPV="nombre=valor;…"` prueba ajustes.
 
 ## Límites conocidos

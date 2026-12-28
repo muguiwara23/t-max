@@ -211,6 +211,7 @@ Item {
         onTriggered: {
             const now = Date.now();
             if (p.t0 === 0) { p.t0 = now; cerebro.pedir("guardarLista", [{ tipo: "m3u", nombre: "M3U", m3u: prueba.lista }], () => r.leerListas(), (e) => p.porque = e); return; }
+            if (p.paso === -1 && prueba.desde === "ESFUERZO") { esf.running = true; running = false; return; }
             const s = p.pasos[p.paso];
             if (!s) { control.restablecer(); running = false; prueba.terminar("OK\n" + p.notas.join("\n"), true); return; }
             if (s[0] === "foto") { prueba.foto(p.r, s[1]); p.paso++; p.con = 0; p.t0 = now; return; }
@@ -220,4 +221,20 @@ Item {
             else if (now - p.t0 > prueba.limite) { running = false; prueba.foto(p.r, "falla"); prueba.terminar("FALLA en: " + s[0] + " · modo " + p.r.modo + " capa " + p.r.capa + " video " + p.r.video.estado + " " + p.r.video.mensaje + " mensajes " + JSON.stringify([p.r.progreso, p.r.listas.map((l) => l.nombre + ":" + l.error), p.r.grupos.cuantos, p.r.canales.cuantos]) + " ventana " + p.r.width + "x" + p.r.height + " " + p.porque + "\n" + p.notas.join("\n"), false); }
         }
     }
+
+    // Prueba de esfuerzo (TMAX_DESDE=ESFUERZO): abrir, renombrar, ocultar y cambiar de pantalla sin parar, para que salgan las caídas raras.
+    property int vuelta: 0
+    Timer { id: esf; interval: 25; repeat: true
+        onTriggered: { const n = ++p.vuelta, g = p.r.grupos, c = p.r.canales;
+            if (n % 500 === 0) registro.paso("vuelta " + n);
+            if (n > 6000) { running = false; prueba.terminar("OK", true); return; }
+            switch (n % 8) {
+            case 0: if (g.cuantos > 2) p.r.abrirGrupo(g.en(2 + n % (g.cuantos - 2))); break;
+            case 1: if (c.cuantos) cerebro.pedir("renombrarCanal", [c.en(0).key, "Canal " + n], () => p.r.releer()); break;
+            case 2: if (c.cuantos) cerebro.pedir("ocultarCanal", [c.en(c.cuantos - 1).key, true], () => p.r.releer()); break;
+            case 3: p.r.releer(); break;
+            case 4: cerebro.pedir("ocultos", [], () => {}, () => {}); if (c.cuantos) cerebro.pedir("ocultarCanal", [c.en(0).key, false], () => p.r.releer()); break;
+            case 5: p.r.capa = n % 24 === 5 ? "guia" : n % 24 === 13 ? "ajustes" : "listas"; break;
+            case 6: p.r.capa = ""; break;
+            case 7: p.r.leerGrupos(false); break; } } }
 }

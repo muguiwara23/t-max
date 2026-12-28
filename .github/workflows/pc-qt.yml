@@ -75,6 +75,7 @@ jobs:
           Xvfb :9 -screen 0 1600x900x24 +extension GLX -noreset & sleep 2
           openbox & sleep 1
           python3 poc/pc-qt/prueba/correr.py /usr/bin/tmax-qt art/interno-video
+          TMAX_DESDE=ESFUERZO TMAX_LIMITE=60000 python3 poc/pc-qt/prueba/correr.py /usr/bin/tmax-qt art/interno-video
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with: { name: Fotos-de-la-prueba-Linux, path: '*.png', retention-days: 14, if-no-files-found: ignore }
@@ -126,6 +127,13 @@ jobs:
       - name: Probar en un Windows de verdad (sin tarjeta de video)
         env:
           QT_OPENGL: software
+        run: python prueba/correr.py T-Max-Qt/tmax-qt.exe video
+      # Miles de cambios de grupo, nombre y pantalla sin parar: aquí salieron las caídas de Qt 6.8 que la prueba normal no siempre ve.
+      - name: Prueba de esfuerzo
+        env:
+          QT_OPENGL: software
+          TMAX_DESDE: ESFUERZO
+          TMAX_LIMITE: 60000
         run: python prueba/correr.py T-Max-Qt/tmax-qt.exe video
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
