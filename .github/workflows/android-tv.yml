@@ -101,7 +101,8 @@ jobs:
       - name: Publicar para que la TV se actualice sola
         # Solo al lanzarlo a mano y con la llave propia (si no, la TV no podría instalarla encima).
         # Release marcado como "prerelease": no cambia el "latest" que usan el celular y el Roku.
-        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.pro }}
+        # Solo desde main: compilar una rama de prueba deja el APK para descargar, sin avisarle a la TV.
+        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.pro && github.ref == 'refs/heads/main' }}
         working-directory: .
         env:
           GH_TOKEN: ${{ github.token }}

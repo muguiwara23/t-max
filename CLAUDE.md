@@ -39,6 +39,15 @@ No crear carpetas vacías para fases futuras.
 - Todo se compila en GitHub Actions (repo público → runners estándar gratuitos).
 - iOS se entrega como `.ipa` **sin firmar**; Arturo lo firma con Flarestore.
 
+## Ramas
+
+- `main`: solo lo que Arturo ya probó. Se publica únicamente desde ahí (los plugins también se actualizan desde `main`).
+- Cada cambio va en su rama corta (`pc/…`, `tv/…`, `ios/…`, `core/…`, `prueba/…`). Arturo la compila eligiéndola en
+  "Run workflow" y, cuando confirma que funciona, se une a `main` con `git merge --no-ff` y se borra.
+- Si toca código compartido (`packages/core`, `clients/ios/src`), decirle qué otras apps hay que revisar antes de unir.
+- `cherry-pick` solo para adelantar un arreglo urgente. Sin ramas permanentes por plataforma.
+- Los documentos y reglas que no cambian ninguna app pueden ir directo a `main`.
+
 ## Commits
 
 - Mensajes en español, cortos y descriptivos.

@@ -16,14 +16,27 @@ permissions:
   contents: write
 
 jobs:
+  rama:
+    name: Revisar que sea main
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - if: ${{ github.ref != 'refs/heads/main' }}
+        run: |
+          echo "::error::Solo se publica desde main. Para probar una rama usa el botón de cada app (App Android TV, App iOS, App PC…)."
+          exit 1
   android:
+    needs: rama
     uses: ./.github/workflows/android.yml
     secrets: inherit
   ios:
+    needs: rama
     uses: ./.github/workflows/ios.yml
   roku:
+    needs: rama
     uses: ./.github/workflows/roku.yml
   tv:
+    needs: rama
     uses: ./.github/workflows/android-tv.yml
     secrets: inherit
 
