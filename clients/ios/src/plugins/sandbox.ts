@@ -67,18 +67,31 @@ const RUNTIME = `(function () {
   });
 
   // Compatibilidad de catálogo Kino: las llamadas siguen pasando por el puente tmax.
-  function loadKino(code) {
+  function loadKino(code, useCatalog, apiVersion) {
     var names = [];
     // Subconjunto explícito: un módulo autónomo con funciones exportadas, sin imports.
     var body = code.replace(/^\\s*export\\s+(async\\s+)?function\\s+([A-Za-z_$][\\w$]*)\\s*\\(/gm, function (_, asyncPart, name) {
       names.push(name);
       return (asyncPart || '') + 'function ' + name + '(';
     });
+    body = body.replace(/^\\s*export\\s+const\\s+([A-Za-z_$][\\w$]*)\\s*=/gm, 'const $1 =');
+    body = body.replace(/\\s*export\\s*\\{([\\w$,\\s]+)\\}\\s*;?\\s*$/, function (_, list) {
+      list.split(',').map(function (n) { return n.trim(); }).filter(Boolean).forEach(function (n) {
+        if (!/^[A-Za-z_$][\\w$]*$/.test(n)) throw new Error('Exportación no admitida.');
+        names.push(n);
+      });
+      return '';
+    });
     if (!names.length || /^\\s*(import|export)\\s/m.test(body)) throw new Error('Módulo Kino no compatible.');
     function words(text) {
       return String(text || '').normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase().match(/[a-z0-9]+/g) || [];
     }
-    function score(item, titles) {
+    function score(item, titles, select) {
+      if (select) {
+        var fields = select(item);
+        return Math.max.apply(null, [].concat(fields).map(function (title) { return score({ title: title }, titles); }));
+      }
+      if (!Array.isArray(titles)) titles = [titles];
       var actual = words(item.title), best = 0;
       (titles || []).forEach(function (title) {
         var q = words(title);
@@ -88,13 +101,97 @@ const RUNTIME = `(function () {
       });
       return best;
     }
+    // El índice y sus marcas de importación viven juntos en esta caja.
+    // No se escribe una marca persistente para un índice que se descarta al cerrarla.
+    var index = new Map(), generation = 0, summary, catalogError;
+    var catalog = Object.freeze({
+      clear: function () { index.clear(); generation++; summary = null; },
+      importFile: async function (opts) {
+        catalogError = null;
+        try {
+          if (!opts.gzip || !/^[a-f0-9]{64}$/i.test(opts.sha256)) throw new Error('Catálogo sin suma SHA-256 válida.');
+          if (typeof DecompressionStream !== 'function' || !globalThis.crypto || !crypto.subtle) {
+            throw new Error('Este navegador no permite verificar y descomprimir el catálogo.');
+          }
+          var response = await ask({ t: 'fetch', url: String(opts.url), method: 'GET', catalog: true });
+          if (response.status !== 200 || response.body.length > 2097152) throw new Error('Descarga de catálogo incompleta.');
+          var bytes = Uint8Array.from(response.body, function (c) { return c.charCodeAt(0); });
+          var digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+          var hash = Array.from(digest, function (n) { return n.toString(16).padStart(2, '0'); }).join('');
+          if (hash !== opts.sha256.toLowerCase()) throw new Error('El catálogo no coincide con su SHA-256.');
+          var reader = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')).getReader();
+          var decoder = new TextDecoder(), size = 0, json = '';
+          for (;;) {
+            var chunk = await reader.read();
+            if (chunk.done) break;
+            size += chunk.value.length;
+            if (size > 8388608) { await reader.cancel(); throw new Error('Catálogo demasiado grande.'); }
+            json += decoder.decode(chunk.value, { stream: true });
+          }
+          var file = JSON.parse(json + decoder.decode());
+          if (!Array.isArray(file.upsert) || file.upsert.length > 20000) throw new Error('Catálogo inválido.');
+          var next = new Map();
+          file.upsert.forEach(function (item) {
+            if (!item || typeof item.id !== 'string' || typeof item.title !== 'string') throw new Error('Ficha inválida.');
+            next.set(item.id, item);
+          });
+          index = next;
+          summary = file.summary;
+          return { job: ++generation };
+        } catch (e) { catalogError = e; throw e; }
+      },
+      importStatus: function (job) {
+        if (!generation || job !== generation) throw new Error('Importación desconocida.');
+        return { state: 'done', result: { summary: summary } };
+      },
+      get: function (ids) { return ids.map(function (id) { return index.get(id); }).filter(Boolean); },
+      search: function (opts) {
+        var terms = words(opts.q), at = Math.max(0, opts.offset | 0);
+        var matches = Array.from(index.values()).filter(function (item) {
+          var text = words(item.title).join(' ');
+          return terms.every(function (term) { return text.includes(term); });
+        });
+        if (opts.order === 'title') matches.sort(function (a, b) { return a.title.localeCompare(b.title); });
+        return { items: matches.slice(at, at + Math.min(500, Math.max(1, opts.limit | 0))), total: matches.length };
+      }
+    });
+    var temporary = new Map();
+    var storage = Object.freeze({
+      get: function (key) {
+        var entry = temporary.get(key);
+        if (!entry) return useCatalog ? null : tmax.storage.get(key);
+        if (entry.until > Date.now()) return entry.value;
+        temporary.delete(key);
+        return null;
+      },
+      keys: function () {
+        var keys = new Set(useCatalog ? [] : Object.keys(store));
+        temporary.forEach(function (_, k) { if (storage.get(k) != null) keys.add(k); });
+        return Array.from(keys);
+      },
+      remove: function (key) { temporary.delete(key); if (!useCatalog) tmax.storage.set(key, null); },
+      set: function (key, value, opts) {
+        if (value == null) return storage.remove(key);
+        var ttl = Number(opts && opts.ttlMs);
+        if (!useCatalog && !(ttl > 0)) { temporary.delete(key); return tmax.storage.set(key, value); }
+        if (temporary.size >= 300 && !temporary.has(key)) throw new Error('Caché llena.');
+        if (!useCatalog && has(store, key)) tmax.storage.set(key, null);
+        temporary.set(key, { value: String(value), until: ttl > 0 ? Date.now() + ttl : Infinity });
+      }
+    });
+    var log = Object.assign(function () { tmax.log.apply(null, arguments); }, { report: function () {} });
     var kino = Object.freeze({
-      fetch: tmax.fetch, config: tmax.settings, storage: tmax.storage, log: tmax.log,
+      lang: 'es', apiVersion: apiVersion, catalog: useCatalog ? catalog : undefined,
+      fetch: async function (url, opts) {
+        var r = await tmax.fetch(url, opts), text = await r.text();
+        return Object.assign({}, r, { text: function () { return text; }, json: function () { return JSON.parse(text); } });
+      },
+      config: tmax.settings, storage: storage, log: Object.freeze(log),
       error: function (code, message) { var e = new Error(message || code); e.code = code; return e; },
       rank: Object.freeze({
         shortQuery: function (q) { return String(q || '').split(/[:,;]/)[0].trim(); },
-        filterRelevant: function (items, titles) { return items.filter(function (i) { return score(i, titles) >= 0.65; }); },
-        sortBySimilarity: function (items, titles) { return items.slice().sort(function (a, b) { return score(b, titles) - score(a, titles); }); }
+        filterRelevant: function (items, titles, select) { return items.filter(function (i) { return score(i, titles, select) >= 0.65; }); },
+        sortBySimilarity: function (items, titles, select) { return items.slice().sort(function (a, b) { return score(b, titles, select) - score(a, titles, select); }); }
       })
     });
     var exports = new Function('kino', '"use strict";\\n' + body + '\\nreturn {' + names.map(function (n) { return JSON.stringify(n) + ':' + n; }).join(',') + '};')(kino);
@@ -108,6 +205,7 @@ const RUNTIME = `(function () {
     var adapter = {};
     if (exports.home) adapter.home = async function () {
       var rows = await exports.home();
+      if (catalogError && !index.size) throw catalogError;
       return Array.isArray(rows) ? rows.map(function (r) { return Object.assign({}, r, { id: r.ref || r.id, items: items(r.items), more: !!exports.browse && !!r.ref }); }) : [];
     };
     if (exports.browse) adapter.browse = async function (ref, cursor) { return page(await exports.browse(ref, cursor)); };
@@ -123,6 +221,22 @@ const RUNTIME = `(function () {
       return Object.assign({}, r, { durationSec: r.durationMs > 0 ? Math.round(r.durationMs / 1000) : r.durationSec });
     };
     if (!adapter.resolve) throw new Error('El módulo Kino no exporta resolve.');
+    // La caja caduca por inactividad. También se puede reanudar sin visitar la portada.
+    if (useCatalog && typeof exports.ensureCatalog === 'function') {
+      var pending;
+      Object.keys(adapter).forEach(function (key) {
+        var run = adapter[key];
+        adapter[key] = async function () {
+          if (!index.size) {
+            if (!pending) pending = Promise.resolve().then(function () { return exports.ensureCatalog(); });
+            var state;
+            try { state = await pending; } finally { pending = null; }
+            if (!state || !state.ready) throw catalogError || new Error('No se pudo preparar el catálogo. Intenta de nuevo.');
+          }
+          return run.apply(null, arguments);
+        };
+      });
+    }
     return adapter;
   }
   function onMessage(e) {
@@ -134,7 +248,7 @@ const RUNTIME = `(function () {
       settings = m.settings || {};
       store = m.store || {};
       try {
-        if (m.engine === 'kino') plugin = loadKino(String(m.code));
+        if (m.engine === 'kino') plugin = loadKino(String(m.code), m.catalog, m.apiVersion);
         else (new Function('tmax', String(m.code)))(tmax);
         if (!plugin) throw new Error('El plugin no llamó a tmax.register(...).');
         post({ t: 'loaded', methods: Object.keys(plugin).filter(function (k) { return typeof plugin[k] === 'function'; }) });

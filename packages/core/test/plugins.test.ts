@@ -98,7 +98,7 @@ test('enlace a reproducir: solo de sitios declarados, cabeceras limpias', () => 
 const kino = { id: 'demo', name: 'Demo', entry: 'plugin.js', hosts: ['medio.test'], capabilities: ['home', 'resolve'] };
 
 test('Kino conserva la versión y separa los identificadores del formato nativo', () => {
-  for (const apiVersion of [8, 37]) {
+  for (const apiVersion of [8, 35, 37]) {
     const m = parsePluginManifest({ ...kino, apiVersion }, MANIFEST_URL);
     assert.equal(m.apiVersion, apiVersion);
     assert.equal(m.engine, 'kino');
@@ -113,10 +113,16 @@ test('Kino rechaza versiones desconocidas, permisos abiertos y código sin HTTPS
   for (const apiVersion of [7, 9, 38, '8', null]) {
     assert.throws(() => parsePluginManifest({ ...kino, apiVersion }, MANIFEST_URL), /API de Kino/);
   }
-  for (const apiVersion of [8, 37]) {
+  for (const apiVersion of [8, 35, 37]) {
     for (const extra of [{ hosts: [] }, { hosts: ['localhost'] }, { capabilities: [] },
       { fetchHosts: 'any' }, { streamHosts: 'any' }, { liveStreamHosts: 'any' }, { entry: 'http://medio.test/a.js' }]) {
       assert.throws(() => parsePluginManifest({ ...kino, apiVersion, ...extra }, MANIFEST_URL));
     }
   }
+});
+
+test('Kino solo activa el catálogo local si se declara', () => {
+  const m = { ...kino, apiVersion: 37 };
+  assert.equal(parsePluginManifest(m, MANIFEST_URL).kinoCatalog, false);
+  assert.equal(parsePluginManifest({ ...m, capabilities: ['resolve', 'catalog'] }, MANIFEST_URL).kinoCatalog, true);
 });

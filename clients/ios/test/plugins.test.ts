@@ -1,10 +1,12 @@
 // La caja de plugins y el plugin de Internet Archive, sin internet: la "red" son respuestas inventadas.
 import assert from 'node:assert/strict';
+import { gzipSync } from 'node:zlib';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import vm from 'node:vm';
 
-import { hostAllowed, normalizeEpisodes, normalizeItems, normalizeRows, normalizeStream, parsePluginManifest } from '../../../packages/core/src/plugins.ts';
+import { hostAllowed, normalizeEpisodes, normalizeItems, normalizePage, normalizeRows, normalizeStream, parsePluginManifest } from '../../../packages/core/src/plugins.ts';
 import { SANDBOX_HTML, SANDBOX_RUNTIME } from '../src/plugins/sandbox.ts';
 
 const PLUGIN_DIR = new URL('../../../plugins/internet-archive/', import.meta.url);
@@ -12,7 +14,7 @@ const PLUGIN_DIR = new URL('../../../plugins/internet-archive/', import.meta.url
 type Reply = { status: number; body: string };
 
 /** Arranca la caja en un contexto aislado y hace de "app": revisa sitios y contesta las peticiones. */
-function boot(code: string, hosts: string[], net: (url: string) => Reply, settings: Record<string, string> = {}, engine?: 'kino') {
+function boot(code: string, hosts: string[], net: (url: string) => Reply, settings: Record<string, string> = {}, engine?: 'kino', catalog = false) {
   const handlers: ((e: { data: string }) => void)[] = [];
   const asked: string[] = [];
   const waits = new Map<number, (v: { ok: boolean; value?: unknown; error?: string }) => void>();
@@ -21,7 +23,7 @@ function boot(code: string, hosts: string[], net: (url: string) => Reply, settin
   const toBox = (m: unknown) => setTimeout(() => handlers.forEach((h) => h({ data: JSON.stringify(m) })), 0);
   const fromBox = (s: string) => {
     const m = JSON.parse(s) as Record<string, unknown>;
-    if (m.t === 'ready') toBox({ t: 'load', code, engine, settings, store: {} });
+    if (m.t === 'ready') toBox({ t: 'load', code, engine, catalog, settings, store: {} });
     else if (m.t === 'loaded' || m.t === 'loadError') loaded(m);
     else if (m.t === 'fetch') {
       const url = String(m.url);
@@ -32,7 +34,7 @@ function boot(code: string, hosts: string[], net: (url: string) => Reply, settin
     } else if (m.t === 'result') waits.get(Number(m.id))?.(m as never);
   };
   const win = { ReactNativeWebView: { postMessage: fromBox }, addEventListener: (_: string, h: (e: { data: string }) => void) => handlers.push(h) };
-  const ctx = vm.createContext({ window: win, document: { addEventListener: () => {} }, setInterval, clearInterval, setTimeout, console });
+  const ctx = vm.createContext({ window: win, document: { addEventListener: () => {} }, setInterval, clearInterval, setTimeout, console, Blob, DecompressionStream, TextDecoder, crypto });
   vm.runInContext(SANDBOX_RUNTIME, ctx);
   let n = 0;
   const call = (method: string, ...args: unknown[]) =>
@@ -208,4 +210,50 @@ test('Kino: película, permiso de red y rechazo de fuentes DRM', async () => {
   assert.equal(normalizeStream(await box.call('resolve', 'medio.test'), ['medio.test']).durationSec, 91);
   await assert.rejects(box.call('resolve', 'otro.test'), /bloqueado/);
   await assert.rejects(box.call('resolve', 'protegido'), /no compatible/);
+});
+
+test('Kino 35: configuración de módulo, búsqueda por autor y caché por caja', async () => {
+  const code = `
+    export const options = { title: 'Relatos', artist: 'María' };
+    export async function search({ q }) {
+      const r = await kino.fetch('https://medio.test/info');
+      kino.storage.set('dato', r.json().id, { ttlMs: 60000 });
+      kino.log.report('prueba');
+      return kino.rank.filterRelevant([{ ...options, ref: kino.storage.get('dato') }], q, x => [x.title, x.artist]);
+    }
+    export function resolve() {
+      const keys = kino.storage.keys();
+      kino.storage.remove('dato');
+      return { url: 'https://medio.test/' + keys.length };
+    }
+  `;
+  const box = boot(code, ['medio.test'], () => ({ status: 200, body: '{"id":"uno"}' }), {}, 'kino');
+  assert.equal((await box.ready).t, 'loaded');
+  assert.equal(normalizeItems(await box.call('search', 'maria'))[0].id, 'uno');
+  for (const n of [1, 0]) {
+    assert.equal(normalizeStream(await box.call('resolve'), ['medio.test']).url, 'https://medio.test/' + n);
+  }
+});
+
+test('Kino: importa gzip verificado, aísla los índices y rechaza archivos alterados', async () => {
+  const data = gzipSync(JSON.stringify({ upsert: [{ id: 'uno', title: 'Animación' }], summary: { count: 1 } }));
+  const digest = createHash('sha256').update(data).digest('hex');
+  const code = `
+    async function home() {
+      const { job } = await kino.catalog.importFile({ url: 'https://medio.test/lista', gzip: true, sha256: '${digest}' });
+      const status = await kino.catalog.importStatus(job);
+      return [{ id: 'fila', title: String(status.result.summary.count), items: await kino.catalog.get(['uno']) }];
+    }
+    async function search({ q }) { return kino.catalog.search({ q, offset: 0, limit: 10 }); }
+    function resolve() { return { url: 'https://medio.test/uno' }; }
+    export { home, search, resolve };
+  `;
+  const start = (body: string) => boot(code, ['medio.test'], () => ({ status: 200, body }), {}, 'kino', true);
+  const first = start(data.toString('latin1'));
+  const other = start('alterado');
+  for (const box of [first, other]) assert.equal((await box.ready).t, 'loaded');
+  assert.equal(normalizeRows(await first.call('home'))[0].title, '1');
+  assert.equal(normalizePage(await first.call('search', 'animacion')).items[0].id, 'uno');
+  assert.equal(normalizePage(await other.call('search', 'animacion')).items.length, 0);
+  await assert.rejects(other.call('home'), /SHA-256/);
 });

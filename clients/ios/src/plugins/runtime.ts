@@ -135,7 +135,7 @@ export function handleBoxMessage(key: string, data: string, send: (s: string) =>
       void (async () => {
         const [code, info, store] = await Promise.all([getPluginCode(b.id), getPlugin(b.id), getPluginStore(b.id)]);
         if (!code || !info) return b.startFail(new PluginError('Ese plugin ya no está instalado.'));
-        send(JSON.stringify({ t: 'load', code, engine: info.manifest.engine, settings: info.settings, store }));
+        send(JSON.stringify({ t: 'load', code, engine: info.manifest.engine, catalog: info.manifest.kinoCatalog, apiVersion: info.manifest.apiVersion, settings: info.settings, store }));
       })().catch((e: unknown) => b.startFail(new PluginError(String(e))));
       break;
     case 'loaded':
@@ -192,7 +192,15 @@ async function doFetch(b: Box, m: Record<string, unknown>): Promise<Record<strin
   const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT);
   try {
     const res = await fetch(url, { method, headers, body: method === 'POST' && typeof m.body === 'string' ? m.body : undefined, signal: ctrl.signal });
-    const body = method === 'HEAD' ? '' : await res.text();
+    let body = '';
+    if (m.catalog === true && b.manifest.engine === 'kino' && b.manifest.kinoCatalog) {
+      // Un carácter por byte para transportar gzip sin perder datos al decodificar UTF-8.
+      const limit = 2 * 1024 * 1024;
+      if (Number(res.headers.get('content-length')) > limit) throw new Error('Catálogo demasiado grande');
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      if (bytes.length > limit) throw new Error('Catálogo demasiado grande');
+      for (let i = 0; i < bytes.length; i += 8192) body += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    } else if (method !== 'HEAD') body = await res.text();
     if (body.length > MAX_BODY) return { t: 'fetched', id, ok: false, error: 'La respuesta es demasiado grande.' };
     const out: Record<string, string> = {};
     let n = 0;
