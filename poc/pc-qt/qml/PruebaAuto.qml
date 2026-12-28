@@ -202,6 +202,8 @@ Item {
         ["el bueno sí", () => cerebro.pedir("abrirBloqueos", ["1234"], () => r.releer()), () => r.grupos.cuantos === 4],
         ["entra al perfil infantil: lo bloqueado no está", () => r.usarPerfil(r.perfiles[1].id), () => r.ajustes.perfil.kid && r.grupos.cuantos === 3],
         ["Ajustes", () => r.capa = "ajustes", () => r.capa === "ajustes"], ["foto", "ajustes"], ["sale", Qt.Key_Escape, () => r.capa === ""],
+        ["se abre el cuadro para elegir archivo", () => r.pedirArchivo("importar"), () => r.elArchivo.visible], ["y se cierra", () => r.elArchivo.close(), () => !r.elArchivo.visible],
+        ["y el de guardar", () => r.pedirArchivo("tv"), () => r.elArchivo.visible], ["también se cierra", () => r.elArchivo.close(), () => !r.elArchivo.visible],
         ["agregar lista", () => r.agregarLista(), () => r.capa === "fuente"], ["Portal Stalker", () => clicBoton("", "Portal Stalker"), () => !!busca((x) => x.titulo === "MAC")], ["más opciones", () => clicBoton("", "Más opciones"), () => !!busca((x) => x.titulo === "Device ID 2")], ["foto", "agregar"]
     ]
     Timer {

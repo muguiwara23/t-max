@@ -45,6 +45,6 @@ if(UNIX AND NOT APPLE)
   set(CPACK_DEBIAN_FILE_NAME T-Max-Qt-Linux.deb)
   # Usa el Qt y el mpv del sistema: por eso pesa muy poco. Ubuntu/Lubuntu 24.04 o más nuevo.
   set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
-  set(CPACK_DEBIAN_PACKAGE_DEPENDS "libmpv2, libqt6sql6-sqlite, libqt6svg6, qml6-module-qtquick, qml6-module-qtquick-window, qml6-module-qtquick-dialogs, qml6-module-qtqml, qml6-module-qtqml-models, qml6-module-qtqml-workerscript, qt6-qpa-plugins")
+  set(CPACK_DEBIAN_PACKAGE_DEPENDS "libmpv2, libqt6sql6-sqlite, libqt6svg6, qml6-module-qtquick, qml6-module-qtquick-window, qml6-module-qtquick-dialogs, qml6-module-qt-labs-folderlistmodel, qml6-module-qtquick-controls, qml6-module-qtquick-layouts, qml6-module-qtquick-templates, qml6-module-qtqml, qml6-module-qtqml-models, qml6-module-qtqml-workerscript, qt6-qpa-plugins")
   include(CPack)
 endif()

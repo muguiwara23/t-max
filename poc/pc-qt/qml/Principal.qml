@@ -777,6 +777,7 @@ Window {
     Dialogo { id: dialogo; anchors.fill: parent }
     readonly property alias elMenu: menu
     readonly property alias elDialogo: dialogo
+    readonly property alias elArchivo: archivo
     Component.onCompleted: if (registro.cierre && prueba.lista === "") capa = "cierre"
     Timer { interval: 1; running: true; onTriggered: r.arrancar() }
     Loader { active: prueba.lista !== ""; source: active ? "PruebaAuto.qml" : ""; onLoaded: item.r = r }
