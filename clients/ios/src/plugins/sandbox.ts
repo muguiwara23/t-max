@@ -74,7 +74,10 @@ const RUNTIME = `(function () {
       names.push(name);
       return (asyncPart || '') + 'function ' + name + '(';
     });
-    body = body.replace(/^\\s*export\\s+const\\s+([A-Za-z_$][\\w$]*)\\s*=/gm, 'const $1 =');
+    body = body.replace(/^\\s*export\\s+const\\s+([A-Za-z_$][\\w$]*)\\s*=/gm, function (_, name) {
+      names.push(name);
+      return 'const ' + name + ' =';
+    });
     body = body.replace(/^\\s*export\\s*\\{([\\w$,\\s]+)\\}[ \\t]*;?[ \\t]*$/gm, function (_, list) {
       list.split(',').map(function (n) { return n.trim(); }).filter(Boolean).forEach(function (n) {
         if (!/^[A-Za-z_$][\\w$]*$/.test(n)) throw new Error('Exportación no admitida.');
@@ -193,14 +196,14 @@ const RUNTIME = `(function () {
       } }),
       sleep: function (ms) { return new Promise(function (done) { setTimeout(done, Math.min(3000, ms)); }); },
       fetch: async function (url, opts) {
-        if (apiVersion === 7 && opts && opts.body && opts.body.json) {
+        if (opts && opts.body && typeof opts.body === 'object' && has(opts.body, 'json')) {
           opts = Object.assign({}, opts, { body: JSON.stringify(opts.body.json),
             headers: Object.assign({}, opts.headers, { 'Content-Type': 'application/json' }) });
         }
         var r = await tmax.fetch(url, opts), text = await r.text();
         return Object.assign({}, r, { text: function () { return text; }, json: function () { return JSON.parse(text); } });
       },
-      config: tmax.settings, storage: storage, log: Object.freeze(log),
+      config: Object.freeze({ get: tmax.settings.get, all: function () { return Object.assign({}, settings); } }), storage: storage, log: Object.freeze(log),
       error: function (code, message) { var e = new Error(message || code); e.code = code; return e; },
       rank: Object.freeze({
         shortQuery: function (q) { return String(q || '').split(/[:,;]/)[0].trim(); },
@@ -212,7 +215,7 @@ const RUNTIME = `(function () {
     function item(i) {
       // La vista de series permite elegir disco y pista sin cambiar el reproductor.
       var tracks = !String(i.ref || '').startsWith('st:') && !!exports.episodes && (i.kind === 'music' || i.kind === 'podcast');
-      return Object.assign({}, i, { id: i.ref || i.id, type: i.kind === 'series' || tracks ? 'series' : 'movie', description: i.overview || i.description });
+      return Object.assign({}, i, { id: i.ref || i.id, poster: i.poster || i.logo, type: i.kind === 'series' || tracks ? 'series' : 'movie', description: i.overview || i.description });
     }
     function items(list) { return Array.isArray(list) ? list.filter(function (i) { return i && typeof i === 'object'; }).map(item) : []; }
     function page(p) { return Array.isArray(p) ? items(p) : { items: items(p && p.items), next: p && p.next }; }
@@ -224,13 +227,31 @@ const RUNTIME = `(function () {
     };
     if (exports.browse) adapter.browse = async function (ref, cursor) { return page(await exports.browse(ref, cursor)); };
     if (exports.search) adapter.search = async function (q) { return page(await exports.search({ q: q })); };
+    // Solo si falta portada normal. Cada página se pide al abrirla dentro del plugin.
+    if (!adapter.home && typeof exports.liveChannels === 'function') {
+      async function livePage(categoryId, cursor) {
+        return page(await exports.liveChannels({ categoryId: categoryId, cursor: cursor }));
+      }
+      adapter.home = async function () {
+        var categories = exports.liveCategories ? await exports.liveCategories() : [];
+        var first = Array.isArray(categories) && categories.find(function (c) { return c && c.id && !c.playlist; });
+        var id = first ? first.id : '';
+        var result = await livePage(id, null);
+        return [{ id: 'live:' + id, title: first && first.title || 'En vivo', more: !!result.next,
+          items: Array.isArray(result) ? result : result.items }];
+      };
+      adapter.browse = function (id, cursor) { return livePage(id.slice(5), cursor); };
+    }
+    if (!adapter.search && typeof exports.liveSearch === 'function') {
+      adapter.search = async function (q) { return page(await exports.liveSearch({ query: q })); };
+    }
     if (exports.details) adapter.details = async function (ref) { var d = await exports.details(ref); return d ? item(d) : null; };
     if (exports.episodes) adapter.episodes = async function (ref) {
       var result = await exports.episodes(ref), list = Array.isArray(result) ? result : result && result.episodes;
       return Array.isArray(list) ? list.map(function (e) { return Object.assign({}, e, { id: e.ref || e.id, episode: e.number || e.episode, durationSec: e.durationMs > 0 ? Math.round(e.durationMs / 1000) : e.durationSec }); }) : [];
     };
     if (exports.resolve) adapter.resolve = async function (ref) {
-      var r = await exports.resolve(ref);
+      var r = await exports.resolve(ref, {});
       if (!r || r.drm || r.signContext) throw new Error('Fuente Kino no compatible.');
       return Object.assign({}, r, { durationSec: r.durationMs > 0 ? Math.round(r.durationMs / 1000) : r.durationSec });
     };

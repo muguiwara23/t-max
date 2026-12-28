@@ -9,10 +9,13 @@ import { installPlugin, listPlugins, movePlugin, onPluginsChanged, previewPlugin
 import { pluginErrorText } from '../plugins/runtime';
 import { colors, font, radius } from '../theme';
 import { Button, Switch, T } from '../ui/kit';
+import Pressable from '../ui/Press';
+import Icon from '../ui/Icon';
 import { useIsPhone } from '../ui/layout';
 
 export default function PluginSettings() {
   const phone = useIsPhone();
+  const [expanded, setExpanded] = useState<string | null>(null);
   const [list, setList] = useState<PluginInfo[]>([]);
   const [url, setUrl] = useState('');
   const [preview, setPreview] = useState<PluginManifest | null>(null);
@@ -109,7 +112,8 @@ export default function PluginSettings() {
       {msg && <T color={msg.bad ? colors.danger : colors.textSecondary}>{msg.text}</T>}
 
       {list.length === 0 && !IS_PRO ? <T color={colors.textTertiary}>Todavía no hay plugins.</T> : null}
-      {list.map((p, i) => <PluginCard key={p.id} p={p} first={i === 0} last={i === list.length - 1} onRemove={() => remove(p)} />)}
+      {list.map((p, i) => <PluginCard key={p.id} p={p} open={expanded === p.id}
+        toggle={() => setExpanded((id) => id === p.id ? null : p.id)} first={i === 0} last={i === list.length - 1} onRemove={() => remove(p)} />)}
 
       {list.length > 0 && !IS_PRO && (
         <Button icon="refresh" label="Buscar actualizaciones" busy={busy === 'update'} style={{ alignSelf: 'flex-start' }} onPress={() => void updateAll()} />
@@ -119,31 +123,38 @@ export default function PluginSettings() {
   );
 }
 
-function PluginCard({ p, first, last, onRemove }: { p: PluginInfo; first: boolean; last: boolean; onRemove: () => void }) {
-  const phone = useIsPhone();
+function PluginCard({ p, first, last, onRemove, open, toggle }: { open: boolean; toggle: () => void; p: PluginInfo; first: boolean; last: boolean; onRemove: () => void }) {
   const [vals, setVals] = useState<Record<string, string>>(p.settings);
   const [saved, setSaved] = useState(false);
   const locked = IS_PRO || p.pro;
   const m = p.manifest;
   return (
     <View style={[styles.card, { flexDirection: 'column', alignItems: 'stretch', gap: 8 }]}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flexWrap: phone ? 'wrap' : 'nowrap' }}>
-        {m.iconUrl ? <Image source={{ uri: m.iconUrl }} style={styles.icon} /> : null}
-        <View style={{ flex: 1, gap: 2, minWidth: 160 }}>
-          <T weight="bold" color={p.enabled ? colors.text : colors.textSecondary}>{m.name} <T kind="caption" color={colors.textSecondary}>{m.version}</T></T>
-          {m.description ? <T kind="caption" color={colors.textSecondary}>{m.description}</T> : null}
-          <T kind="caption" color={colors.textTertiary}>{m.kinoAccess === 'server' ? 'Sesión temporal. Usa solo una cuenta de prueba de confianza. Al cerrar la app, vuelve a ingresar tus datos.' : 'Se conecta a: ' + m.hosts.join(', ')}{m.author ? ` · de ${m.author}` : ''}</T>
-        </View>
-        {!locked && (
-          <>
-            <Switch label="Plugin encendido" value={p.enabled} onChange={(v) => void setPluginEnabled(p.id, v)} />
-            {!first && <Button compact icon="back" onPress={() => void movePlugin(p.id, -1)} />}
-            {!last && <Button compact icon="chevron" onPress={() => void movePlugin(p.id, 1)} />}
-            <Button compact icon="trash" variant="danger" onPress={onRemove} />
-          </>
-        )}
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <Pressable onPress={toggle} accessibilityRole="button" accessibilityState={{ expanded: open }}
+          accessibilityLabel={`${open ? 'Ocultar' : 'Mostrar'} opciones de ${m.name}`}
+          style={{ flex: 1, minWidth: 0, minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <View style={{ transform: [{ rotate: open ? '90deg' : '0deg' }] }}>
+            <Icon name="chevron" size={18} color={open ? colors.accent : colors.textSecondary} />
+          </View>
+          {m.iconUrl ? <Image source={{ uri: m.iconUrl }} style={styles.icon} /> : null}
+          <T style={{ flex: 1 }} lines={2} weight="bold" color={p.enabled ? colors.text : colors.textSecondary}>{m.name}</T>
+        </Pressable>
+        {!locked && <Switch label={`Activar ${m.name}`} value={p.enabled} onChange={(v) => void setPluginEnabled(p.id, v)} />}
       </View>
-      {!locked && m.settings.length > 0 && (
+      {open && (
+        <View style={{ gap: 8 }}>
+          <T kind="caption" color={colors.textSecondary}>Versión {m.version}{m.author ? ` · ${m.author}` : ''}</T>
+          {m.description ? <T kind="caption" color={colors.textSecondary}>{m.description}</T> : null}
+          <T kind="caption" color={colors.textTertiary}>{m.kinoAccess === 'server' ? 'Sesión temporal. Usa solo una cuenta de prueba de confianza. Al cerrar la app, vuelve a ingresar tus datos.' : 'Se conecta a: ' + m.hosts.join(', ')}</T>
+          {!locked && <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {!first && <Button compact label="Subir" onPress={() => void movePlugin(p.id, -1)} />}
+            {!last && <Button compact label="Bajar" onPress={() => void movePlugin(p.id, 1)} />}
+            <Button compact icon="trash" label="Quitar" variant="danger" onPress={onRemove} />
+          </View>}
+        </View>
+      )}
+      {open && !locked && m.settings.length > 0 && (
         <View style={{ gap: 8 }}>
           {m.settings.map((s) => (
             <View key={s.key} style={{ gap: 4 }}>

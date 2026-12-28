@@ -100,7 +100,7 @@ test('enlace a reproducir: solo de sitios declarados, cabeceras limpias', () => 
 const kino = { id: 'demo', name: 'Demo', entry: 'plugin.js', hosts: ['medio.test'], capabilities: ['home', 'resolve'] };
 
 test('Kino conserva la versión y separa los identificadores del formato nativo', () => {
-  for (const apiVersion of [8, 35, 37]) {
+  for (const apiVersion of [6, 8, 9, 13, 20, 31, 35, 37]) {
     const m = parsePluginManifest({ ...kino, apiVersion }, MANIFEST_URL);
     assert.equal(m.apiVersion, apiVersion);
     assert.equal(m.engine, 'kino');
@@ -112,10 +112,10 @@ test('Kino conserva la versión y separa los identificadores del formato nativo'
 });
 
 test('Kino rechaza versiones desconocidas, permisos abiertos y código sin HTTPS', () => {
-  for (const apiVersion of [7, 9, 38, '8', null]) {
+  for (const apiVersion of [5, 7, 10, 38, '8', null]) {
     assert.throws(() => parsePluginManifest({ ...kino, apiVersion }, MANIFEST_URL), /API de Kino/);
   }
-  for (const apiVersion of [8, 35, 37]) {
+  for (const apiVersion of [6, 8, 9, 13, 20, 31, 35, 37]) {
     for (const extra of [{ hosts: [] }, { hosts: ['localhost'] }, { capabilities: [] },
       { fetchHosts: 'any' }, { streamHosts: 'any' }, { liveStreamHosts: 'any' }, { entry: 'http://medio.test/a.js' }]) {
       assert.throws(() => parsePluginManifest({ ...kino, apiVersion, ...extra }, MANIFEST_URL));
@@ -159,5 +159,12 @@ test('Tu servidor solo usa el origen elegido y no hereda hosts del manifiesto', 
   assert.ok(kinoServerMatches(server, server + '/items'));
   for (const url of ['https://casa.test/', 'http://casa.test:8443/', 'https://casa.test.otro.test:8443/']) {
     assert.equal(kinoServerMatches(server, url), false);
+  }
+});
+
+test('Las versiones de catálogo no habilitan secretos ni DRM', () => {
+  for (const apiVersion of [6, 9, 13, 20, 31]) {
+    assert.throws(() => parsePluginManifest({ ...kino, apiVersion, secrets: {} }, MANIFEST_URL), /secretos/);
+    assert.throws(() => parsePluginManifest({ ...kino, apiVersion, capabilities: ['resolve', 'drm'] }, MANIFEST_URL), /DRM/);
   }
 });

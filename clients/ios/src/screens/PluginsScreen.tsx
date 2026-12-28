@@ -2,7 +2,7 @@
 // Arriba se elige el plugin (si hay varios) y se busca; abajo, sus filas, "Continuar viendo" y la ficha de cada
 // título. Se reproduce con el mismo reproductor de Películas/Series (avance guardado, subtítulos, siguiente episodio).
 import type { PluginEpisode, PluginItem, PluginRow } from '@tmax/core';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Image, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
 import { episodePlayItem, forgetPluginProgress, moviePlayItem, pluginContinue, pluginEpisodeKey, pluginMovieKey, type PluginContinue } from '../data/plugin-vod';
@@ -10,6 +10,7 @@ import { listPlugins, onPluginsChanged, type PluginInfo } from '../data/plugins'
 import { userVodFor, type UserVod, type VodPlayRequest } from '../data/vod';
 import { clock, humanDuration, resumeFrom } from '../data/vod-mapping';
 import { pluginBrowse, pluginDetails, pluginEpisodes, pluginErrorText, pluginHome, pluginSearch } from '../plugins/runtime';
+import { centerTab, tabOffset } from '../plugins/tab-scroll';
 import { colors, font, radius } from '../theme';
 import { useBack } from '../ui/back';
 import Icon from '../ui/Icon';
@@ -20,8 +21,64 @@ import { useIsPhone } from '../ui/layout';
 
 type View_ = { kind: 'home' } | { kind: 'more'; row: PluginRow } | { kind: 'detail'; item: PluginItem; from: View_ };
 
+// Las flechas mueven la barra sin seleccionar ni cargar otros catálogos.
+function PluginTabs({ plugins, active, pick }: { plugins: PluginInfo[]; active: string; pick: (id: string) => void }) {
+  const scroll = useRef<ScrollView>(null);
+  const [width, setWidth] = useState(0);
+  const [content, setContent] = useState(0);
+  const [offset, setOffset] = useState(0);
+  const positions = useRef(new Map<string, { x: number; width: number }>());
+  const [layoutVersion, setLayoutVersion] = useState(0);
+  const overflow = width > 0 && content > width + 1;
+  const [visible, setVisible] = useState(0);
+  const last = Math.max(0, content - visible);
+
+  useEffect(() => {
+    const selected = positions.current.get(active);
+    if (!selected || !visible) return;
+    const x = centerTab(content, visible, selected.x, selected.width);
+    scroll.current?.scrollTo({ x, animated: false });
+  }, [active, layoutVersion, content, visible]);
+
+  const arrow = (dir: -1 | 1) => {
+    const disabled = dir < 0 ? offset <= 1 : offset >= last - 1;
+    return (
+      <Pressable accessibilityRole="button" accessibilityLabel={dir < 0 ? 'Ver plugins anteriores' : 'Ver más plugins'}
+        disabled={disabled} accessibilityState={{ disabled }} style={[styles.backBtn, disabled && { opacity: 0.35 }]}
+        onPress={() => scroll.current?.scrollTo({ x: tabOffset(content, visible, offset, dir), animated: true })}>
+        <Icon name={dir < 0 ? 'back' : 'chevron'} size={20} />
+      </Pressable>
+    );
+  };
+  return (
+    <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
+      style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+      {overflow && arrow(-1)}
+      <ScrollView horizontal ref={scroll} showsHorizontalScrollIndicator={false} style={{ flex: 1, minWidth: 0 }}
+        contentContainerStyle={{ alignItems: 'center', paddingVertical: 4 }}
+        onLayout={(e) => setVisible(e.nativeEvent.layout.width)}
+        onContentSizeChange={(w) => setContent(w)} scrollEventThrottle={16}
+        onScroll={(e) => setOffset(e.nativeEvent.contentOffset.x)}>
+        {plugins.map((p) => (
+          <View key={p.id} onLayout={(e) => {
+            const { x, width: tabWidth } = e.nativeEvent.layout;
+            const old = positions.current.get(p.id);
+            if (old?.x === x && old.width === tabWidth) return;
+            positions.current.set(p.id, { x, width: tabWidth });
+            if (p.id === active) setLayoutVersion((v) => v + 1);
+          }}>
+            <Chip label={p.manifest.name} active={p.id === active} onPress={() => pick(p.id)} />
+          </View>
+        ))}
+      </ScrollView>
+      {overflow && arrow(1)}
+    </View>
+  );
+}
+
 export default function PluginsScreen({ progressVersion, onPlay }: { progressVersion: number; onPlay: (r: VodPlayRequest) => void }) {
   const phone = useIsPhone();
+  const request = useRef(0);
   const [plugins, setPlugins] = useState<PluginInfo[]>([]);
   const [pid, setPid] = useState<string | null>(null);
   const [view, setView] = useState<View_>({ kind: 'home' });
@@ -40,6 +97,16 @@ export default function PluginsScreen({ progressVersion, onPlay }: { progressVer
     return onPluginsChanged(load);
   }, []);
 
+  // También se puede cambiar de plugin al desactivar o quitar la pestaña activa.
+  useEffect(() => {
+    request.current++;
+    setView({ kind: 'home' });
+    setResults(null);
+    setSearching(false);
+    setSearchErr(null);
+    setQ('');
+  }, [pid]);
+
   const back = () => {
     if (view.kind === 'detail') setView(view.from);
     else if (view.kind === 'more') setView({ kind: 'home' });
@@ -51,6 +118,9 @@ export default function PluginsScreen({ progressVersion, onPlay }: { progressVer
   useBack(view.kind !== 'home' || !!results, back);
 
   const pick = (id: string) => {
+    request.current++;
+    setSearching(false);
+    setSearchErr(null);
     setPid(id);
     setView({ kind: 'home' });
     setResults(null);
@@ -59,16 +129,19 @@ export default function PluginsScreen({ progressVersion, onPlay }: { progressVer
 
   const search = async () => {
     if (!pid || !q.trim()) return;
+    const token = ++request.current;
     setSearching(true);
     setSearchErr(null);
     setView({ kind: 'home' });
     try {
-      setResults(await pluginSearch(pid, q));
+      const hits = await pluginSearch(pid, q);
+      if (token === request.current) setResults(hits);
     } catch (e) {
+      if (token !== request.current) return;
       setResults([]);
       setSearchErr(pluginErrorText(e));
     } finally {
-      setSearching(false);
+      if (token === request.current) setSearching(false);
     }
   };
 
@@ -89,16 +162,14 @@ export default function PluginsScreen({ progressVersion, onPlay }: { progressVer
           <Pressable onPress={back} style={styles.backBtn} accessibilityLabel="Atrás"><Icon name="back" size={20} /></Pressable>
         ) : null}
         {plugins.length > 1 ? (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, maxWidth: phone ? '100%' : '50%' }}>
-            {plugins.map((p) => <Chip key={p.id} label={p.manifest.name} active={p.id === pid} onPress={() => pick(p.id)} />)}
-          </ScrollView>
+          <PluginTabs plugins={plugins} active={plugin.id} pick={pick} />
         ) : (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
             {plugin.manifest.iconUrl ? <Image source={{ uri: plugin.manifest.iconUrl }} style={styles.icon} /> : null}
             <T kind="title" weight="bold">{plugin.manifest.name}</T>
           </View>
         )}
-        <View style={[styles.search, phone && { minWidth: '100%' }]}>
+        <View style={[styles.search, phone ? { minWidth: '100%' } : plugins.length > 1 && { flex: 0.5, maxWidth: 420 }]}>
           <Icon name="search" size={18} color={colors.textSecondary} />
           <TextInput value={q} onChangeText={setQ} onSubmitEditing={() => void search()} returnKeyType="search"
             placeholder={`Buscar en ${plugin.manifest.name}`} placeholderTextColor={colors.textTertiary}

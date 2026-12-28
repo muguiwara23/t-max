@@ -104,6 +104,8 @@ export function resolveUrl(ref: string, base: string): string | null {
 
 // ---------------------------------------------------------------- manifiesto
 
+// Versiones con el contrato básico de catálogo, sin permisos adicionales implícitos.
+const KINO_CATALOG_APIS = [6, 8, 9, 13, 20, 31, 35, 37];
 const ID_RE = /^[a-z0-9][a-z0-9._-]{1,63}$/;
 const HOST_RE = /^(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
 const KEY_RE = /^[a-zA-Z][a-zA-Z0-9_]{0,31}$/;
@@ -125,14 +127,17 @@ export function parsePluginManifest(raw: unknown, manifestUrl: string): PluginMa
       : m.apiVersion === 35 && m.streamHosts === 'any' && m.id === 'kino-radio' ? 'radio'
       : m.apiVersion === 35 && m.streamHosts === 'any' && m.fetchHosts === 'any' && m.id === 'kino-podcast' ? 'podcast'
       : undefined;
-    if (!access && m.apiVersion !== 8 && m.apiVersion !== 35 && m.apiVersion !== 37) {
-      throw new PluginError('Versión de API de Kino no admitida. Esta prueba acepta las versiones 8, 35 y 37 y la 7 solo para Tu servidor.');
+    if (typeof m.apiVersion !== 'number' || (!access && !KINO_CATALOG_APIS.includes(m.apiVersion))) {
+      throw new PluginError(`Versión de API de Kino no admitida. Catálogos: ${KINO_CATALOG_APIS.join(', ')}. La 7 requiere Tu servidor.`);
+    }
+    if (m.secrets !== undefined || (Array.isArray(m.capabilities) && m.capabilities.includes('drm'))) {
+      throw new PluginError('Este plugin requiere secretos o DRM que T-Max no admite.');
     }
     if (!Array.isArray(m.capabilities) || !m.capabilities.includes('resolve') ||
         !Array.isArray(m.hosts) || m.hosts.some(h => typeof h !== 'string') ||
         (m.fetchHosts !== undefined && access !== 'podcast') ||
         (m.streamHosts !== undefined && access !== 'radio' && access !== 'podcast') || m.liveStreamHosts !== undefined) {
-      throw new PluginError('Este manifiesto Kino pide permisos todavía no compatibles.');
+      throw new PluginError('El plugin debe declarar sus sitios y resolver enlaces sin permisos de red abiertos.');
     }
     const native = parsePluginManifest({ ...m, tmaxPlugin: 1, hosts: access === 'server' ? ['pending.invalid'] : m.hosts }, manifestUrl);
     if (native.id.length > 58 || !/^[a-z0-9][a-z0-9._-]{1,57}$/.test(native.id)) {

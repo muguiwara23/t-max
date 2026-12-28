@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import vm from 'node:vm';
 
+import { centerTab, tabOffset } from '../src/plugins/tab-scroll.ts';
 import { hostAllowed, normalizeEpisodes, normalizeItems, normalizePage, normalizeRows, normalizeStream, parsePluginManifest } from '../../../packages/core/src/plugins.ts';
 import { SANDBOX_HTML, SANDBOX_RUNTIME } from '../src/plugins/sandbox.ts';
 
@@ -287,4 +288,51 @@ test('Tu servidor mantiene su sesión en memoria y admite una petición JSON', a
   const result = await box.call('resolve') as { id: string; url: string };
   assert.equal(result.id.length, 36);
   assert.equal(result.url, 'https://casa.test/video');
+});
+
+test('Pestañas: ambas flechas alcanzan los extremos y el cambio de tamaño conserva la selección visible', () => {
+  assert.equal(tabOffset(800, 400, 0, -1), 0);
+  assert.equal(tabOffset(800, 400, 0, 1), 320);
+  assert.equal(tabOffset(800, 400, 320, 1), 400);
+  assert.equal(tabOffset(800, 400, 400, -1), 80);
+  assert.equal(centerTab(800, 400, 350, 100), 200);
+  assert.equal(centerTab(800, 200, 700, 100), 600);
+  assert.equal(centerTab(800, 900, 700, 100), 0);
+});
+
+for (const apiVersion of [6, 9, 13, 20, 31]) {
+  test(`Kino API ${apiVersion}: catálogo, búsqueda y reproducción con dominio declarado`, async () => {
+    const code = `
+      const movie = { ref: 'uno', title: 'Corto ' + kino.apiVersion, kind: 'movie' };
+      export const home = async () => [{ id: 'fila', title: 'Cortos', items: [movie] }];
+      export const search = ({ q }) => q === movie.title ? [movie] : [];
+      export const resolve = (ref, options) => ({ url: 'https://medio.test/' + ref });
+    `;
+    const box = boot(code, ['medio.test'], () => assert.fail(), {}, 'kino', false, apiVersion);
+    assert.equal((await box.ready).t, 'loaded');
+    const movie = normalizeRows(await box.call('home'))[0].items[0];
+    assert.equal(movie.title, 'Corto ' + apiVersion);
+    assert.deepEqual(normalizeItems(await box.call('search', movie.title)), [movie]);
+    assert.equal(normalizeStream(await box.call('resolve', movie.id), ['medio.test']).url, 'https://medio.test/uno');
+  });
+}
+
+test('Kino: canales paginados y búsqueda sin portada propia', async () => {
+  const code = `
+    export function liveCategories() { return [{ id: 'live', title: 'En vivo' }]; }
+    export function liveChannels({ categoryId, cursor }) {
+      if (categoryId !== 'live') throw Error('Categoría equivocada');
+      return { items: [{ title: 'Canal', ref: cursor || 'uno', logo: 'https://medio.test/logo' }], next: cursor ? null : 'dos' };
+    }
+    export function liveSearch({ query }) { return [{ title: query, ref: 'uno' }]; }
+    export function resolve(ref) { return { url: 'https://medio.test/' + ref }; }
+  `;
+  const box = boot(code, ['medio.test'], () => assert.fail(), {}, 'kino', false, 13);
+  assert.equal((await box.ready).t, 'loaded');
+  const [row] = normalizeRows(await box.call('home'));
+  assert.equal(row.more, true);
+  assert.equal(row.items[0].poster, 'https://medio.test/logo');
+  const page = normalizePage(await box.call('browse', row.id, 'dos'));
+  assert.equal(page.items[0].id, 'dos');
+  assert.equal(normalizeItems(await box.call('search', 'Canal'))[0].title, 'Canal');
 });
