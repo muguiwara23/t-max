@@ -1,1 +1,2 @@
-{ "compilerOptions": { "target": "ES2022", "module": "ESNext", "moduleResolution": "Bundler", "allowImportingTsExtensions": true, "noEmit": true, "strict": true, "lib": ["ES2022"], "types": [] }, "include": ["cerebro.ts"] }
+{ "compilerOptions": { "target": "ES2022", "module": "ESNext", "moduleResolution": "Bundler", "allowImportingTsExtensions": true, "noEmit": true, "strict": true, "lib": ["ES2022", "DOM"], "types": [], "resolveJsonModule": true, "skipLibCheck": true,
+  "paths": { "@tmax/core": ["./piezas/core.ts"], "@shared/*": ["../../../clients/ios/src/*"], "expo-sqlite": ["./piezas/sqlite.ts"], "expo-secure-store": ["./piezas/llaves.ts"], "react-native": ["./piezas/rn.ts"] } }, "include": ["cerebro.ts", "piezas"] }

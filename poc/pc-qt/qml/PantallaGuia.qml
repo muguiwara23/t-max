@@ -3,9 +3,12 @@ import QtQuick
 Rectangle {
     id: g
     property double ahora
-    property string viendo
+    property string viendo // clave del canal que se ve
+    property var canales    // Filas
     property real anchoVideo: 0
     signal salir()
+    property bool hay: true
+    function falta(c) { if (c && c.tipo === "stalker" && !cerebro.programaEn(c.fuente, c.epg, c.key, ahora).titulo) cerebro.pedirCorta(c.key); }
     signal elegir(int fila, bool enVivo, var programa)
 
     readonly property double media: 30 * 60 * 1000
@@ -15,8 +18,8 @@ Rectangle {
     property int fila: 0
     property double cursor: 0                            // el momento marcado: manda en qué programa se está
     property double desde: 0                             // primera hora visible
-    readonly property int canalId: { cerebro.canales.grupo; const c = cerebro.canales.canal(fila); return c.canalId === undefined ? -1 : c.canalId; }
-    readonly property var marcada: { cerebro.versionGuia; return celdaEn(canalId, cursor); }
+    readonly property var canal: { canales.cuantos; return canales.en(fila); }
+    readonly property var marcada: { cerebro.versionGuia; return celdaEn(canal, cursor); }
 
     color: "#0A0B0D"
     function hora(ms) { const d = new Date(ms), h = d.getHours(), m = d.getMinutes(); return (h % 12 || 12) + ":" + (m < 10 ? "0" : "") + m + (h < 12 ? " a. m." : " p. m."); }
@@ -28,9 +31,9 @@ Rectangle {
     function abrir(f) { ahora = Date.now(); fila = Math.max(0, f); cursor = ahora; desde = redonda(ahora); rejilla.positionViewAtIndex(fila, ListView.Center); }
 
     /** Los programas de un canal entre dos horas, sin huecos: donde no hay datos va una celda vacía. */
-    function celdas(id, a, b) {
+    function celdas(c, a, b) {
         const r = []; let t = a;
-        for (const p of cerebro.programas(id, a, b)) {
+        for (const p of cerebro.programas(c.fuente || "", c.epg || "", c.key || "", a, b)) {
             if (p.fin <= t) continue; // encimado con el anterior
             if (p.inicio > t) r.push({ titulo: "", inicio: t, fin: p.inicio, desde: t });
             r.push({ titulo: p.titulo, descripcion: p.descripcion, inicio: p.inicio, fin: p.fin, desde: Math.max(t, p.inicio) });
@@ -39,28 +42,28 @@ Rectangle {
         if (t < b) r.push({ titulo: "", inicio: t, fin: b, desde: t });
         return r;
     }
-    function celdaEn(id, t) {
-        for (const c of celdas(id, desde, desde + alcance)) if (c.desde <= t && t < c.fin) return c;
+    function celdaEn(canal, t) {
+        for (const c of celdas(canal, desde, desde + alcance)) if (c.desde <= t && t < c.fin) return c;
         return { titulo: "", inicio: t, fin: t + media, desde: t };
     }
-    function mover(d) { const n = cerebro.canales.cuantos; if (n) fila = Math.max(0, Math.min(n - 1, fila + d)); }
+    function mover(d) { const n = canales.cuantos; if (n) fila = Math.max(0, Math.min(n - 1, fila + d)); }
     /** Mueve las horas a la vista (con el mouse), sin salirse de lo que hay. */
-    function correr(d) { desde = Math.max(redonda(ahora) - 4 * media, Math.min(redonda(ahora) + 47 * 3600000 - alcance, desde + d * 3 * media)); cursor = Math.max(desde, Math.min(desde + alcance - 1, cursor)); }
+    function correr(d) { desde = Math.max(redonda(ahora) - 48 * media, Math.min(redonda(ahora) + 71 * 3600000 - alcance, desde + d * 3 * media)); cursor = Math.max(desde, Math.min(desde + alcance - 1, cursor)); }
     function aAhora() { desde = redonda(ahora); cursor = ahora; }
     function accion(a) {
         if (a === "arriba") mover(-1); else if (a === "abajo") mover(1);
         else if (a === "canalmas") mover(-6); else if (a === "canalmenos") mover(6);
         else if (a === "derecha") {
             const t = marcada.fin;
-            if (t >= redonda(ahora) + 47 * 3600000) return;
+            if (t >= redonda(ahora) + 71 * 3600000) return;
             while (t > desde + alcance - media) desde += media;
             cursor = t;
         } else if (a === "izquierda") {
-            const t = marcada.inicio - 1, tope = redonda(ahora) - 2 * 3600000;
+            const t = marcada.inicio - 1, tope = redonda(ahora) - 24 * 3600000;
             if (t < tope) return;
             while (t < desde) desde -= media;
-            cursor = Math.max(tope, celdaEn(canalId, t).desde);
-        } else if (a === "ok") elegir(fila, marcada.inicio <= ahora && ahora < marcada.fin, marcada);
+            cursor = Math.max(tope, celdaEn(canal, t).desde);
+        } else if (a === "opciones" || a === "ok") elegir(fila, marcada.inicio <= ahora && ahora < marcada.fin, marcada);
         else if (a === "atras") salir();
     }
 
@@ -68,7 +71,7 @@ Rectangle {
     Boton { x: 24; y: 24; icono: "back"; ayuda: ""; onTocado: g.salir() }
     Column {
         x: 96; y: 26; width: parent.width - g.anchoVideo - 152; spacing: 8
-        Letra { width: parent.width; color: "#A4AAB4"; text: { cerebro.canales.grupo; const c = cerebro.canales.canal(g.fila); return c.nombre ? c.numero + " · " + c.nombre : ""; } }
+        Letra { width: parent.width; color: "#A4AAB4"; text: g.canal.nombre ? g.canal.numero + " · " + g.canal.nombre : "" }
         Letra { width: parent.width; font.pixelSize: 28; font.weight: Font.Bold; text: g.marcada.titulo || "Sin información" }
         Letra { width: parent.width; color: "#D7F36A"; font.weight: Font.DemiBold; text: g.marcada.titulo ? g.dia(g.marcada.inicio) + ", " + g.hora(g.marcada.inicio) + " – " + g.hora(g.marcada.fin) : "" }
         Letra { width: parent.width; color: "#A4AAB4"; wrapMode: Text.Wrap; maximumLineCount: 4; lineHeight: 1.15; text: g.marcada.descripcion || "" }
@@ -95,7 +98,7 @@ Rectangle {
         id: rejilla
         x: 24; y: 304; width: parent.width - 48; height: parent.height - y - 20
         clip: true; reuseItems: true; spacing: 4
-        model: g.visible ? cerebro.canales : null
+        model: g.visible ? g.canales : null
         currentIndex: g.fila
         highlightMoveDuration: 90; highlightRangeMode: control.conMouse ? ListView.NoHighlightRange : ListView.ApplyRange
         preferredHighlightBegin: height * 0.2; preferredHighlightEnd: height * 0.8
@@ -103,23 +106,22 @@ Rectangle {
         delegate: Item {
             id: f
             required property int index
-            required property string nombre
-            required property int numero
-            required property string logo
-            required property int canalId
+            required property var dato
+            // En portales, la guía corta de los canales a la vista.
+            Component.onCompleted: g.falta(dato); onDatoChanged: g.falta(dato)
             readonly property bool mia: index === g.fila
             width: rejilla.width; height: 58
             Rectangle {
                 width: g.anchoCanal - 6; height: parent.height; radius: 12; color: rn.containsMouse ? "#2B3038" : f.mia ? "#252930" : "#14161A"
                 MouseArea { id: rn; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { g.fila = f.index; g.aAhora(); g.elegir(f.index, true, ({})); } }
-                Image { id: im; x: 12; width: f.logo ? 40 : 0; height: 32; anchors.verticalCenter: parent.verticalCenter; source: f.logo; asynchronous: true; fillMode: Image.PreserveAspectFit; sourceSize: Qt.size(80, 64) }
-                Letra { x: im.x + im.width + (f.logo ? 10 : 0); width: parent.width - x - 10; anchors.verticalCenter: parent.verticalCenter; text: f.numero + "  " + f.nombre; font.pixelSize: 15; font.weight: f.mia ? Font.DemiBold : Font.Normal
-                    color: { cerebro.canales.grupo; return g.viendo !== "" && cerebro.canales.canal(f.index).direccion === g.viendo ? "#D7F36A" : "#F4F5F7"; } }
+                Image { id: im; x: 12; width: f.dato.logo ? 40 : 0; height: 32; anchors.verticalCenter: parent.verticalCenter; source: f.dato.logo; asynchronous: true; fillMode: Image.PreserveAspectFit; sourceSize: Qt.size(80, 64) }
+                Letra { x: im.x + im.width + (f.dato.logo ? 10 : 0); width: parent.width - x - 10; anchors.verticalCenter: parent.verticalCenter; text: f.dato.numero + "  " + f.dato.nombre; font.pixelSize: 15; font.weight: f.mia ? Font.DemiBold : Font.Normal
+                    color: g.viendo !== "" && f.dato.key === g.viendo ? "#D7F36A" : "#F4F5F7" }
             }
             Item {
                 x: g.anchoCanal; width: parent.width - x; height: parent.height; clip: true
                 Repeater {
-                    model: { cerebro.versionGuia; return g.celdas(f.canalId, g.desde, g.desde + g.alcance); }
+                    model: { cerebro.versionGuia; return g.celdas(f.dato, g.desde, g.desde + g.alcance); }
                     Rectangle {
                         required property var modelData
                         readonly property bool marcado: f.mia && modelData.desde <= g.cursor && g.cursor < modelData.fin
@@ -132,7 +134,7 @@ Rectangle {
                             text: parent.modelData.titulo || "Sin información"; font.weight: parent.enVivo ? Font.DemiBold : Font.Normal
                             color: parent.marcado ? "#0A0B0D" : !parent.modelData.titulo ? "#6C727C" : "#F4F5F7" }
                         // Un clic en lo que está al aire lo pone (otro clic: pantalla completa); en lo demás, muestra de qué trata.
-                        MouseArea { id: rp; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { const vivo = parent.enVivo; g.fila = f.index; g.cursor = Math.max(parent.modelData.desde, g.desde); if (vivo) g.accion("ok"); } }
+                        MouseArea { id: rp; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { g.fila = f.index; g.cursor = Math.max(parent.modelData.desde, g.desde); if (parent.modelData.titulo || parent.enVivo) g.accion("ok"); } }
                     }
                 }
             }
@@ -145,10 +147,10 @@ Rectangle {
         x: rejilla.x + g.anchoCanal + lugar - 1; y: horas.y + 28; width: 2; height: rejilla.y + rejilla.height - y; color: "#D7F36A"; opacity: 0.5
     }
     Rectangle {
-        visible: !cerebro.hayGuia
+        visible: { cerebro.versionGuia; return !g.hay; }
         anchors.centerIn: rejilla
         width: sin.implicitWidth + 48; height: 56; radius: 28; color: "#252930"
-        Letra { id: sin; anchors.centerIn: parent; text: cerebro.mensajeGuia || "Todavía no hay guía." }
+        Letra { id: sin; anchors.centerIn: parent; text: "Esta lista no trae guía, o todavía se está bajando." }
     }
     Barra { de: rejilla }
 }

@@ -24,6 +24,9 @@ Image {
         speed: '<path d="M4 17a8.5 8.5 0 1 1 16 0"/><path d="m12 15 4-5"/>',
         mudo: '<path d="M4 9v6h4l5 4V5L8 9z"/><path d="m17 9.5 5 5M22 9.5l-5 5"/>', pistas: '<path d="M4 10v4M8 6v12M12 9v6M16 4v16M20 10v4"/>',
         reloj: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', izq: '<path d="m15 18-6-6 6-6"/>',
+        mas: '<path d="M5 12h.01M12 12h.01M19 12h.01"/>', abajo: '<path d="m6 9 6 6 6-6"/>', arriba: '<path d="m6 15 6-6 6 6"/>', editar: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
+        basura: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>', ojo: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>', noojo: '<path d="M3 3l18 18M10 5.2A10 10 0 0 1 12 5c6 0 10 7 10 7a17 17 0 0 1-3 3.6M6.5 6.7A17 17 0 0 0 2 12s4 7 10 7a10 10 0 0 0 4.5-1.1"/>',
+        candado: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>', mover: '<path d="M12 3v18M8 7l4-4 4 4M8 17l4 4 4-4"/>', persona: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>', campana: '<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 21h4"/>', descarga: '<path d="M12 3v12M7 10l5 5 5-5M4 21h16"/>',
         guia: '<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 10h18M9 4v17"/>',
         info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>'
     })

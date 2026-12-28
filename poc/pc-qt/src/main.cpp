@@ -1,5 +1,5 @@
-#include "avance.h"
 #include "cerebro.h"
+#include "filas.h"
 #include "control.h"
 #include "mpvitem.h"
 #include "registro.h"
@@ -94,24 +94,20 @@ int main(int argc, char **argv) {
 
     qRegisterMetaType<QVector<QStringList>>();
     qRegisterMetaType<GuiaP>();
-    qRegisterMetaType<VodP>();
     qmlRegisterType<MpvItem>("TMax", 1, 0, "Video");
-    qmlRegisterUncreatableType<ListaGrupos>("TMax", 1, 0, "ListaGrupos", QString());
-    qmlRegisterUncreatableType<Catalogo>("TMax", 1, 0, "Catalogo", QString());
-    qmlRegisterUncreatableType<ListaCanales>("TMax", 1, 0, "ListaCanales", QString());
+    qmlRegisterType<Filas>("TMax", 1, 0, "Filas");
 
     Registro registro;
     // Windows avisa así que se va a apagar o a cerrar la sesión.
     QObject::connect(&app, &QGuiApplication::commitDataRequest, &registro, [&registro] { registro.limpio(); });
-    Avance avance;
-    Cerebro cerebro(&avance);
+    Cerebro cerebro;
     Control control;
     Prueba prueba;
     RedDeImagenes red;
     QQmlApplicationEngine motor;
     motor.setNetworkAccessManagerFactory(&red);
+    cerebro.usar(&motor);
     motor.rootContext()->setContextProperty(QStringLiteral("registro"), &registro);
-    motor.rootContext()->setContextProperty(QStringLiteral("avance"), &avance);
     motor.rootContext()->setContextProperty(QStringLiteral("cerebro"), &cerebro);
     motor.rootContext()->setContextProperty(QStringLiteral("control"), &control);
     motor.rootContext()->setContextProperty(QStringLiteral("prueba"), &prueba);

@@ -9,6 +9,7 @@ Item {
     property string abajo: t.sub || [t.anio || "", t.calificacion ? "★ " + t.calificacion : ""].filter((x) => x).join("  ·  ")
     property bool conTexto: true
     signal tocado()
+    signal opciones(real x, real y)
     Rectangle {
         id: caja
         width: parent.width; height: width * 1.5; radius: 12; color: "#1C1F24"; clip: true
@@ -23,5 +24,5 @@ Item {
     Rectangle { anchors.fill: caja; anchors.margins: -4; radius: 15; color: "transparent"; border { width: 3; color: "#D7F36A" } visible: c.marcado && !control.conMouse || rr.containsMouse }
     Letra { visible: c.conTexto; y: caja.height + 9; width: parent.width; font.pixelSize: 14; font.weight: Font.DemiBold; text: c.t.titulo || "" }
     Letra { visible: c.conTexto; y: caja.height + 29; width: parent.width; font.pixelSize: 12; color: "#A4AAB4"; text: c.abajo }
-    MouseArea { id: rr; anchors.fill: parent; enabled: c.conTexto; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: c.tocado() }
+    MouseArea { id: rr; anchors.fill: parent; enabled: c.conTexto; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; acceptedButtons: Qt.LeftButton | Qt.RightButton; onClicked: (e) => { if (e.button === Qt.RightButton) { const q = mapToItem(null, e.x, e.y); c.opciones(q.x, q.y); } else c.tocado(); } }
 }

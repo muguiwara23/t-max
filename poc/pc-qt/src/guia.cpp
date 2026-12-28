@@ -99,7 +99,7 @@ void LectorXmltv::etiqueta(const QByteArray &t) {
     while (i < fin && !blanco(t[i])) i++;
     const QByteArray nombre = t.left(i);
     QHash<QByteArray, QByteArray> a;
-    if (nombre == "channel" || nombre == "programme") {
+    if (nombre == "channel" || nombre == "programme" || (nombre == "icon" && m_enCanal)) {
         while (i < fin) {
             while (i < fin && blanco(t[i])) i++;
             const int n = i;
@@ -125,6 +125,7 @@ void LectorXmltv::abre(const QByteArray &n, const QHash<QByteArray, QByteArray> 
         m_enCanal = true;
         m_idCanal = a.value("id");
         m_nombres.clear();
+        m_logo.clear();
     } else if (n == "programme") {
         m_enPrograma = true;
         m_p = {};
@@ -132,6 +133,8 @@ void LectorXmltv::abre(const QByteArray &n, const QHash<QByteArray, QByteArray> 
         m_p.inicio = hora(a.value("start"));
         m_p.fin = a.contains("stop") ? hora(a.value("stop")) : -1;
         m_tirar = m_p.inicio < 0 || m_deQuien.isEmpty() || (m_hasta != INT64_MAX && m_p.inicio >= m_hasta + MARGEN) || (m_desde != INT64_MIN && m_p.fin >= 0 && m_p.fin <= m_desde - MARGEN);
+    } else if (n == "icon" && m_enCanal) {
+        if (m_logo.isEmpty()) m_logo = QString::fromUtf8(a.value("src"));
     } else if ((m_enCanal && n == "display-name") || (m_enPrograma && !m_tirar && (n == "title" || n == "desc"))) {
         m_campo = n;
         m_texto.clear();
@@ -152,7 +155,7 @@ void LectorXmltv::cierra(const QByteArray &n) {
         m_enCanal = false;
         if (m_idCanal.isEmpty()) return;
         m_indice.insert(m_idCanal, m_canales.size());
-        m_canales.append({QString::fromUtf8(m_idCanal), m_nombres, m_sueltos.take(m_idCanal)});
+        m_canales.append({QString::fromUtf8(m_idCanal), m_nombres, m_sueltos.take(m_idCanal), m_logo});
     } else if (n == "programme" && m_enPrograma) {
         m_enPrograma = false;
         if (m_tirar || m_p.titulo.isEmpty()) return;
@@ -212,15 +215,15 @@ QByteArray Descompresor::dar(const QByteArray &d0) {
     return r;
 }
 
-static constexpr quint32 FORMATO = 0x544d4732; // "TMG2": si cambia lo guardado, cambia el número y se vuelve a bajar
+static constexpr quint32 FORMATO = 0x544d4733; // "TMG3": si cambia lo guardado, cambia el número y se vuelve a bajar
 
-bool guardarGuia(const QString &archivo, const QByteArray &fuente, const Guia &g) {
+bool guardarGuia(const QString &archivo, const Guia &g) {
     QDir().mkpath(QFileInfo(archivo).path());
     QSaveFile f(archivo);
     if (!f.open(QIODevice::WriteOnly)) return false;
     QDataStream d(&f);
     d.setVersion(QDataStream::Qt_6_4);
-    d << FORMATO << fuente << g.cuando << g.lista << g.deCanal << qint32(g.conGuia) << qint32(g.canales.size());
+    d << FORMATO << g.cuando << qint32(g.canales.size());
     for (const auto &c : g.canales) {
         d << c.id << c.nombres << qint32(c.programas.size());
         for (const auto &p : c.programas) d << p.inicio << p.fin << p.titulo.toUtf8() << p.descripcion.toUtf8();
@@ -228,19 +231,17 @@ bool guardarGuia(const QString &archivo, const QByteArray &fuente, const Guia &g
     return d.status() == QDataStream::Ok && f.commit();
 }
 
-bool abrirGuia(const QString &archivo, const QByteArray &fuente, Guia *g) {
+bool abrirGuia(const QString &archivo, Guia *g) {
     QFile f(archivo);
     if (!f.open(QIODevice::ReadOnly)) return false;
     QDataStream d(&f);
     d.setVersion(QDataStream::Qt_6_4);
     quint32 formato = 0;
-    QByteArray de;
-    qint32 n = 0, con = 0;
+    qint32 n = 0;
     d >> formato;
     if (formato != FORMATO) return false;
-    d >> de >> g->cuando >> g->lista >> g->deCanal >> con >> n;
-    g->conGuia = con;
-    if (de != fuente || n < 0) return false;
+    d >> g->cuando >> n;
+    if (n < 0) return false;
     for (qint32 i = 0; i < n && d.status() == QDataStream::Ok; i++) {
         CanalGuia c;
         qint32 m = 0;
@@ -255,6 +256,6 @@ bool abrirGuia(const QString &archivo, const QByteArray &fuente, Guia *g) {
         }
         g->canales.append(std::move(c));
     }
-    for (int i : g->deCanal) if (i < -1 || i >= g->canales.size()) return false;
+    g->armar();
     return d.status() == QDataStream::Ok;
 }

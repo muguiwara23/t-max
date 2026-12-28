@@ -92,6 +92,14 @@ private:
 MpvItem::MpvItem(QQuickItem *parent) : QQuickFramebufferObject(parent) {
     m_reintento.setSingleShot(true);
     connect(&m_reintento, &QTimer::timeout, this, &MpvItem::abrir);
+    m_atorado.setSingleShot(true);
+    m_atorado.setInterval(25000); // igual que en el iPad: si se queda cargando, se vuelve a conectar
+    connect(&m_atorado, &QTimer::timeout, this, [this] {
+        if (m_reintento.isActive()) return;
+        m_esperaEnlace = false;
+        falla(QStringLiteral("El servidor no manda la imagen."));
+        if (m_estado == QLatin1String("cargando")) m_atorado.start();
+    });
     // El mpv se crea ya, para que el dibujante lo encuentre; no gasta red ni procesador hasta que se le pide un canal.
     preparar();
 }
@@ -150,6 +158,7 @@ bool MpvItem::preparar() {
 void MpvItem::poner(const QString &e, const QString &msj) {
     if (e == m_estado && msj == m_mensaje) return;
     m_estado = e;
+    if (e == QLatin1String("cargando")) { if (!m_atorado.isActive()) m_atorado.start(); } else m_atorado.stop();
     m_mensaje = msj;
     emit cambioEstado();
 }
@@ -190,14 +199,23 @@ void MpvItem::abrir() {
     m_conexiones++;
     poner(QStringLiteral("cargando"), !m_intentos ? QStringLiteral("Cargando…") : m_abrioAlguna ? QStringLiteral("Se cortó la señal · reconectando…") : m_mensaje);
     m_esperaEnlace = m_url.startsWith(QLatin1String("tmax:"));
-    if (m_esperaEnlace) emit pideEnlace(m_url, m_intentos);
+    if (m_esperaEnlace) {
+        soltar(); // se cuelga antes de pedir otro enlace: muchos servidores solo dejan una conexión a la vez
+        emit pideEnlace(m_url, m_intentos);
+    }
     else reproducir(m_url, {});
 }
 
-void MpvItem::enlace(const QString &clave, const QString &url, const QVariantMap &cabeceras, const QString &error) {
+void MpvItem::ajustar(const QVariantList &props) {
+    if (m) for (const auto &p : props) if (const auto l = p.toList(); l.size() == 2) Mpv::lib().set_property_string(m->mpv, l[0].toString().toLatin1().constData(), l[1].toString().toUtf8().constData());
+}
+
+void MpvItem::enlace(const QString &clave, const QString &url, const QVariantMap &cabeceras, const QVariantList &props, const QString &error) {
     if (!m || !m_esperaEnlace || clave != m_url) return;
     m_esperaEnlace = false;
-    if (error.isEmpty()) reproducir(url, cabeceras); else falla(error);
+    if (!error.isEmpty()) return falla(error);
+    ajustar(props);
+    reproducir(url, cabeceras);
 }
 
 void MpvItem::reproducir(const QString &url, const QVariantMap &cabeceras) {
@@ -218,14 +236,16 @@ void MpvItem::reproducir(const QString &url, const QVariantMap &cabeceras) {
     Mpv::lib().command_async(m->mpv, 0, c);
 }
 
+void MpvItem::soltar() {
+    const char *c[] = {"stop", nullptr};
+    Mpv::lib().command_async(m->mpv, 0, c);
+}
+
 void MpvItem::parar() {
     m_esperaEnlace = false;
     m_reintento.stop();
     m_url.clear();
-    if (m) {
-        const char *c[] = {"stop", nullptr};
-        Mpv::lib().command_async(m->mpv, 0, c);
-    }
+    if (m) soltar();
     poner(QStringLiteral("quieto"));
 }
 

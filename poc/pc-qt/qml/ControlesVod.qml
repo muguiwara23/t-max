@@ -38,12 +38,11 @@ Item {
     }
     function guardar(fin) {
         if (!peli || (!fin && pos < 1)) return;
-        const d = Object.assign({}, peli, { pos: pos, dur: dur, visto: !!fin || V.Vod.isCompleted(pos, dur) });
-        delete d.direccion; delete d.desde; delete d.clave; // la dirección lleva la contraseña: no se guarda
-        avance.guardar(peli.clave, d);
+        if (peli.tipo === "p") return; // un programa pasado no lleva cuenta
+        cerebro.pedir("avance", [{ key: peli.clave, kind: peli.tipo === "e" ? "episode" : "movie", position: pos, duration: dur, ended: !!fin, parentKey: peli.serie || null, title: peli.titulo, subtitle: peli.sub || null, poster: peli.poster || null }]);
     }
     function terminar() { guardar(false); video.parar(); peli = null; visibles = false; }
-    function alSiguiente() { const n = siguiente; if (!n) return; guardar(true); const a = avance.de(n.clave); empezar(Object.assign({}, n, { desde: V.Vod.resumeFrom(a.pos, a.dur) || 0 }), lista, cual + 1); }
+    function alSiguiente() { const n = siguiente; if (!n) return; guardar(true); empezar(n, lista, cual + 1); }
     function mostrar() { visibles = true; esconder.restart(); }
     /** Varios toques seguidos se juntan en un solo salto. */
     function saltar(s) {

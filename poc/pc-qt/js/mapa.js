@@ -60,3 +60,30 @@ if (!Promise.prototype.finally) {
       function (e) { return Promise.resolve(f()).then(function () { throw e; }); });
   };
 }
+if (!Object.fromEntries) Object.fromEntries = function (it) { var o = {}; for (var e of it) o[e[0]] = e[1]; return o; };
+if (!Array.prototype.flat) Array.prototype.flat = function () { return [].concat.apply([], this); };
+if (!Array.prototype.flatMap) Array.prototype.flatMap = function (f) { return [].concat.apply([], this.map(f)); };
+if (typeof nativo !== 'undefined') {
+  if (typeof setTimeout === 'undefined') {
+    globalThis.setTimeout = function (f, ms) { return nativo.despues(ms || 0, f); };
+    globalThis.clearTimeout = function (id) { if (id) nativo.cancelar(id); };
+    globalThis.setInterval = function (f, ms) {
+      var h = { id: 0, no: false };
+      (function otra() { h.id = nativo.despues(ms, function () { if (h.no) return; f(); otra(); }); })();
+      return h;
+    };
+    globalThis.clearInterval = function (h) { if (h) { h.no = true; nativo.cancelar(h.id); } };
+  }
+  // Solo lo que se usa: la zona de esta computadora y una fecha en la zona del servidor (programas pasados).
+  if (typeof Intl === 'undefined') globalThis.Intl = {
+    DateTimeFormat: function (_l, o) {
+      var zona = (o && o.timeZone) || nativo.zona;
+      return {
+        resolvedOptions: function () { return { timeZone: zona }; },
+        formatToParts: function (d) {
+          var p = JSON.parse(nativo.partes(d.getTime(), zona) || 'null');
+          if (!p) throw new RangeError('zona desconocida');
+          return [['year', p.y], ['month', p.mo], ['day', p.d], ['hour', p.h], ['minute', p.mi]].map(function (x) { return { type: x[0], value: String(x[1]) }; });
+        } };
+    } };
+}

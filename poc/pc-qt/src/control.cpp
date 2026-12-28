@@ -23,6 +23,8 @@ static const QList<Accion> &tabla() {
         {"canalmenos", "Canal −", {Qt::Key_PageDown, Qt::Key_ChannelDown, Qt::Key_MediaPrevious}},
         {"guia", "Guía", {Qt::Key_E, Qt::Key_Guide}},
         {"favorito", "Favorito (poner o quitar)", {Qt::Key_D, Qt::Key_Favorites}},
+        {"opciones", "Opciones de lo marcado", {Qt::Key_O}},
+        {"buscar", "Buscar", {Qt::Key_B, Qt::Key_Search}},
         {"info", "Información", {Qt::Key_I, Qt::Key_Info}},
         {"cuatro", "4 canales a la vez", {Qt::Key_G, Qt::Key_Red}},
         {"flotante", "Ventana flotante", {Qt::Key_P, Qt::Key_Green}},
@@ -121,6 +123,9 @@ void Control::raton(const QString &que, double x, double y, int giro) {
     if (que == QLatin1String("clic")) {
         manda(QEvent::MouseButtonPress, Qt::LeftButton, Qt::LeftButton);
         manda(QEvent::MouseButtonRelease, Qt::LeftButton, Qt::NoButton);
+    } else if (que == QLatin1String("derecho")) {
+        manda(QEvent::MouseButtonPress, Qt::RightButton, Qt::RightButton);
+        manda(QEvent::MouseButtonRelease, Qt::RightButton, Qt::NoButton);
     } else if (que == QLatin1String("rueda")) QTimer::singleShot(0, m_ventana, [=, this] { QWheelEvent e(p, g, {}, {0, giro}, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false); QCoreApplication::sendEvent(m_ventana, &e); });
 }
 

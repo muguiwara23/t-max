@@ -1,389 +1,210 @@
 #include "cerebro.h"
-#include <QCryptographicHash>
+#include "base.h"
 #include <QDateTime>
+#include <QDir>
 #include <QFile>
 #include <QJSEngine>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkReply>
+#include <QQmlEngine>
 #include <QSettings>
 #include <QStandardPaths>
-#include <QStringDecoder>
 #include <QTimeZone>
+#include <QUrl>
 
-QVariant ListaGrupos::data(const QModelIndex &i, int rol) const {
-    if (i.row() < 0 || i.row() >= grupos.size()) return {};
-    const Grupo &g = grupos[i.row()];
-    return rol == Qt::UserRole ? QVariant(g.nombre) : QVariant(g.canales);
+static QString carpeta() { return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation); }
+static QString archivoGuia(const QString &fuente) {
+    QString n;
+    for (const QChar c : fuente) if (c.isLetterOrNumber() || c == QLatin1Char('-')) n += c;
+    return QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/guia-") + n + QStringLiteral(".dat");
 }
 
-QVariant ListaCanales::data(const QModelIndex &i, int rol) const {
-    if (i.row() < 0 || i.row() >= filas.size()) return {};
-    const Canal &c = todos[filas[i.row()]];
-    return rol == Qt::UserRole ? QVariant(c.nombre) : rol == Qt::UserRole + 1 ? QVariant(c.numero) : rol == Qt::UserRole + 2 ? QVariant(c.logo) : QVariant(filas[i.row()]);
+// ---------- En el hilo del cerebro ----------
+Trabajador::Trabajador() = default;
+Trabajador::~Trabajador() = default;
+
+bool Trabajador::arrancar() {
+    if (m_js) return m_falla.isEmpty();
+    if (qEnvironmentVariableIsSet("TMAX_PRUEBA")) QDir(carpeta()).removeRecursively(); // la prueba usa su propia carpeta y empieza de cero
+    m_base = std::make_unique<Base>(carpeta());
+    m_js = new QJSEngine(this);
+    m_red = new QNetworkAccessManager(this);
+    m_js->installExtensions(QJSEngine::ConsoleExtension);
+    QJSEngine::setObjectOwnership(this, QJSEngine::CppOwnership);
+    m_js->globalObject().setProperty(QStringLiteral("nativo"), m_js->newQObject(this));
+    QFile f(QStringLiteral(":/gen/cerebro.js"));
+    const QJSValue r = f.open(QIODevice::ReadOnly) ? m_js->evaluate(QString::fromUtf8(f.readAll()), QStringLiteral("cerebro.js")) : QJSValue();
+    if (r.isError()) m_falla = QStringLiteral("El núcleo no arrancó: %1 (línea %2)").arg(r.toString()).arg(r.property(QStringLiteral("lineNumber")).toInt());
+    return m_falla.isEmpty();
 }
 
-QVariantMap ListaCanales::canal(int fila) const {
-    if (fila < 0 || fila >= filas.size()) return {};
-    const Canal &c = todos[filas[fila]];
-    return {{QStringLiteral("clave"), c.clave}, {QStringLiteral("nombre"), c.nombre}, {QStringLiteral("numero"), c.numero}, {QStringLiteral("direccion"), c.direccion}, {QStringLiteral("canalId"), filas[fila]}};
+void Trabajador::atender(int id, const QString &nombre, const QString &json) {
+    if (!arrancar()) return contesta(id, {}, m_falla);
+    const QJSValue r = m_js->globalObject().property(QStringLiteral("atender")).call({id, nombre, json});
+    if (r.isError()) contesta(id, {}, r.toString());
 }
 
-void ListaCanales::abrirGrupo(int g) {
-    beginResetModel();
-    m_grupo = g;
-    filas.clear();
-    if (g == FAVORITOS || g == RECIENTES) {
-        if (especial) for (const auto &k : especial(g)) if (const int i = porClave.value(k, -1); i >= 0) filas << i;
-    } else for (int i = 0; i < todos.size(); i++)
-        if (todos[i].grupo == g) filas << i;
-    endResetModel();
-    emit cambio();
+QString Trabajador::zona() const { return QString::fromLatin1(QTimeZone::systemTimeZoneId()); }
+QString Trabajador::sql(const QString &modo, const QString &orden, const QString &params) { return m_base->sql(modo, orden, params); }
+QString Trabajador::meter(const QString &tabla, const QString &cols, const QString &filas) { return m_base->meter(tabla, cols, filas); }
+QString Trabajador::llave(const QString &modo, const QString &nombre, const QString &valor) { return m_base->llave(modo, nombre, valor); }
+
+int Trabajador::despues(double ms, const QJSValue &f) {
+    const int id = ++m_reloj;
+    auto *t = new QTimer(this);
+    t->setSingleShot(true);
+    m_relojes.insert(id, t);
+    connect(t, &QTimer::timeout, this, [this, id, f] {
+        if (auto *x = m_relojes.take(id)) x->deleteLater();
+        const QJSValue r = f.call();
+        if (r.isError()) qWarning("cerebro: %s", qPrintable(r.toString()));
+    });
+    t->start(int(qBound(0.0, ms, 2147483000.0)));
+    return id;
 }
 
-void ListaCanales::poner(QVector<Canal> c) {
-    beginResetModel();
-    filas.clear();
-    m_grupo = -1;
-    todos = std::move(c);
-    porClave.clear();
-    porClave.reserve(todos.size());
-    for (int i = 0; i < todos.size(); i++) if (!porClave.contains(todos[i].clave)) porClave.insert(todos[i].clave, i);
-    endResetModel();
-    emit cambio();
+QString Trabajador::partes(double ms, const QString &z) const {
+    const QTimeZone t(z.toLatin1());
+    if (!t.isValid()) return {};
+    const QDateTime d = QDateTime::fromMSecsSinceEpoch(qint64(ms), t);
+    return QStringLiteral("{\"y\":%1,\"mo\":%2,\"d\":%3,\"h\":%4,\"mi\":%5}").arg(d.date().year()).arg(d.date().month()).arg(d.date().day()).arg(d.time().hour()).arg(d.time().minute());
 }
 
-void Trabajador::cargar(const QString &json) {
-    if (!m_js) {
-        m_js = new QJSEngine(this);
-        m_red = new QNetworkAccessManager(this);
-        m_js->installExtensions(QJSEngine::ConsoleExtension);
-        QJSEngine::setObjectOwnership(this, QJSEngine::CppOwnership);
-        m_js->globalObject().setProperty(QStringLiteral("nativo"), m_js->newQObject(this));
-        QFile f(QStringLiteral(":/gen/cerebro.js"));
-        const QJSValue r = f.open(QIODevice::ReadOnly) ? m_js->evaluate(QString::fromUtf8(f.readAll()), QStringLiteral("cerebro.js")) : QJSValue();
-        if (r.isError()) return emit termino(QStringLiteral("El núcleo no arrancó: ") + r.toString());
-    }
-    m_fuente = QCryptographicHash::hash(json.toUtf8(), QCryptographicHash::Sha256);
-    const QString tipo = QJsonDocument::fromJson(json.toUtf8()).object()[QStringLiteral("tipo")].toString();
-    m_esM3u = tipo == QLatin1String("m3u");
-    m_esStalker = tipo == QLatin1String("stalker");
-    latir(false);
-    m_urlGuia.clear();
-    m_cuando = 0;
-    m_lista.clear();
-    m_vod.reset();
-    m_cuandoVod = 0;
-    m_pidiendoVod = false;
-    const QJSValue r = m_js->globalObject().property(QStringLiteral("cargar")).call({json});
-    if (r.isError()) emit termino(r.toString());
-}
-
-
-void Trabajador::pedir(const QString &url, const QVariantMap &cabeceras, int ms, bool porPedazos, const QJSValue &pedazo, const QJSValue &fin) {
+QNetworkRequest Trabajador::peticion(const QString &url, const QVariantMap &cabeceras, int ms) const {
     QNetworkRequest q{QUrl(url)};
-    q.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     q.setTransferTimeout(ms);
+    // Se sigue cualquier cambio de dirección, también de https a http: hay portales y listas que lo hacen.
+    q.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::UserVerifiedRedirectPolicy);
     q.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("T-Max"));
-    for (auto i = cabeceras.begin(); i != cabeceras.end(); ++i) q.setRawHeader(i.key().toLatin1(), i.value().toString().toUtf8());
-    if (cabeceras.contains(QStringLiteral("Cookie"))) { // la del portal va tal cual: si no, Qt la cambia por las que mandó el servidor
-        q.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
-        q.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
-    }
-    QNetworkReply *r = m_red->get(q);
-    // El motor de Qt es lento con textos enormes: la lista se le da en trozos de 16 mil letras.
-    auto letras = std::make_shared<QStringDecoder>(QStringDecoder::Utf8);
-    auto dar = [r, letras, pedazo] {
-        while (r->bytesAvailable() > 0) {
-            const QString t = letras->decode(r->read(16384));
-            pedazo.call({t});
+    for (auto i = cabeceras.begin(); i != cabeceras.end(); ++i) {
+        q.setRawHeader(i.key().toLatin1(), i.value().toString().toUtf8());
+        if (i.key().compare(QLatin1String("Cookie"), Qt::CaseInsensitive) == 0) { // la del portal va tal cual: si no, Qt la cambia por las que mandó el servidor
+            q.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
+            q.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
         }
-    };
-    if (porPedazos) connect(r, &QNetworkReply::readyRead, this, dar);
-    connect(r, &QNetworkReply::finished, this, [r, dar, porPedazos, fin] {
-        const int estado = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        QString error;
-        // Un 401 o un 404 no es falla de red: el núcleo decide qué decir. Nunca se muestra la dirección (trae la clave).
-        if (r->error() != QNetworkReply::NoError && estado == 0)
-            error = r->error() == QNetworkReply::OperationCanceledError ? QStringLiteral("El servidor tardó demasiado en responder.") : QStringLiteral("No se pudo conectar con el servidor.");
-        if (porPedazos) dar();
-        fin.call({estado, porPedazos ? QString() : QString::fromUtf8(r->readAll()), error});
+    }
+    return q;
+}
+
+void Trabajador::pedir(const QString &url, const QVariantMap &cabeceras, int ms, const QJSValue &fin) {
+    QNetworkReply *r = m_red->get(peticion(url, cabeceras, ms));
+    connect(r, &QNetworkReply::redirected, r, &QNetworkReply::redirectAllowed);
+    connect(r, &QNetworkReply::finished, this, [r, fin] {
         r->deleteLater();
+        const int estado = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        QString error; // un 401 o un 404 no es falla de red: el núcleo decide qué decir
+        if (r->error() != QNetworkReply::NoError && estado == 0) error = r->error() == QNetworkReply::OperationCanceledError || r->error() == QNetworkReply::TimeoutError ? QStringLiteral("tarde") : QStringLiteral("red");
+        QJsonObject h;
+        for (const auto &p : r->rawHeaderPairs()) h[QString::fromLatin1(p.first).toLower()] = QString::fromUtf8(p.second);
+        const QJSValue v = fin.call({estado, QString::fromUtf8(r->readAll()), QString::fromUtf8(QJsonDocument(h).toJson(QJsonDocument::Compact)), error});
+        if (v.isError()) qWarning("cerebro: %s", qPrintable(v.toString()));
     });
 }
 
-void Trabajador::listo(const QString &error, const QString &guia) {
-    m_urlGuia = guia;
-    emit termino(error);
-    if (error.isEmpty()) cargarGuia(false);
-}
-
-static constexpr qint64 HORA = 3600 * 1000LL;
-static QString archivoGuia() { return QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/guia.dat"); }
-
-void Trabajador::emparejar(Guia &g) {
-    if (!m_lista.isEmpty() && g.lista == m_lista) return;
-    g.lista = m_lista;
-    g.deCanal.clear();
-    g.conGuia = 0;
-    QJsonArray c;
-    for (const auto &k : g.canales) c.append(QJsonArray{k.id, QJsonArray::fromStringList(k.nombres)});
-    const QJSValue r = m_js->globalObject().property(QStringLiteral("emparejar")).call({QString::fromUtf8(QJsonDocument(c).toJson(QJsonDocument::Compact))});
-    const auto l = QJsonDocument::fromJson(r.toString().toUtf8()).array();
-    g.deCanal.reserve(l.size());
-    for (const auto &v : l) {
-        const int i = v.toInt(-1);
-        g.deCanal.append(i);
-        if (i >= 0 && !g.canales[i].programas.isEmpty()) g.conGuia++;
-    }
-}
-
-void Trabajador::cargarGuia(bool forzar) {
-    if (m_urlGuia.isEmpty()) return emit guiaLista({}, m_esStalker ? QStringLiteral("Guía del portal") : QStringLiteral("Esta lista no trae guía."));
-    const qint64 ahora = QDateTime::currentMSecsSinceEpoch();
-    if (!forzar && m_cuando == 0) {
-        auto g = QSharedPointer<Guia>::create();
-        if (abrirGuia(archivoGuia(), m_fuente, g.data()) && ahora - g->cuando < 24 * HORA) {
-            emparejar(*g);
-            m_cuando = g->cuando;
-            emit guiaLista(g, {});
-        }
-    }
-    if (forzar || ahora - m_cuando > 6 * HORA) bajarGuia();
-}
-
-void Trabajador::bajarGuia() {
-    if (m_bajando) return;
-    m_bajando = true;
-    const qint64 ahora = QDateTime::currentMSecsSinceEpoch();
-    emit guiaLista({}, QStringLiteral("Bajando la guía…"));
-    QNetworkRequest q{QUrl(m_urlGuia)};
-    q.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
-    q.setTransferTimeout(90000);
-    q.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("T-Max"));
-    QNetworkReply *r = m_red->get(q);
-    struct Lectura { Descompresor z; LectorXmltv l; Lectura(qint64 a) : l(a - 3 * HORA, a + 48 * HORA) {} };
-    auto k = std::make_shared<Lectura>(ahora);
-    auto dar = [r, k] { while (r->bytesAvailable() > 0) k->l.dar(k->z.dar(r->read(65536))); }; // se lee mientras baja: nunca está entera en memoria
+void Trabajador::guia(const QString &fuente, const QString &url, const QVariantMap &cabeceras, double desde, double hasta, double minutos, const QJSValue &fin) {
+    QNetworkReply *r = m_red->get(peticion(url, cabeceras, 120000));
+    connect(r, &QNetworkReply::redirected, r, &QNetworkReply::redirectAllowed);
+    const qint64 mover = qint64(minutos * 60000);
+    struct Lectura { Descompresor z; LectorXmltv l; Lectura(qint64 a, qint64 b) : l(a, b) {} };
+    auto k = std::make_shared<Lectura>(qint64(desde) - mover, qint64(hasta) - mover);
+    auto dar = [r, k] { if (r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() < 300) while (r->bytesAvailable() > 0) k->l.dar(k->z.dar(r->read(65536))); }; // se lee mientras baja: nunca está entera en memoria
     connect(r, &QNetworkReply::readyRead, this, dar);
-    connect(r, &QNetworkReply::finished, this, [this, r, k, dar, ahora, fuente = m_fuente] {
+    connect(r, &QNetworkReply::finished, this, [this, r, k, dar, fuente, mover, fin] {
         r->deleteLater();
-        m_bajando = false;
-        if (fuente != m_fuente) return cargarGuia(false); // cambió la lista mientras bajaba
         const int estado = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        if (r->error() != QNetworkReply::NoError) return emit guiaLista({}, estado ? QStringLiteral("La guía no se pudo bajar (el servidor respondió %1).").arg(estado) : QStringLiteral("La guía no se pudo bajar."));
+        if (r->error() != QNetworkReply::NoError) { fin.call({QString(), estado ? QStringLiteral("no se pudo bajar (el servidor respondió %1)").arg(estado) : QStringLiteral("no se pudo bajar")}); return; }
         dar();
         auto g = QSharedPointer<Guia>::create();
         g->canales = k->l.terminar();
-        g->cuando = ahora;
-        if (k->z.mal() || g->canales.isEmpty()) return emit guiaLista({}, QStringLiteral("La guía llegó en un formato que no se entiende."));
-        emparejar(*g);
-        m_cuando = ahora;
-        guardarGuia(archivoGuia(), m_fuente, *g);
-        emit guiaLista(g, {});
+        g->cuando = QDateTime::currentMSecsSinceEpoch();
+        if (k->z.mal() || g->canales.isEmpty()) { fin.call({QString(), QStringLiteral("llegó en un formato que no se entiende")}); return; }
+        QJsonArray c;
+        for (auto &x : g->canales) {
+            if (mover) for (auto &p : x.programas) { p.inicio += mover; p.fin += mover; }
+            c.append(QJsonArray{x.id, QJsonArray::fromStringList(x.nombres), x.logo});
+        }
+        g->armar();
+        guardarGuia(archivoGuia(fuente), *g);
+        m_guias[fuente] = g;
+        emit guiaLista(fuente, g);
+        fin.call({QString::fromUtf8(QJsonDocument(c).toJson(QJsonDocument::Compact)), QString()});
     });
 }
 
-// ---------- Películas y series ----------
-static QString archivoVod() { return QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/vod.dat"); }
-
-void Trabajador::categorias(const QString &tipo, const QString &json) {
-    if (!m_vod) m_vod = QSharedPointer<DatosVod>::create();
-    auto &c = tipo == QLatin1String("m") ? m_vod->peliculas : m_vod->series;
-    for (const auto &v : QJsonDocument::fromJson(json.toUtf8()).array()) c.categorias << v.toString();
-}
-
-void Trabajador::titulos(const QString &tipo, const QString &json) {
-    if (!m_vod) return;
-    auto &c = tipo == QLatin1String("m") ? m_vod->peliculas : m_vod->series;
-    for (const auto &v : QJsonDocument::fromJson(json.toUtf8()).array()) {
-        const auto a = v.toArray(); // [id, título, póster, ext, categoría, año, calificación, agregado]
-        c.titulos.append({a[0].toString(), a[1].toString(), a[2].toString(), a[3].toString(), a[4].toInt(-1), a[5].toInt(), float(a[6].toDouble()), qint64(a[7].toDouble())});
+void Trabajador::abrirGuia(const QString &fuente) {
+    if (!m_guias.contains(fuente)) {
+        auto g = QSharedPointer<Guia>::create();
+        if (!::abrirGuia(archivoGuia(fuente), g.data())) return;
+        m_guias[fuente] = g;
     }
+    emit guiaLista(fuente, m_guias[fuente]);
 }
 
-void Trabajador::vodListo(const QString &error) {
-    m_pidiendoVod = false;
-    auto v = std::exchange(m_vod, {});
-    if (m_fuenteVod != m_fuente) return;
-    if (v) v->porPaginas = m_esStalker;
-    if (!v || (m_esStalker ? v->peliculas.categorias.isEmpty() && v->series.categorias.isEmpty() : v->peliculas.titulos.isEmpty() && v->series.titulos.isEmpty())) return emit vodLista({}, error.isEmpty() ? QStringLiteral("Esta lista no trae películas ni series.") : error);
-    m_cuandoVod = v->cuando = QDateTime::currentMSecsSinceEpoch();
-    if (!m_esM3u && !m_esStalker && error.isEmpty()) guardarVod(archivoVod(), m_fuente, *v);
-    emit vodLista(v, error);
+void Trabajador::olvidarGuia(const QString &fuente) { m_guias.remove(fuente); QFile::remove(archivoGuia(fuente)); emit guiaLista(fuente, {}); }
+
+static QString simple(const QString &t) { // sin acentos ni mayúsculas
+    QString r;
+    for (const QChar c : t.normalized(QString::NormalizationForm_D)) if (c.category() != QChar::Mark_NonSpacing) r += c.toLower();
+    return r;
 }
 
-void Trabajador::cargarVod(bool forzar) {
-    if (!m_js || m_pidiendoVod) return;
-    const qint64 ahora = QDateTime::currentMSecsSinceEpoch();
-    if (!forzar && !m_esM3u && !m_esStalker && m_cuandoVod == 0) {
-        auto v = QSharedPointer<DatosVod>::create();
-        if (abrirVod(archivoVod(), m_fuente, v.data())) {
-            m_cuandoVod = v->cuando;
-            emit vodLista(v, {});
-        }
+QString Trabajador::buscarGuia(const QString &fuente, const QString &texto, int cuantos) {
+    QJsonArray r;
+    if (const GuiaP g = m_guias.value(fuente)) {
+        const QString t = simple(texto);
+        const qint64 ahora = QDateTime::currentMSecsSinceEpoch();
+        QVector<QPair<const Programa *, const CanalGuia *>> l;
+        for (const auto &c : g->canales) for (const auto &p : c.programas) if (p.fin > ahora && simple(p.titulo).contains(t)) l.append({&p, &c});
+        std::stable_sort(l.begin(), l.end(), [](const auto &a, const auto &b) { return a.first->inicio < b.first->inicio; });
+        for (const auto &x : l) { if (r.size() >= cuantos) break; r.append(QJsonArray{x.second->id, x.first->titulo, x.first->descripcion, double(x.first->inicio), double(x.first->fin)}); }
     }
-    if (!forzar && ahora - m_cuandoVod < 12 * HORA) return emit vodLista({}, {});
-    m_pidiendoVod = true;
-    m_fuenteVod = m_fuente;
-    m_vod = QSharedPointer<DatosVod>::create();
-    const QJSValue r = m_js->globalObject().property(QStringLiteral("cargarVod")).call();
-    if (r.isError()) vodListo(r.toString());
+    return QString::fromUtf8(QJsonDocument(r).toJson(QJsonDocument::Compact));
 }
 
-void Trabajador::pedirFicha(const QString &tipo, const QString &id, const QString &ext) {
-    if (!m_js) return;
-    const QJSValue r = m_js->globalObject().property(QStringLiteral("ficha")).call({tipo, id, ext});
-    if (r.isError()) qWarning("ficha: %s", qPrintable(r.toString()));
-}
-
-void Trabajador::pedirPagina(const QString &tipo, const QString &clave, int n) {
-    if (m_js) m_js->globalObject().property(QStringLiteral("pagina")).call({tipo, clave, n});
-}
-
-void Trabajador::pedirEnlace(const QString &clave, int intento) {
-    if (m_js) m_js->globalObject().property(QStringLiteral("enlace")).call({clave, intento});
-}
-
-void Trabajador::pedirCorta(int canal) {
-    if (m_js) m_js->globalObject().property(QStringLiteral("corta")).call({canal});
-}
-
-void Trabajador::latir(bool si) {
-    if (!m_latido) {
-        m_latido = new QTimer(this);
-        m_latido->setInterval(15000);
-        connect(m_latido, &QTimer::timeout, this, [this] { m_js->globalObject().property(QStringLiteral("latido")).call(); });
-    }
-    if (!si) m_latido->stop(); else if (m_js && m_esStalker && !m_latido->isActive()) m_latido->start();
-}
-
-void Trabajador::canales(const QString &json) {
-    m_lista = QCryptographicHash::hash(m_lista + json.toUtf8(), QCryptographicHash::Sha1);
-    QVector<QStringList> f;
-    const auto filas = QJsonDocument::fromJson(json.toUtf8()).array();
-    f.reserve(filas.size());
-    for (const auto &v : filas) {
-        const auto a = v.toArray();
-        f << QStringList{a[0].toString(), a[1].toString(), QString::number(a[2].toInt()), a[3].toString(), a[4].toString(), a[5].toString()};
-    }
-    emit tanda(f);
-}
-
-Cerebro::Cerebro(Avance *avance, QObject *parent) : QObject(parent), m_avance(avance) {
-    m_canales.especial = [this](int g) { return g == FAVORITOS ? m_avance->favoritos(claveFuente()) : m_avance->recientes(claveFuente()); };
-    connect(avance, &Avance::cambioCanales, this, &Cerebro::contarPropios);
+// ---------- En el hilo de las pantallas ----------
+Cerebro::Cerebro(QObject *parent) : QObject(parent) {
     auto *t = new Trabajador;
     t->moveToThread(&m_hilo);
     connect(&m_hilo, &QThread::finished, t, &QObject::deleteLater);
-    connect(this, &Cerebro::pedirCarga, t, &Trabajador::cargar);
-    connect(t, &Trabajador::tanda, this, [this](const QVector<QStringList> &filas) {
-        if (m_nuevosGrupos.isEmpty()) m_nuevosGrupos = {{QStringLiteral("Favoritos"), 0}, {QStringLiteral("Recientes"), 0}};
-        for (const auto &f : filas) {
-            auto g = m_indice.find(f[1]);
-            if (g == m_indice.end()) {
-                g = m_indice.insert(f[1], m_nuevosGrupos.size());
-                m_nuevosGrupos.append({f[1], 0});
-            }
-            m_nuevosGrupos[*g].canales++;
-            m_nuevos.append({f[0], f[3], f[4], *g, f[2].toInt(), f[5]});
-        }
-        m_mensaje = QStringLiteral("Leyendo la lista… %L1 canales").arg(m_nuevos.size());
-        emit cambio();
-    });
-    connect(t, &Trabajador::termino, this, [this](const QString &error) {
-        m_cargando = false;
-        if (error.isEmpty() && !m_nuevos.isEmpty()) {
-            vaciarVod();
-            m_guia.reset();
-            m_version++;
-            emit cambioGuia();
-            emit listaNueva();
-            m_cortas.clear();
-            m_porPedir.clear();
-            m_canales.poner(std::move(m_nuevos));
-            m_grupos.poner(std::move(m_nuevosGrupos));
-            contarPropios();
-            emit m_grupos.cambio();
-            m_mensaje = QStringLiteral("%L1 canales en %2 s").arg(m_canales.todos.size()).arg((QDateTime::currentMSecsSinceEpoch() - m_inicio) / 1000.0, 0, 'f', 1);
-        } else {
-            m_mensaje = error.isEmpty() ? QStringLiteral("La lista llegó vacía.") : error;
-            emit fallo(m_mensaje);
-        }
-        m_nuevos.clear();
-        m_nuevosGrupos.clear();
-        m_indice.clear();
-        emit cambio();
-    });
-    connect(this, &Cerebro::pedirGuia, t, &Trabajador::cargarGuia);
-    connect(t, &Trabajador::guiaLista, this, [this](const GuiaP &g, const QString &mensaje) {
-        if (g) {
-            m_guia = g;
-            m_version++;
-        }
-        m_mensajeGuia = g ? QStringLiteral("Guía en %L1 de %L2 canales").arg(g->conGuia).arg(g->deCanal.size()) : mensaje;
-        emit cambioGuia();
-    });
-    connect(this, &Cerebro::enlacePedido, t, &Trabajador::pedirEnlace);
-    connect(t, &Trabajador::enlaceListo, this, &Cerebro::enlaceListo);
-    connect(this, &Cerebro::latido, t, &Trabajador::latir);
-    connect(this, &Cerebro::paginaPedida, t, &Trabajador::pedirPagina);
-    connect(&m_peliculas, &Catalogo::pide, this, [this](const QString &c, int n) { emit paginaPedida(QStringLiteral("m"), c, n); });
-    connect(&m_series, &Catalogo::pide, this, [this](const QString &c, int n) { emit paginaPedida(QStringLiteral("s"), c, n); });
-    connect(t, &Trabajador::paginaLista, this, [this](const QString &json) {
-        const QJsonObject o = QJsonDocument::fromJson(json.toUtf8()).object();
-        QVector<Titulo> l;
-        for (const auto &v : o[QStringLiteral("titulos")].toArray()) {
-            const auto a = v.toArray(); // igual que en Trabajador::titulos
-            l.append({a[0].toString(), a[1].toString(), a[2].toString(), a[3].toString(), a[4].toInt(-1), a[5].toInt(), float(a[6].toDouble()), 0});
-        }
-        (o[QStringLiteral("tipo")].toString() == QLatin1String("m") ? m_peliculas : m_series).pagina(o[QStringLiteral("clave")].toString(), o[QStringLiteral("n")].toInt(), std::move(l), o[QStringLiteral("mas")].toBool(), o[QStringLiteral("error")].toString());
-    });
-    connect(this, &Cerebro::cortaPedida, t, &Trabajador::pedirCorta);
-    connect(t, &Trabajador::cortaLista, this, [this](int canal, const QString &json, bool mal) {
-        m_pidiendoCorta = false;
-        Corta c;
-        for (const auto &v : QJsonDocument::fromJson(json.toUtf8()).array()) {
-            const auto a = v.toArray();
-            Programa p;
-            p.titulo = a[0].toString();
-            p.descripcion = a[1].toString();
-            p.inicio = qint64(a[2].toDouble());
-            p.fin = qint64(a[3].toDouble());
-            c.programas.append(p);
-        }
-        c.hasta = QDateTime::currentMSecsSinceEpoch() + (mal ? 3 : 20) * 60000;
-        m_cortas[canal] = c;
+    connect(this, &Cerebro::pedido, t, &Trabajador::atender);
+    connect(this, &Cerebro::guiaPedida, t, &Trabajador::abrirGuia);
+    connect(t, &Trabajador::guiaLista, this, [this](const QString &fuente, const GuiaP &g) {
+        if (g) m_guias[fuente] = g; else m_guias.remove(fuente);
         m_version++;
         emit cambioGuia();
-        otraCorta();
+    });
+    connect(t, &Trabajador::avisado, this, [this](const QString &que, const QString &json) { emit aviso(que, QJsonDocument::fromJson(json.toUtf8()).object().toVariantMap()); });
+    connect(t, &Trabajador::contestado, this, [this](int id, const QString &json, const QString &error) {
+        if (id == m_corta) { // guía corta de un canal
+            m_corta = 0;
+            Corta c;
+            for (const auto &v : QJsonDocument::fromJson(json.toUtf8()).array()) {
+                Programa p;
+                p.titulo = v.toArray()[0].toString();
+                p.descripcion = v.toArray()[1].toString();
+                p.inicio = qint64(v.toArray()[2].toDouble());
+                p.fin = qint64(v.toArray()[3].toDouble());
+                c.programas.append(p);
+            }
+            c.hasta = QDateTime::currentMSecsSinceEpoch() + (c.programas.isEmpty() ? 5 : 20) * 60000;
+            m_cortas[m_claveCorta] = c;
+            m_version++;
+            emit cambioGuia();
+            return otraCorta();
+        }
+        const auto e = m_esperan.take(id);
+        QJSValue r;
+        if (!error.isEmpty()) {
+            if (e.second.isCallable()) r = e.second.call({error}); else qWarning("cerebro: %s", qPrintable(error));
+        } else if (e.first.isCallable()) r = e.first.call({m_motor->globalObject().property(QStringLiteral("JSON")).property(QStringLiteral("parse")).call({json})});
+        if (r.isError()) qWarning("pantalla: %s (%s:%d)", qPrintable(r.toString()), qPrintable(r.property(QStringLiteral("fileName")).toString()), r.property(QStringLiteral("lineNumber")).toInt());
     });
     m_prontoCorta.setSingleShot(true);
-    m_prontoCorta.setInterval(300); // al recorrer la lista rápido no se pide la de cada canal que pasa
+    m_prontoCorta.setInterval(350);
     connect(&m_prontoCorta, &QTimer::timeout, this, &Cerebro::otraCorta);
-    connect(this, &Cerebro::pedirVod, t, &Trabajador::cargarVod);
-    connect(this, &Cerebro::fichaPedida, t, &Trabajador::pedirFicha);
-    connect(t, &Trabajador::vodLista, this, [this](const VodP &v, const QString &mensaje) {
-        if (v) {
-            m_peliculas.poner(v, &v->peliculas);
-            m_series.poner(v, &v->series);
-        }
-        m_cargandoVod = false;
-        m_mensajeVod = mensaje;
-        emit cambioVod();
-    });
-    connect(t, &Trabajador::fichaLista, this, [this](const QString &json) { emit fichaLista(QJsonDocument::fromJson(json.toUtf8()).object().toVariantMap()); });
-    m_cadaHora.setInterval(60 * 60 * 1000); // el hilo del cerebro decide si ya toca bajarla otra vez
-    connect(&m_cadaHora, &QTimer::timeout, this, [this] { if (!m_canales.todos.isEmpty()) emit pedirGuia(false); });
-    m_cadaHora.start();
     m_hilo.start();
-    m_fuente = QSettings().value(QStringLiteral("fuente")).toMap();
-    if (!m_fuente.isEmpty()) { // la que se guardó antes de que hubiera una por tipo
-        const QString k = QStringLiteral("fuentes/") + m_fuente.value(QStringLiteral("tipo")).toString();
-        if (!QSettings().contains(k)) QSettings().setValue(k, m_fuente);
-        cargar(m_fuente, false);
-    }
 }
 
 Cerebro::~Cerebro() {
@@ -391,89 +212,63 @@ Cerebro::~Cerebro() {
     m_hilo.wait();
 }
 
-void Cerebro::cargar(const QVariantMap &f, bool guardar) {
-    if (m_cargando) return;
-    m_cargando = true;
-    m_mensaje = QStringLiteral("Conectando…");
-    m_inicio = QDateTime::currentMSecsSinceEpoch();
-    m_fuente = f;
-    if (guardar) {
-        QSettings().setValue(QStringLiteral("fuente"), f);
-        QSettings().setValue(QStringLiteral("fuentes/") + f.value(QStringLiteral("tipo")).toString(), f);
-    }
-    emit cambio();
-    QVariantMap m = f;
-    if (esPortal()) m[QStringLiteral("zona")] = QString::fromLatin1(QTimeZone::systemTimeZoneId()); // el portal pide la zona horaria
-    emit pedirCarga(QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(m)).toJson(QJsonDocument::Compact)));
+void Cerebro::pedir(const QString &nombre, const QJSValue &args, const QJSValue &ok, const QJSValue &mal) {
+    const int id = ++m_id;
+    m_esperan.insert(id, {ok, mal});
+    emit pedido(id, nombre, args.isArray() ? m_motor->globalObject().property(QStringLiteral("JSON")).property(QStringLiteral("stringify")).call({args}).toString() : QStringLiteral("[]"));
 }
 
-void Cerebro::vaciarVod() {
-    m_peliculas.poner({}, nullptr);
-    m_series.poner({}, nullptr);
-    m_mensajeVod.clear();
-    m_cargandoVod = false;
-    emit cambioVod();
-}
-
-QString Cerebro::claveFuente() const {
-    QString url = m_fuente.value(QStringLiteral("url")).toString().trimmed().toLower();
-    while (url.endsWith(QLatin1Char('/'))) url.chop(1);
-    const QString de = m_fuente.value(QStringLiteral("tipo")).toString() + QLatin1Char('|') + url + QLatin1Char('|') + m_fuente.value(QStringLiteral("usuario")).toString() + (esPortal() ? QLatin1Char('|') + m_fuente.value(QStringLiteral("mac")).toString().toUpper() : QString());
-    return QString::fromLatin1(QCryptographicHash::hash(de.toUtf8(), QCryptographicHash::Sha256).toHex().left(12));
-}
-
-void Cerebro::cargarVod(bool forzar) {
-    if (m_cargandoVod || m_canales.todos.isEmpty()) return;
-    m_cargandoVod = true;
-    m_mensajeVod = QStringLiteral("Leyendo películas y series…");
-    emit cambioVod();
-    emit pedirVod(forzar);
-}
-
-void Cerebro::actualizarGuia() { if (!m_canales.todos.isEmpty()) emit pedirGuia(true); }
-
-const QVector<Programa> *Cerebro::deCanal(int id) const {
-    if (id < 0) return nullptr;
-    if (m_guia && id < m_guia->deCanal.size())
-        if (const int i = m_guia->deCanal[id]; i >= 0) return &m_guia->canales[i].programas;
-    if (!esPortal() || id >= m_canales.todos.size()) return nullptr;
-    const auto c = m_cortas.constFind(id);
-    if (c == m_cortas.constEnd() || c->hasta < QDateTime::currentMSecsSinceEpoch()) {
-        m_porPedir.removeAll(id);
-        m_porPedir.append(id);
-        if (m_porPedir.size() > 24) m_porPedir.removeFirst();
-        if (!m_pidiendoCorta) m_prontoCorta.start();
-    }
-    return c == m_cortas.constEnd() ? nullptr : &c->programas;
+void Cerebro::pedirCorta(const QString &clave) {
+    const auto c = m_cortas.constFind(clave);
+    if (c != m_cortas.constEnd() && c->hasta > QDateTime::currentMSecsSinceEpoch()) return;
+    m_porPedir.removeAll(clave);
+    m_porPedir.append(clave);
+    if (m_porPedir.size() > 20) m_porPedir.removeFirst();
+    m_prontoCorta.start();
 }
 
 void Cerebro::otraCorta() {
-    if (m_pidiendoCorta || m_porPedir.isEmpty()) return;
-    m_pidiendoCorta = true;
-    emit cortaPedida(m_porPedir.takeLast()); // primero lo último que se miró
+    if (m_corta || m_porPedir.isEmpty()) return;
+    m_claveCorta = m_porPedir.takeLast();
+    m_corta = ++m_id;
+    emit pedido(m_corta, QStringLiteral("corta"), QString::fromUtf8(QJsonDocument(QJsonArray{m_claveCorta}).toJson(QJsonDocument::Compact)));
 }
 
-void Cerebro::contarPropios() {
-    if (m_grupos.grupos.isEmpty()) return;
-    for (const int g : {int(FAVORITOS), int(RECIENTES)}) {
-        int n = 0;
-        for (const auto &k : m_canales.especial(g)) n += m_canales.porClave.contains(k);
-        m_grupos.cuenta(g, n);
+QVariantList Cerebro::heredar() {
+    QVariantList r;
+    QSettings s;
+    if (qEnvironmentVariableIsSet("TMAX_PRUEBA") || s.value(QStringLiteral("heredadas")).toBool()) return r;
+    s.setValue(QStringLiteral("heredadas"), true);
+    for (const QString &t : {QStringLiteral("xtream"), QStringLiteral("m3u"), QStringLiteral("stalker")}) {
+        QVariantMap f = s.value(QStringLiteral("fuentes/") + t).toMap();
+        if (f.isEmpty() && s.value(QStringLiteral("fuente")).toMap().value(QStringLiteral("tipo")).toString() == t) f = s.value(QStringLiteral("fuente")).toMap();
+        if (f.isEmpty()) continue;
+        QVariantMap d{{QStringLiteral("tipo"), t}, {QStringLiteral("nombre"), t == QLatin1String("xtream") ? QStringLiteral("Mi Xtream") : t == QLatin1String("m3u") ? QStringLiteral("Mi lista M3U") : QStringLiteral("Mi portal")},
+                      {t == QLatin1String("m3u") ? QStringLiteral("m3u") : QStringLiteral("servidor"), f[QStringLiteral("url")]}, {QStringLiteral("guia"), f[QStringLiteral("guia")]}, {QStringLiteral("mac"), f[QStringLiteral("mac")]},
+                      {QStringLiteral("serie"), f[QStringLiteral("serie")]}, {QStringLiteral("aparato1"), f[QStringLiteral("aparato1")]}, {QStringLiteral("aparato2"), f[QStringLiteral("aparato2")]}};
+        const bool p = t == QLatin1String("stalker");
+        d[p ? QStringLiteral("portalUsuario") : QStringLiteral("usuario")] = f[QStringLiteral("usuario")];
+        d[p ? QStringLiteral("portalClave") : QStringLiteral("clave")] = f[QStringLiteral("clave")];
+        r << d;
     }
+    return r;
 }
 
-QVariantMap Cerebro::guardada(const QString &tipo) const {
-    if (m_fuente.value(QStringLiteral("tipo")).toString() == tipo) return m_fuente;
-    return QSettings().value(QStringLiteral("fuentes/") + tipo).toMap();
+const QVector<Programa> *Cerebro::de(const QString &fuente, const QString &epg, const QString &clave) const {
+    if (!epg.isEmpty())
+        if (const auto g = m_guias.constFind(fuente); g != m_guias.constEnd())
+            if (const int i = (*g)->indice.value(epg, -1); i >= 0) return &(*g)->canales[i].programas;
+    const auto c = m_cortas.constFind(clave);
+    return c == m_cortas.constEnd() ? nullptr : &c->programas;
 }
 
 static QVariantMap mapa(const Programa &p) {
     return {{QStringLiteral("titulo"), p.titulo}, {QStringLiteral("descripcion"), p.descripcion}, {QStringLiteral("inicio"), double(p.inicio)}, {QStringLiteral("fin"), double(p.fin)}};
 }
 
-QVariantList Cerebro::programas(int id, double desde, double hasta) const {
+QVariantList Cerebro::programas(const QString &f, const QString &e, const QString &k, double desde, double hasta) const {
     QVariantList r;
-    if (const auto *l = deCanal(id))
+    if (const auto *l = de(f, e, k))
         for (const auto &p : *l) {
             if (p.inicio >= hasta) break;
             if (p.fin > desde) r << mapa(p);
@@ -481,8 +276,8 @@ QVariantList Cerebro::programas(int id, double desde, double hasta) const {
     return r;
 }
 
-QVariantMap Cerebro::programaEn(int id, double cuando) const {
-    if (const auto *l = deCanal(id))
+QVariantMap Cerebro::programaEn(const QString &f, const QString &e, const QString &k, double cuando) const {
+    if (const auto *l = de(f, e, k))
         for (const auto &p : *l) {
             if (p.inicio > cuando) break;
             if (p.fin > cuando) return mapa(p);
@@ -490,29 +285,19 @@ QVariantMap Cerebro::programaEn(int id, double cuando) const {
     return {};
 }
 
-QVariantMap Cerebro::siguiente(int id, double cuando) const {
-    if (const auto *l = deCanal(id))
+QVariantMap Cerebro::siguiente(const QString &f, const QString &e, const QString &k, double cuando) const {
+    if (const auto *l = de(f, e, k))
         for (const auto &p : *l)
             if (p.inicio > cuando) return mapa(p);
     return {};
 }
 
-void Cerebro::olvidar() {
-    m_guia.reset();
-    m_version++;
-    m_mensajeGuia.clear();
-    QFile::remove(archivoGuia());
-    QFile::remove(archivoVod());
-    vaciarVod();
-    emit cambioGuia();
-    emit listaNueva();
-    QSettings().remove(QStringLiteral("fuente"));
-    QSettings().remove(QStringLiteral("fuentes/") + m_fuente.value(QStringLiteral("tipo")).toString());
-    m_cortas.clear();
-    m_porPedir.clear();
-    m_fuente.clear();
-    m_canales.poner({});
-    m_grupos.poner({});
-    m_mensaje.clear();
-    emit cambio();
+bool Cerebro::guardarTexto(const QUrl &a, const QString &t) const {
+    QFile f(a.isLocalFile() ? a.toLocalFile() : a.toString());
+    return f.open(QIODevice::WriteOnly) && f.write(t.toUtf8()) >= 0;
+}
+
+QString Cerebro::leerTexto(const QUrl &a) const {
+    QFile f(a.isLocalFile() ? a.toLocalFile() : a.toString());
+    return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
 }

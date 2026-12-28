@@ -1,309 +1,414 @@
-// El cerebro de T-Max (packages/core, sin cambios) corriendo dentro del motor de JavaScript de Qt, en su propio hilo.
-// Qt le presta la red (nativo.pedir) y recibe los canales por tandas (nativo.canales).
-import { chooseFormat, M3uParser, m3uKind, matchEpg, splitM3u, StalkerClient, XtreamClient, type StalkerVodModule, type StalkerVodPage, type StalkerVodRef, type M3uMovie, type M3uShow, type HttpClient, type HttpResponse, type M3uEntry } from '../../../packages/core/src/index.ts';
+// El cerebro de T-Max para la PC. NO imita a las otras apps: usa su misma parte de datos (clients/ios/src/data, y las
+// opciones por lista y el respaldo de la TV), sin cambiarla. Aquí solo se junta lo que cada pantalla necesita.
+// Corre en el motor de JavaScript de Qt, en su propio hilo; js/piezas pone la base, la red y los relojes.
+import type { ChannelItem } from '../../../clients/ios/src/data/queries.ts';
+import * as Q from '../../../clients/ios/src/data/queries.ts';
+import * as S from '../../../clients/ios/src/data/sources.ts';
+import * as V from '../../../clients/ios/src/data/vod.ts';
+import * as SV from '../../../clients/ios/src/data/stalkerVod.ts';
+import * as P from '../../../clients/ios/src/data/profiles.ts';
+import * as L from '../../../clients/ios/src/data/parental.ts';
+import * as R from '../../../clients/ios/src/data/reminders.ts';
+import * as D from '../../../clients/ios/src/data/diag.ts';
+import * as F from '../../../clients/ios/src/data/fit.ts';
+import * as LP from '../../../clients/tv/src/listPrefs.ts';
+import { getDb, getSetting, setSetting } from '../../../clients/ios/src/data/db.ts';
+import { refreshSource, setEpgReader, setEpgWindow } from '../../../clients/ios/src/data/sync.ts';
+import { resolvePlayback, invalidatePlaybackCache } from '../../../clients/ios/src/data/playback.ts';
+import { stalkerPlaying } from '../../../clients/ios/src/data/stalker-session.ts';
+import { stalkerEpg, stalkerArchive } from '../../../clients/ios/src/data/stalkerEpg.ts';
+import { canCatchup, catchupTarget, setCatchupOff } from '../../../clients/ios/src/data/catchup.ts';
+import { getGlobalSubStyle, invalidatePrefs, setGlobalSubStyle, subPropsFor } from '../../../clients/ios/src/data/prefs.ts';
+import { getLangs, getTolerant, invalidateLangs, mpvLangProps, mpvTolerant, setLangs, setTolerant } from '../../../clients/ios/src/data/playerPrefs.ts';
+import { loadGroupSorts, groupSort, setGroupSort } from '../../../clients/ios/src/data/groupSort.ts';
+import { sortChannels, type ChannelSort } from '../../../clients/ios/src/data/channelSort.ts';
+import { channelNum, getListView, setDefaultSort, setNumbering, type Numbering } from '../../../clients/ios/src/data/listView.ts';
+import { saveFavoriteOrder } from '../../../clients/ios/src/data/favorites.ts';
+import { buildBackup, parseBackup, restoreBackup } from '../../../clients/ios/src/data/backup.ts';
+import { applyBackup as aplicarDeTv, buildBackup as respaldoTv } from '../../../clients/tv/src/backup.ts';
+import { needsAutoRefresh, type SourceSettings, type SubStyle } from '../../../clients/ios/src/data/settings-model.ts';
+import { episodeKey, orderEpisodes, type VodKind } from '../../../clients/ios/src/data/vod-mapping.ts';
+import type { GroupSortMode, ProgrammeRow } from '../../../clients/ios/src/data/mapping.ts';
+import { deriveStalkerDeviceIds, redact } from '../../../packages/core/src/index.ts';
+import { lectura } from './piezas/core.ts';
+import { nativo } from './piezas/nativo.ts';
 
-interface Nativo {
-  /** `porPedazos`: el cuerpo llega en trozos a `onPedazo` y al final `onFin` recibe un texto vacío. */
-  pedir(url: string, headers: Record<string, string>, timeoutMs: number, porPedazos: boolean, onPedazo: (t: string) => void, onFin: (status: number, body: string, error: string) => void): void;
-  canales(json: string): void;
-  /** Categorías de "m" (películas) o "s" (series); después, sus títulos por tandas; al final vodListo. */
-  categorias(tipo: string, json: string): void;
-  titulos(tipo: string, json: string): void;
-  vodListo(error: string): void;
-  ficha(json: string): void;
-  /** Una página del videoclub de un portal Stalker: {tipo, clave, n, titulos, mas, error}. */
-  pagina(json: string): void;
-  /** La dirección de verdad de algo que empieza con "tmax:" (los enlaces de un portal caducan). */
-  enlace(clave: string, url: string, cabeceras: Record<string, string>, error: string): void;
-  /** Guía corta de un canal: [[título, descripción, inicio, fin]]; `mal` si el portal no contestó. */
-  corta(canal: number, json: string, mal: boolean): void;
-  /** `guia`: dirección de la guía de esta lista (vacía si no trae). */
-  listo(error: string, guia: string): void;
-}
-declare const nativo: Nativo;
+const porque = (e: unknown) => redact(e instanceof Error ? e.message : String(e)).replace(/^[A-Z_0-9]+: /, '');
 
-export interface Fuente {
-  tipo: 'm3u' | 'xtream' | 'stalker'; url: string; usuario?: string; clave?: string;
-  /** Stalker: MAC y, si el portal los pide, los datos del decodificador. `zona` la pone Qt. */
-  mac?: string; serie?: string; aparato1?: string; aparato2?: string; zona?: string;
-  /** Guía XMLTV aparte (opcional). */
-  guia?: string;
-}
+// ---------- Guía: la baja y la lee C++ ----------
+let leyendo = ''; // de qué lista es la guía que se está bajando
+setEpgWindow(24, 72);
+setEpgReader((url, headers, _pedazo, progreso) => new Promise((ok, mal) => {
+  const o = lectura.opciones!;
+  progreso('Descargando la guía…');
+  nativo.guia(leyendo, url, headers ?? {}, o.windowStartMs, o.windowEndMs, o.offsetMinutes ?? 0, (canales, error) => {
+    if (error) return mal(new Error(error));
+    lectura.canales = (JSON.parse(canales) as [string, string[], string][]).map(([id, displayNames, icon]) => (icon ? { id, displayNames, icon } : { id, displayNames }));
+    ok();
+  });
+}));
+setCatchupOff(LP.catchupOff);
 
-const http: HttpClient = {
-  get: (r) => new Promise<HttpResponse>((ok, mal) => {
-    nativo.pedir(r.url, r.headers ?? {}, r.timeoutMs ?? 30000, false, () => {}, (status, body, error) => {
-      if (error) mal(new Error(error));
-      else ok({ status, headers: {}, text: () => Promise.resolve(body) });
-    });
-  }),
-};
+// ---------- Listas ----------
+let actualizando = '';
+const pendientes: string[] = [];
 
-/** [nombre, grupo, número, dirección, logo, clave] · la clave identifica al canal en Favoritos (sin direcciones ni contraseñas). */
-type Fila = [string, string, number, string, string, string];
-let tanda: Fila[] = [];
-const soltar = () => { if (tanda.length) nativo.canales(JSON.stringify(tanda)); tanda = []; };
-/** Para emparejar con la guía, en el mismo orden en que se mandan los canales. */
-let paraGuia: { key: string; epgId: string | null; name: string }[] = [];
-const poner = (f: Fila, epgId: string | null) => {
-  paraGuia.push({ key: String(paraGuia.length), epgId, name: f[0] });
-  tanda.push(f); if (tanda.length >= 1000) soltar(); };
-
-/** Las películas y series que venían dentro de una lista M3U, por su id. */
-let peliculasM3u = new Map<string, M3uMovie>();
-let seriesM3u = new Map<string, M3uShow>();
-let xtream: XtreamClient | null = null;
-let portal: StalkerClient | null = null;
-
-async function cargarM3u(url: string): Promise<string> {
-  let n = 0;
-  const vod: M3uEntry[] = [];
-  const veces = new Map<string, number>(); // dos canales con el mismo nombre: el segundo lleva "#2"
-  const p = new M3uParser({ onEntry: (e: M3uEntry) => {
-    if (m3uKind(e) !== 'live') return void vod.push(e);
-    const quien = `m:${e.attributes['tvg-id'] ?? ''}|${e.name}`, v = (veces.get(quien) ?? 0) + 1;
-    veces.set(quien, v);
-    poner([e.name, e.attributes['group-title'] || 'Sin grupo', Number(e.attributes['tvg-chno']) || ++n, e.url, e.attributes['tvg-logo'] ?? '', v > 1 ? `${quien}#${v}` : quien], e.attributes['tvg-id'] || null);
-  } });
-  await new Promise<void>((ok, mal) => nativo.pedir(url, {}, 90000, true, (t) => p.feed(t), (status, _b, error) => {
-    if (error) mal(new Error(error));
-    else if (status >= 400) mal(new Error(`El servidor respondió ${status}.`));
-    else ok();
-  }));
-  const cabeza = p.end().header;
-  const { movies, shows } = splitM3u(vod);
-  peliculasM3u = new Map(movies.map((m) => [m.id, m] as const));
-  seriesM3u = new Map(shows.map((s) => [s.id, s] as const));
-  // Puede traer varias separadas por comas: se usa la primera.
-  return (cabeza['url-tvg'] || cabeza['x-tvg-url'] || '').split(',')[0]!.trim();
+async function lista(id: string): Promise<S.Source> {
+  const s = (await S.listSources()).find((x) => x.id === id);
+  if (!s) throw new Error('Esa lista ya no existe.');
+  return s;
 }
 
-async function cargarXtream(f: Fuente): Promise<string> {
-  const c = xtream = new XtreamClient(http, { server: f.url, username: f.usuario ?? '', password: f.clave ?? '' });
-  const cuenta = await c.login();
-  const formato = chooseFormat('auto', cuenta, { ts: true, hls: true }) ?? 'ts';
-  const grupos = new Map((await c.liveCategories()).map((g) => [g.id, g.name] as const));
-  let n = 0;
-  for (const ch of await c.liveStreams()) {
-    poner([ch.name, grupos.get(ch.categoryId ?? '') ?? 'Sin grupo', ch.number ?? ++n, c.liveUrl(ch.sourceChannelId, formato), ch.logo ?? '', `x:${ch.sourceChannelId}`], ch.epgChannelId);
+async function listas() {
+  const abierta = await getSetting('liveSource');
+  const l = await S.listSources();
+  const out = [];
+  for (const s of l) {
+    out.push({ id: s.id, tipo: s.type, nombre: s.name, activa: s.enabled, cuando: s.lastRefresh, resultado: s.lastResult, error: s.lastError, cuentas: s.stats, conexiones: s.account?.maxConnections ?? null,
+      actualizando: actualizando === s.id || pendientes.includes(s.id), ajustes: S.sourceSettings(s), opciones: await LP.getListPrefs(s.id) });
   }
-  return c.xmltvUrl();
+  const activas = out.filter((x) => x.activa);
+  return { listas: out, abierta: (activas.find((x) => x.id === abierta) ?? activas[0])?.id ?? '' };
 }
 
-// ---------- Portales Stalker ----------
-// Mismo cliente de iPad y TV (packages/core/src/stalker.ts). Aquí las direcciones son claves ("tmax:c:<canal>" o
-// "tmax:v:<película>") y el enlace de verdad se pide justo antes de reproducir, porque caduca.
-let canalesPortal = new Map<string, { cmd: string; fijo?: string }>();
-let idsPortal: string[] = [];
-let categoriasPortal: Record<'m' | 's', string[]> = { m: [], s: [] };
-let titulosPortal = new Map<string, StalkerVodPage['items'][number]>();
-let ultimoLatido = 0;
-
-async function cargarStalker(f: Fuente): Promise<string> {
-  const c = portal = new StalkerClient(http, { portalUrl: f.url, mac: f.mac ?? '', timezone: f.zona || 'UTC', serialNumber: f.serie, deviceId1: f.aparato1, deviceId2: f.aparato2, login: f.usuario, password: f.clave });
-  const grupos = new Map((await c.genres()).map((g) => [g.id, g.name] as const));
-  let n = 0;
-  for (const ch of await c.channels()) {
-    n++;
-    canalesPortal.set(ch.sourceChannelId, { cmd: ch.stalkerCmd ?? '', fijo: ch.stalkerStaticUrl });
-    idsPortal.push(ch.sourceChannelId);
-    poner([ch.name, grupos.get(ch.categoryId ?? '') ?? 'Sin grupo', ch.number ?? n, `tmax:c:${ch.sourceChannelId}`, ch.logo ?? '', `s:${ch.sourceChannelId}`], ch.epgChannelId);
+async function sigue(): Promise<void> {
+  if (actualizando || !pendientes.length) return;
+  const id = actualizando = pendientes.shift()!;
+  const avisa = (msg: string, fin = false, error = false) => nativo.avisa('progreso', JSON.stringify({ id, msg, fin, error }));
+  try {
+    const s = await lista(id);
+    leyendo = id;
+    avisa('Conectando…');
+    await refreshSource(s, (m) => avisa(m));
+    await LP.afterRefresh(id).catch(() => {});
+    actualizando = '';
+    const r = await lista(id);
+    avisa(r.lastResult === 'partial' ? `Lista actualizada, pero ${r.lastError ?? 'algo faltó'}` : 'Lista actualizada', true);
+  } catch (e) {
+    actualizando = '';
+    avisa(porque(e), true, true);
   }
-  return f.guia ?? '';
+  void sigue();
 }
 
-/** `intento` 0 = la primera vez. A partir del tercero se inicia sesión de nuevo en el portal. */
-async function enlace(clave: string, intento: number): Promise<{ url: string; headers: Record<string, string> }> {
-  const c = portal;
-  if (!c) throw new Error('Esa lista ya no está abierta.');
-  if (intento >= 3) c.resetToken();
-  if (clave.startsWith('tmax:v:')) return c.vodLink(JSON.parse(decodeURIComponent(clave.slice(7))) as StalkerVodRef);
-  const ch = canalesPortal.get(clave.slice(7));
-  if (!ch) throw new Error('Ese canal ya no está en el portal.');
-  if (ch.fijo && intento === 0) return { url: ch.fijo, headers: c.playbackHeaders(ch.fijo) };
-  return c.createLink(ch.cmd);
+function actualizar(id: string): void {
+  if (actualizando !== id && !pendientes.includes(id)) pendientes.push(id);
+  void sigue();
 }
-(globalThis as unknown as { enlace: (clave: string, intento: number) => void }).enlace = (clave, intento) => {
-  enlace(clave, intento).then((l) => nativo.enlace(clave, l.url, l.headers, ''), (e: unknown) => nativo.enlace(clave, '', {}, porque(e)));
-};
 
-/** Señal de vida, como un decodificador de verdad. Qt llama cada 15 s mientras se ve algo del portal. */
-(globalThis as unknown as { latido: () => void }).latido = () => {
-  if (!portal || Date.now() - ultimoLatido < portal.watchdogSeconds * 900) return;
-  ultimoLatido = Date.now();
-  portal.watchdog(true).catch(() => {});
-};
+interface DatosLista { id?: string; tipo: S.SourceType; nombre: string; servidor?: string; usuario?: string; clave?: string; m3u?: string; guia?: string; zona?: string; mac?: string; serie?: string; aparato1?: string; aparato2?: string; firma1?: string; firma2?: string; portalUsuario?: string; portalClave?: string }
 
-(globalThis as unknown as { corta: (canal: number) => void }).corta = (canal) => {
-  const id = idsPortal[canal];
-  if (!portal || id === undefined) return nativo.corta(canal, '[]', false);
-  portal.shortEpg(id, 12).then((l) => nativo.corta(canal, JSON.stringify(l.map((p) => [p.title, p.description ?? '', p.start, p.end])), false), () => nativo.corta(canal, '[]', true));
-};
+async function guardarLista(d: DatosLista): Promise<string> {
+  const viejo = d.id ? await lista(d.id) : null;
+  const secrets: S.SourceSecrets = d.tipo === 'xtream' ? { password: d.clave } : d.tipo === 'm3u' ? { m3uUrl: d.m3u, epgUrlSecret: d.guia || undefined }
+    : { mac: d.mac, serialNumber: d.serie || undefined, deviceId1: d.aparato1 || undefined, deviceId2: d.aparato2 || undefined, signature: d.firma1 || undefined, signature2: d.firma2 || undefined, portalLogin: d.portalUsuario || undefined, portalPassword: d.portalClave || undefined };
+  const config: S.SourceConfig = { ...(viejo?.config ?? { settings: { autoRefreshHours: 12 } }) };
+  delete config.server; delete config.username; delete config.epgUrl; delete config.timezone;
+  if (d.tipo !== 'm3u') config.server = d.servidor;
+  if (d.tipo === 'xtream') config.username = d.usuario;
+  if (d.tipo !== 'm3u' && d.guia) config.epgUrl = d.guia;
+  if (d.tipo === 'stalker' && d.zona) config.timezone = d.zona;
+  const id = await S.saveSource({ id: d.id, type: d.tipo, name: d.nombre, config, secrets });
+  invalidatePlaybackCache();
+  return id;
+}
 
-/** Lo que se guarda junto al título para poder pedirlo después. El comando solo si no es una dirección (podría traer la contraseña). */
-interface RefPortal { m: StalkerVodModule; c?: string; f?: boolean; t: string }
-
-function filasPortal(modulo: StalkerVodModule, p: StalkerVodPage): FilaVod[] {
-  return p.items.map((x) => {
-    titulosPortal.set(`${modulo}:${x.id}`, x);
-    const ref: RefPortal = { m: modulo, t: x.name, ...(x.cmd && !x.cmd.includes('://') ? { c: x.cmd } : {}), ...(x.hasFiles ? { f: true } : {}) };
-    const nota = Number.parseFloat((x.rating ?? '').replace(',', '.'));
-    return [x.id, x.name, x.poster ?? '', JSON.stringify(ref), modulo === 'series' || x.isSeries ? -2 : -1, x.year ?? 0, nota > 0 ? nota : 0, 0];
+// ---------- Canales ----------
+const CON_CANAL = new Map<string, ChannelItem>(); // los últimos que se mostraron: para abrirlos sin volver a preguntar
+async function canal(key: string): Promise<ChannelItem> {
+  const c = CON_CANAL.get(key) ?? await Q.getChannelByKey(key);
+  if (!c) throw new Error('Ese canal ya no está en tu lista.');
+  return c;
+}
+async function vestir(l: ChannelItem[], numeros: boolean) {
+  const vista = await getListView();
+  if (CON_CANAL.size > 20000) CON_CANAL.clear();
+  return l.map((c, i) => {
+    CON_CANAL.set(c.key, c);
+    return { key: c.key, nombre: c.name, deLista: c.original_name, numero: numeros ? channelNum(vista, c, i) : String(c.number ?? ''), num: c.number, logo: c.logo ?? '', fuente: c.source_id, epg: c.epg_id ?? '', grupo: c.group_id, favorito: c.favorite,
+      tipo: c.source_type, dias: c.catchup_days, direccion: `tmax:c:${c.key}`, bloqueado: L.isLocked('channel', c.key) };
   });
 }
-
-/** `clave`: "r" (lo más nuevo), "c:<n>" (una categoría) o "b:<texto>" (buscar). */
-async function pagina(tipo: 'm' | 's', clave: string, n: number): Promise<{ titulos: FilaVod[]; mas: boolean }> {
-  const c = portal;
-  if (!c) return { titulos: [], mas: false };
-  const modulo: StalkerVodModule = tipo === 's' ? 'series' : 'vod';
-  if (clave.startsWith('b:')) {
-    const texto = clave.slice(2);
-    const r = await c.vodSearch(modulo, texto, n).catch((e: unknown) => { if (tipo === 'm') throw e; return { items: [], total: 0, perPage: 14 } as StalkerVodPage; });
-    const titulos = filasPortal(modulo, r);
-    // Hay portales que guardan las series dentro de Películas.
-    if (tipo === 's' && n === 1) titulos.push(...filasPortal('vod', await c.vodSearch('vod', texto)).filter((f) => f[4] === -2));
-    return { titulos, mas: r.items.length > 0 && n * r.perPage < r.total };
-  }
-  const cat = clave === 'r' ? '*' : categoriasPortal[tipo][Number(clave.slice(2))];
-  if (cat === undefined) return { titulos: [], mas: false };
-  const r = await c.vodPage(modulo, cat, n);
-  return { titulos: filasPortal(modulo, r), mas: r.items.length > 0 && n * r.perPage < r.total };
+async function ordenDe(grupo: string): Promise<ChannelSort> {
+  await loadGroupSorts();
+  return groupSort(grupo) ?? (await getListView()).sort;
 }
-(globalThis as unknown as { pagina: (tipo: 'm' | 's', clave: string, n: number) => void }).pagina = (tipo, clave, n) => {
-  pagina(tipo, clave, n).then((r) => nativo.pagina(JSON.stringify({ tipo, clave, n, ...r })), (e: unknown) => nativo.pagina(JSON.stringify({ tipo, clave, n, titulos: [], mas: false, error: porque(e) })));
-};
-
-async function vodDeStalker(c: StalkerClient): Promise<string> {
-  const fallas: string[] = [];
-  for (const [tipo, modulo, nombre] of [['m', 'vod', 'Películas'], ['s', 'series', 'Series']] as const) {
-    try {
-      const cats = await c.vodCategories(modulo);
-      categoriasPortal[tipo] = cats.map((x) => x.id);
-      nativo.categorias(tipo, JSON.stringify(cats.map((x) => x.name)));
-    } catch (e) { if (tipo === 'm') fallas.push(`${nombre}: ${porque(e)}`); } // muchos portales no tienen el módulo de series
-  }
-  return fallas.join(' · ');
+async function canales(grupo: string, l: string) {
+  let r = L.visibleChannels(await Q.channelsIn(grupo, l));
+  if (!grupo.startsWith('__')) r = sortChannels(r, await ordenDe(grupo));
+  return vestir(r, true);
 }
 
-async function fichaDeStalker(c: StalkerClient, tipo: string, id: string, ext: string): Promise<object> {
-  const ref: RefPortal = ext ? JSON.parse(ext) as RefPortal : { m: tipo === 's' ? 'series' : 'vod', t: '' };
-  // Desde "Mi lista" o "Continuar viendo" puede no haberse leído en esta sesión: se busca por su nombre.
-  if (!titulosPortal.has(`${ref.m}:${id}`) && ref.t) await c.vodSearch(ref.m, ref.t).then((p) => filasPortal(ref.m, p)).catch(() => {});
-  const x = titulosPortal.get(`${ref.m}:${id}`);
-  const cmd = x?.cmd || ref.c || '';
-  const comun = x ? { sinopsis: x.description, director: x.director, reparto: (x.actors ?? '').split(/,\s*/).filter((a) => a), anio: x.year, calificacion: x.rating, duracion: x.durationMin ? x.durationMin * 60 : null } : {};
-  const dir = (r: StalkerVodRef) => `tmax:v:${encodeURIComponent(JSON.stringify(r))}`;
-  if (tipo === 'm') return { ...comun, direccion: dir({ movieId: id, cmd, hasFiles: x?.hasFiles ?? ref.f }) };
-  const episodios: object[] = [];
-  for (const t of await c.vodSeasons(ref.m, id)) {
-    for (const e of t.episodes) {
-      episodios.push({ id: `${id}:${t.number}:${e.number}`, temporada: t.number, episodio: e.number, titulo: e.name ?? '',
-        direccion: dir({ movieId: id, cmd: e.cmd ?? t.cmd, seasonId: t.id, episodeId: e.id, ...(e.id ? {} : { series: e.number }) }) });
-    }
-  }
-  if (!episodios.length) throw new Error('El portal no mandó los episodios de esta serie.');
-  return { ...comun, duracion: null, episodios };
+async function grupos(l: string, ocultos: boolean) {
+  await L.loadLocks();
+  const g = await Q.listGroups(l, { includeHidden: ocultos });
+  const s = g.sections[0];
+  const poner = (x: Q.GroupItem) => ({ id: x.id, nombre: x.name, deLista: x.original_name ?? x.name, cuantos: x.count, propio: !!x.special, sid: x.source_group_id ?? '', oculto: !!x.hidden, bloqueado: L.isLocked('group', x.id) });
+  return { modo: s?.mode ?? 'provider', grupos: [...g.pinned.map(poner), ...L.visibleGroups(s?.groups ?? []).map(poner)] };
 }
 
-(globalThis as unknown as { cargar: (json: string) => void }).cargar = (json) => {
-  const f = JSON.parse(json) as Fuente;
-  tanda = [];
-  paraGuia = [];
-  xtream = null;
-  portal = null;
-  canalesPortal = new Map();
-  idsPortal = [];
-  categoriasPortal = { m: [], s: [] };
-  titulosPortal = new Map();
-  ultimoLatido = 0;
-  peliculasM3u = new Map();
-  seriesM3u = new Map();
-  (f.tipo === 'xtream' ? cargarXtream(f) : f.tipo === 'stalker' ? cargarStalker(f) : cargarM3u(f.url)).then(
-    (guia) => { soltar(); nativo.listo('', guia); },
-    (e: unknown) => nativo.listo((e instanceof Error ? e.message : String(e)).replace(/^[A-Z_]+: /, ''), ''),
-  );
-};
+/** Hay que mandarle a mpv: idioma, subtítulos, formato de imagen y el modo tolerante. */
+async function props(fuente: string | null, formato: string, enVivo: boolean): Promise<[string, string][]> {
+  await F.loadFits();
+  const langs = await getLangs();
+  const l = (await mpvLangProps()).map(([k, v]): [string, string] => (k === 'sid' && enVivo && langs.subs === 'auto' ? [k, 'no'] : [k, v])); // en vivo, solo si se piden
+  return [...await subPropsFor(fuente), ...l, ...F.mpvFitProps(F.fitFor(formato)), ...mpvTolerant(await getTolerant())];
+}
+
+/** `intento` 0 = la primera vez. Igual que el iPad: en portales, del segundo en adelante se pide sesión nueva. */
+async function enlace(clave: string, intento: number) {
+  if (clave.startsWith('tmax:c:')) {
+    const c = await canal(clave.slice(7));
+    const t = await resolvePlayback(c, { forceNewToken: c.source_type === 'stalker' && intento >= 2, alternate: c.source_type !== 'stalker' && intento % 2 === 1 && intento > 1 });
+    return { url: t.url, headers: t.headers ?? {}, props: await props(c.source_id, c.key, true) };
+  }
+  const x = JSON.parse(decodeURIComponent(clave.slice(7))) as V.VodPlayItem & { canal?: string; p?: ProgrammeRow };
+  if (x.canal) { // un programa que ya pasó
+    const c = await canal(x.canal), t = await catchupTarget(c, x.p!);
+    return { url: t.url, headers: t.headers ?? {}, props: await props(c.source_id, c.key, false) };
+  }
+  const v = await SV.resolveVod(x);
+  return { url: v.uri, headers: v.headers ?? {}, props: await props(x.sourceId, 'vod', false) };
+}
 
 // ---------- Películas y series ----------
-/** Lo que se manda de cada título: [id, título, póster, ext, categoría, año, calificación, agregado]. */
-type FilaVod = [string, string, string, string, number, number, number, number];
+const VISTOS = new Map<string, V.VodItem>();
+const esStalker = async (id: string) => (await S.listSources()).find((s) => s.id === id)?.type === 'stalker';
+function carteles(l: V.VodItem[]) {
+  if (VISTOS.size > 20000) VISTOS.clear();
+  return L.visibleVod(l).map((x) => {
+    VISTOS.set(x.key, x);
+    const n = Number.parseFloat((x.rating ?? '').replace(',', '.'));
+    return { id: x.key, titulo: x.title, poster: x.poster ?? '', anio: x.year ?? 0, calificacion: n > 0 ? n.toFixed(1) : '', serie: x.kind === 'series', pos: x.position, dur: x.duration, visto: x.completed, favorita: x.favorite };
+  });
+}
+async function titulo(key: string): Promise<V.VodItem> {
+  const x = VISTOS.get(key) ?? await V.getVodItem(key);
+  if (!x) throw new Error('Ese título ya no está en tu lista.');
+  VISTOS.set(key, x);
+  return x;
+}
 
-function mandarVod(tipo: 'm' | 's', categorias: { id: string; name: string }[], titulos: { id: string; titulo: string; poster: string | null; ext: string | null; categoria: string | null; anio: number | null; calificacion: string | null; agregado: number | null }[]): void {
-  const lugar = new Map(categorias.map((c, i) => [c.id, i] as const));
-  const nombres = categorias.map((c) => c.name);
-  let sin = -1;
-  const vistos = new Set<string>();
-  const filas: FilaVod[] = [];
-  for (const t of titulos) {
-    if (vistos.has(t.id)) continue;
-    vistos.add(t.id);
-    let c = lugar.get(t.categoria ?? '') ?? -1;
-    if (c < 0) c = sin < 0 ? (sin = nombres.push('Sin categoría') - 1) : sin;
-    const nota = Number.parseFloat((t.calificacion ?? '').replace(',', '.'));
-    filas.push([t.id, t.titulo, t.poster ?? '', t.ext ?? '', c, t.anio ?? 0, nota > 0 ? nota : 0, t.agregado ?? 0]);
+async function categorias(l: string, tipo: VodKind, ocultas: boolean) {
+  const o = await LP.getListPrefs(l);
+  if (tipo === 'movie' ? !o.movies : !o.series) return { modo: 'provider', categorias: [], apagadas: true, porPaginas: false };
+  const st = await esStalker(l);
+  const c = st ? await SV.stalkerCategories(l, tipo) : await V.listVodCategories(tipo, l);
+  const r = (await LP.applyCats(l, tipo, c)).filter((x) => (ocultas || !x.hidden) && !(L.locksActive() && L.isLocked('vodcat', x.id)));
+  return { modo: await LP.getCatMode(l, tipo), porPaginas: st, apagadas: false, categorias: r.map((x) => ({ id: x.id, nombre: x.name, cuantos: x.count ?? 0, oculto: x.hidden, bloqueado: L.isLocked('vodcat', x.id) })) };
+}
+
+const POR_VEZ = 300;
+async function titulos(l: string, tipo: VodKind, cat: string, pagina: number) {
+  if (SV.isStalkerCat(cat)) { const r = await SV.stalkerItems(cat, pagina + 1); return { titulos: carteles(r.items), mas: r.more }; }
+  const r = await V.listVodItems(tipo, l, cat === '__fav' ? V.VOD_FAV : cat, POR_VEZ, pagina * POR_VEZ);
+  return { titulos: carteles(r), mas: r.length === POR_VEZ };
+}
+
+async function buscarVod(l: string, tipo: VodKind, texto: string) {
+  if (texto.trim().length < 2) return { titulos: [], mas: false };
+  if (await esStalker(l)) {
+    const r = (await SV.stalkerSearch(texto, tipo, new Set((await S.listSources()).filter((s) => s.id !== l).map((s) => s.id))));
+    return { titulos: carteles(r), mas: false };
   }
-  nativo.categorias(tipo, JSON.stringify(nombres));
-  for (let i = 0; i < filas.length; i += 2000) nativo.titulos(tipo, JSON.stringify(filas.slice(i, i + 2000)));
+  // LIKE no quita acentos: cada vocal busca también con acento y se confirma aquí.
+  const limpio = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const palabras = limpio(texto).split(/\s+/).filter((w) => w);
+  const db = await getDb();
+  const filas = await db.getAllAsync<{ key: string; title: string }>(`SELECT key, title FROM vod_items WHERE source_id = ? AND kind = ? AND ${palabras.map(() => 'title LIKE ?').join(' AND ')} LIMIT 3000`,
+    [l, tipo, ...palabras.map((w) => `%${w.replace(/[%_]/g, '').replace(/[aeioun]/g, '_')}%`)]);
+  const si = filas.filter((f) => { const t = limpio(f.title); return palabras.every((w) => t.includes(w)); });
+  si.sort((a, b) => Number(limpio(b.title).startsWith(palabras[0]!)) - Number(limpio(a.title).startsWith(palabras[0]!)));
+  const claves = si.slice(0, 300).map((f) => f.key), r: V.VodItem[] = [];
+  for (let i = 0; i < claves.length; i += 100) r.push(...await V.getVodItems(claves.slice(i, i + 100)));
+  return { titulos: carteles(r), mas: false };
 }
 
-function vodDeM3u(): void {
-  const cats = (l: { group: string | null }[]) => [...new Set(l.map((x) => x.group ?? ''))].filter((g) => g).map((g) => ({ id: g, name: g }));
-  const pelis = [...peliculasM3u.values()], series = [...seriesM3u.values()];
-  mandarVod('m', cats(pelis), pelis.map((m) => ({ id: m.id, titulo: m.title, poster: m.poster, ext: null, categoria: m.group, anio: m.year, calificacion: null, agregado: null })));
-  mandarVod('s', cats(series), series.map((s) => ({ id: s.id, titulo: s.title, poster: s.poster, ext: null, categoria: s.group, anio: null, calificacion: null, agregado: null })));
+async function inicioVod(l: string, tipo: VodKind) {
+  const st = await esStalker(l);
+  const seguir = (await V.continueWatching(tipo, l)).map((u) => ({ id: u.parent_key ?? u.key, clave: u.key, titulo: u.title ?? '', sub: u.subtitle ?? '', poster: u.poster ?? '', pos: u.position, dur: u.duration, visto: false, serie: tipo === 'series' }));
+  const filas: { titulo: string; lista: object[] }[] = [{ titulo: 'Continuar viendo', lista: seguir }, { titulo: 'Mi lista', lista: carteles(await V.listVodItems(tipo, l, V.VOD_FAV, 60, 0)) }];
+  if (st) filas.push({ titulo: 'Agregadas recientemente', lista: carteles((await SV.stalkerItems(`stk:${l}|${tipo === 'series' ? 'series' : 'vod'}|*`, 1).catch(() => ({ items: [] as V.VodItem[] }))).items) });
+  else {
+    const db = await getDb();
+    const fila = async (cond: string, orden: string) => carteles(await V.getVodItems((await db.getAllAsync<{ key: string }>(`SELECT key FROM vod_items WHERE source_id = ? AND kind = ? AND ${cond} ORDER BY ${orden} LIMIT 30`, [l, tipo])).map((x) => x.key)));
+    filas.push({ titulo: 'Agregadas recientemente', lista: await fila('added IS NOT NULL', 'added DESC') });
+    filas.push({ titulo: 'Recomendadas para ti', lista: carteles((await V.localRecommendations(tipo, 60)).filter((x) => x.source_id === l).slice(0, 20)) });
+    filas.push({ titulo: 'Mejor calificadas', lista: await fila("rating IS NOT NULL AND CAST(rating AS REAL) > 0", 'CAST(rating AS REAL) DESC, year DESC') });
+  }
+  return filas.filter((f) => f.lista.length);
 }
 
-async function vodDeXtream(c: XtreamClient): Promise<string> {
-  const fallas: string[] = [];
-  // Si el proveedor falla en una de las dos, la otra se muestra igual.
-  try {
-    const cats = await c.vodCategories();
-    mandarVod('m', cats, (await c.vodStreams()).map((m) => ({ id: m.sourceItemId, titulo: m.title, poster: m.poster, ext: m.containerExtension, categoria: m.categoryId, anio: m.year, calificacion: m.rating, agregado: m.added ?? null })));
-  } catch (e) { fallas.push(`Películas: ${porque(e)}`); }
-  try {
-    const cats = await c.seriesCategories();
-    mandarVod('s', cats, (await c.series()).map((s) => ({ id: s.sourceItemId, titulo: s.title, poster: s.poster, ext: null, categoria: s.categoryId, anio: s.year, calificacion: s.rating, agregado: s.added ?? null })));
-  } catch (e) { fallas.push(`Series: ${porque(e)}`); }
-  return fallas.join(' · ');
+const jugar = (x: V.VodPlayItem) => `tmax:v:${encodeURIComponent(JSON.stringify(x))}`;
+
+async function ficha(key: string) {
+  const x = await titulo(key), info = SV.stalkerInfo(x), stk = (await esStalker(x.source_id)) ;
+  const u = (await V.userVodFor([key])).get(key);
+  const base = { key, titulo: x.title, poster: x.poster ?? '', anio: x.year, calificacion: x.rating, favorita: !!u?.favorite, pos: u?.position ?? 0, dur: u?.duration ?? 0, visto: !!u?.completed, serie: x.kind === 'series' };
+  if (x.kind === 'movie') {
+    const de = stk ? null : await V.movieDetail(x).catch(() => null);
+    const s = stk ? SV.stalkerMovieStream(x) : { streamId: x.source_item_id, ext: de?.containerExtension ?? x.ext };
+    const durationSec = de?.durationSec ?? (info?.durationMin ? info.durationMin * 60 : null);
+    return { ...base, poster: x.poster || de?.poster || '', fondo: de?.backdrop ?? '', sinopsis: de?.synopsis ?? info?.description ?? '', duracion: durationSec, generos: de?.genres ?? [], reparto: de?.cast ?? (info?.actors ?? '').split(/,\s*/).filter((a) => a), director: de?.director ?? info?.director ?? '', anio: de?.year ?? x.year, calificacion: de?.rating ?? x.rating,
+      direccion: jugar({ key, kind: 'movie', sourceId: x.source_id, ...s, title: x.title, poster: x.poster, durationSec }) };
+  }
+  const d = stk ? await SV.stalkerSeriesDetail(x) : await V.seriesDetail(x);
+  const eps = orderEpisodes(d.episodes);
+  const vistos = await V.userVodFor(eps.map((e) => episodeKey(x.source_id, e.sourceItemId)));
+  return { ...base, poster: x.poster || d.summary.poster || '', sinopsis: d.summary.synopsis ?? '', generos: d.summary.genres, anio: d.summary.year ?? x.year, calificacion: d.summary.rating ?? x.rating,
+    episodios: eps.map((e) => {
+      const k = episodeKey(x.source_id, e.sourceItemId), a = vistos.get(k);
+      const s = stk ? SV.stalkerEpisodeStream(x, e) : { streamId: e.sourceItemId, ext: e.containerExtension };
+      return { key: k, temporada: e.season, episodio: e.episode, titulo: e.title, duracion: e.durationSec, sinopsis: e.synopsis, pos: a?.position ?? 0, dur: a?.duration ?? 0, visto: !!a?.completed, fecha: a?.updated ?? 0,
+        direccion: jugar({ key: k, kind: 'episode', sourceId: x.source_id, ...s, title: x.title, poster: x.poster, parentKey: key, durationSec: e.durationSec, season: e.season, episode: e.episode }) };
+    }) };
 }
 
-const porque = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^[A-Z_]+: /, '');
+// ---------- Lo que piden las pantallas ----------
+const AJUSTES = async () => ({ idiomas: await getLangs(), tolerante: await getTolerant(), formato: (await getSetting('format')) ?? 'auto', vista: await getListView(), subtitulos: await getGlobalSubStyle(), perfil: P.currentProfile(), hayPin: !!(await L.parentalPin()), abierto: L.isUnlocked(), bloqueos: L.lockCount(), preguntar: await P.askOnStart() });
 
-(globalThis as unknown as { cargarVod: () => void }).cargarVod = () => {
-  if (portal) { vodDeStalker(portal).then((error) => nativo.vodListo(error), (e: unknown) => nativo.vodListo(porque(e))); return; }
-  if (!xtream) { vodDeM3u(); nativo.vodListo(''); return; }
-  vodDeXtream(xtream).then((error) => nativo.vodListo(error), (e: unknown) => nativo.vodListo(porque(e)));
+const api: Record<string, (...a: never[]) => unknown> = {
+  async arrancar(viejas: DatosLista[]) {
+    await getDb();
+    if (viejas.length && !(await S.listSources()).length) for (const v of viejas) await guardarLista(v); // las de la primera versión de prueba
+    await P.loadCurrentProfile();
+    await L.loadLocks();
+    await R.rescheduleReminders().catch(() => {});
+    void R.pruneReminders();
+    const l = await listas();
+    const s = l.abierta ? await lista(l.abierta) : null;
+    if (s && (!s.lastRefresh || (await LP.getListPrefs(s.id)).onStart || needsAutoRefresh(S.sourceSettings(s), s.lastRefresh, Date.now()))) actualizar(s.id);
+    return { ...l, perfiles: await P.listProfiles(), ajustes: await AJUSTES() };
+  },
+  listas,
+  /** Con contraseñas: solo para llenar el formulario al editar. */
+  async datosLista(id: string): Promise<DatosLista> {
+    const s = await lista(id), k = await S.getSecrets(id);
+    return { id, tipo: s.type, nombre: s.name, servidor: s.config.server ?? '', usuario: s.config.username ?? '', clave: k.password ?? '', m3u: k.m3uUrl ?? '', guia: s.config.epgUrl ?? k.epgUrlSecret ?? '', zona: s.config.timezone ?? '', mac: k.mac ?? '', serie: k.serialNumber ?? '', aparato1: k.deviceId1 ?? '', aparato2: k.deviceId2 ?? '', firma1: k.signature ?? '', firma2: k.signature2 ?? '', portalUsuario: k.portalLogin ?? '', portalClave: k.portalPassword ?? '' };
+  },
+  async guardarLista(d: DatosLista) {
+    const id = await guardarLista(d);
+    if (!d.id) await setSetting('liveSource', id);
+    actualizar(id);
+    return id;
+  },
+  async borrarLista(id: string) { await S.deleteSource(id); nativo.olvidarGuia(id); invalidatePlaybackCache(); return listas(); },
+  async abrirLista(id: string) {
+    await setSetting('liveSource', id);
+    const s = await lista(id);
+    if (!s.lastRefresh || needsAutoRefresh(S.sourceSettings(s), s.lastRefresh, Date.now())) actualizar(id);
+  },
+  actualizar: (id: string) => actualizar(id),
+  async activarLista(id: string, si: boolean) { await S.setSourceEnabled(id, si); invalidatePlaybackCache(); return listas(); },
+  async ordenarListas(ids: string[]) { const db = await getDb(); for (let i = 0; i < ids.length; i++) await db.runAsync('UPDATE sources SET sort = ? WHERE id = ?', [i, ids[i]!]); return listas(); },
+  async ajustarLista(id: string, a: SourceSettings | null, o: Partial<LP.ListPrefs> | null) { if (a) await S.saveSourceSettings(id, { ...S.sourceSettings(await lista(id)), ...a }); if (o) await LP.setListPrefs(id, o); invalidatePlaybackCache(); return listas(); },
+  aparatos: (mac: string) => deriveStalkerDeviceIds(mac),
+
+  grupos, canales,
+  async ocultarGrupo(l: string, sid: string, si: boolean) { await Q.setGroupHidden(l, sid, si); },
+  async renombrarGrupo(l: string, sid: string, n: string) { await Q.renameGroup(l, sid, n); },
+  async modoGrupos(l: string, m: GroupSortMode) { await Q.setGroupSortMode(l, m); },
+  async ordenarGrupos(l: string, sids: string[]) { await Q.saveManualOrder(l, sids); await Q.setGroupSortMode(l, 'manual'); },
+  async favorito(k: string, si: boolean) { await Q.toggleFavorite(k, si); const c = CON_CANAL.get(k); if (c) c.favorite = si; },
+  async renombrarCanal(k: string, n: string) { await Q.renameChannel(k, n); CON_CANAL.delete(k); },
+  async ocultarCanal(k: string, si: boolean) { await Q.setChannelHidden(k, si); },
+  async ocultos() { return vestir(await Q.hiddenChannels(), false); },
+  async visto(k: string) { await Q.markWatched(k); },
+  ordenDe,
+  async ordenarCanales(grupo: string, orden: ChannelSort | '') { await setGroupSort(grupo, orden || undefined); },
+  async acomodarCanales(grupo: string, ks: string[]) { if (grupo === Q.FAVORITES) return saveFavoriteOrder(ks); await Q.saveChannelOrder(ks); await setGroupSort(grupo, 'manual'); },
+  async bloquear(tipo: L.LockKind, id: string, si: boolean) { await L.setLocked(tipo, id, si); },
+  async canal(k: string) { return (await vestir([await canal(k)], false))[0]; },
+  async buscarCanales(l: string, t: string) { return vestir(L.visibleChannels(await Q.searchChannels(t, l)), false); },
+  async buscarGuia(l: string, t: string) {
+    if (t.trim().length < 3) return [];
+    const filas = JSON.parse(nativo.buscarGuia(l, t.trim(), 60)) as [string, string, string, number, number][];
+    const db = await getDb(), out = [];
+    for (const [epg, titulo, descripcion, inicio, fin] of filas) {
+      const k = await db.getFirstAsync<{ key: string }>('SELECT key FROM channels WHERE source_id = ? AND epg_id = ? ORDER BY sort LIMIT 1', [l, epg]);
+      const c = k ? L.visibleChannels([await canal(k.key)])[0] : null;
+      if (c) out.push({ canal: (await vestir([c], false))[0], titulo, descripcion, inicio, fin });
+      if (out.length >= 30) break;
+    }
+    return out;
+  },
+  enlace,
+  mirando(k: string, fuente: string) { stalkerPlaying(k, fuente || null); },
+  async corta(k: string) { return (await stalkerEpg(await canal(k))).map((p) => [p.title, p.description ?? '', p.start, p.end]); },
+  /** Qué programas ya pasados se pueden ver. */
+  async pasados(k: string, l: { titulo: string; descripcion: string; inicio: number; fin: number }[]) {
+    const c = await canal(k);
+    const filas: ProgrammeRow[] = c.source_type === 'stalker' ? await stalkerArchive(c) : l.map((p) => ({ source_id: c.source_id, epg_id: c.epg_id ?? '', start: p.inicio, end: p.fin, title: p.titulo, description: p.descripcion }));
+    return filas.filter((p) => canCatchup(c, p)).sort((a, b) => b.start - a.start).map((p) => ({ titulo: p.title, descripcion: p.description ?? '', inicio: p.start, fin: p.end, direccion: `tmax:v:${encodeURIComponent(JSON.stringify({ canal: k, p }))}` }));
+  },
+  async formato(k: string) { return F.FIT_LABEL[await F.cycleFit(k)]; },
+  async propsFormato(k: string) { await F.loadFits(); return F.mpvFitProps(F.fitFor(k)); },
+
+  categorias, titulos, buscarVod, inicioVod, ficha,
+  async ocultarCategoria(l: string, tipo: string, id: string, si: boolean) { await LP.setCatHidden(l, tipo, [id], si); },
+  async modoCategorias(l: string, tipo: string, m: LP.CatMode) { await LP.setCatMode(l, tipo, m); },
+  async ordenarCategorias(l: string, tipo: string, ids: string[]) { await LP.saveCatOrder(l, tipo, ids); await LP.setCatMode(l, tipo, 'manual'); },
+  async miLista(key: string, si: boolean) { const x = await titulo(key); if (await esStalker(x.source_id)) await SV.rememberStalkerItem(x); await V.toggleVodFavorite(x, si); },
+  async avance(p: V.ProgressInput) {
+    const k = p.parentKey ?? p.key, x = VISTOS.get(k);
+    if (x && await esStalker(x.source_id)) await SV.rememberStalkerItem(x); // para que siga en "Continuar viendo" al volver a abrir
+    await V.saveProgress(p);
+  },
+  async marcarVisto(key: string, tipo: 'movie' | 'episode', si: boolean, info: { title: string; parentKey?: string; subtitle?: string; poster?: string }) { await V.setWatched(key, tipo, si, info); },
+  async olvidarAvance(key: string, serie: boolean) { if (serie) await V.forgetSeriesProgress(key); else await V.forgetProgress([key]); },
+
+  ajustes: AJUSTES,
+  async idiomas(a: { audio: 'auto' | 'es' | 'en'; subs: 'off' | 'auto' | 'es' | 'en' }) { await setLangs(a); },
+  async tolerante(si: boolean) { await setTolerant(si); },
+  async formatoVideo(f: string) { await setSetting('format', f); },
+  async numeros(n: Numbering) { await setNumbering(n); },
+  async ordenGeneral(o: ChannelSort) { await setDefaultSort(o); },
+  async subtitulos(s: SubStyle) { await setGlobalSubStyle(s); return subPropsFor(null); },
+
+  perfiles: () => P.listProfiles(),
+  async cambiarPerfil(id: string, pin: string) {
+    const p = (await P.listProfiles()).find((x) => x.id === id);
+    if (p?.pin && p.pin !== pin) throw new Error('Ese no es el PIN de este perfil.');
+    if (P.currentProfile().kid && !p?.kid && await L.parentalPin() && !p?.pin && !(await L.checkParentalPin(pin))) throw new Error('Para salir de un perfil infantil hace falta el PIN de control parental.');
+    await P.switchProfile(id); invalidateLangs(); invalidatePrefs();
+    return AJUSTES();
+  },
+  async guardarPerfil(p: P.Profile) { return P.saveProfile(p.id ? p : { ...p, id: P.newProfileId() }); },
+  borrarPerfil: (id: string) => P.deleteProfile(id),
+  preguntarPerfil: (si: boolean) => P.setAskOnStart(si),
+  async ponerPin(nuevo: string, actual: string) { if (await L.parentalPin() && !(await L.checkParentalPin(actual))) throw new Error('El PIN actual no es ese.'); await L.setParentalPin(nuevo || null); },
+  async abrirBloqueos(pin: string) { if (!(await L.checkParentalPin(pin))) throw new Error('Ese no es el PIN.'); L.setUnlocked(true); },
+  cerrarBloqueos: () => L.setUnlocked(false),
+  async borrarBloqueos(pin: string) { if (!(await L.checkParentalPin(pin))) throw new Error('Ese no es el PIN.'); await L.clearLocks(); },
+
+  recordatorios: () => R.listReminders(),
+  async recordar(k: string, p: { titulo: string; descripcion: string; inicio: number; fin: number }) {
+    const c = await canal(k);
+    await R.addReminder(c, { source_id: c.source_id, epg_id: c.epg_id ?? '', start: p.inicio, end: p.fin, title: p.titulo, description: p.descripcion });
+  },
+  quitarRecordatorio: (id: string) => R.removeReminder(id),
+
+  /** `para`: "tv" (T-Max TV) o "" (iPad, iPhone, Android y PC). */
+  async respaldo(para: string, version: string) { return para === 'tv' ? respaldoTv() : JSON.stringify(await buildBackup(version), null, 1); },
+  async restaurar(texto: string) {
+    let j: { app?: string };
+    try { j = JSON.parse(texto) as { app?: string }; } catch { throw new Error('Ese archivo no es un respaldo de T-Max.'); }
+    const n = j.app === 'T-Max TV' ? (await aplicarDeTv(texto)).sources : (await restoreBackup(parseBackup(texto))).sources.length;
+    invalidatePrefs(); invalidateLangs(); invalidatePlaybackCache();
+    await P.loadCurrentProfile(); await L.reloadLocks();
+    for (const s of await S.listSources()) if (s.enabled) actualizar(s.id);
+    return n;
+  },
+  async borrarTodo() { for (const s of await S.listSources()) nativo.olvidarGuia(s.id); await S.wipeEverything(); invalidatePlaybackCache(); return listas(); },
+
+  anotar(tipo: 'info' | 'play' | 'reconnect' | 'error', canal_: string, msg: string) { D.logEvent({ kind: tipo, channel: canal_ || undefined, msg } as never); },
+  async registro() { return D.logAsText(await D.readLog()); },
+  borrarRegistro: () => D.clearLog(),
 };
 
-/** La ficha de una película ("m") o serie ("s"), con las direcciones para reproducir. */
-async function ficha(tipo: string, id: string, ext: string): Promise<object> {
-  if (portal) return fichaDeStalker(portal, tipo, id, ext);
-  if (tipo === 'm') {
-    const local = peliculasM3u.get(id);
-    if (local) return { titulo: local.title, poster: local.poster, anio: local.year, direccion: local.url };
-    if (!xtream) throw new Error('Esa película ya no está en tu lista.');
-    const direccion = xtream.movieUrl(id, ext || null);
-    // Muchos servidores no traen la ficha completa: con el nombre y la dirección ya se puede ver.
-    const d = await xtream.vodInfo(id).catch(() => null);
-    return d ? { titulo: d.title, poster: d.poster, fondo: d.backdrop, sinopsis: d.synopsis, duracion: d.durationSec, generos: d.genres, reparto: d.cast, director: d.director, anio: d.year, calificacion: d.rating,
-      direccion: d.containerExtension ? xtream.movieUrl(id, d.containerExtension) : direccion } : { direccion };
-  }
-  const local = seriesM3u.get(id);
-  if (local) return { titulo: local.title, poster: local.poster, episodios: local.episodes.map((e) => ({ id: e.id, temporada: e.season, episodio: e.episode, titulo: e.title, direccion: e.url })) };
-  if (!xtream) throw new Error('Esa serie ya no está en tu lista.');
-  const c = xtream, d = await c.seriesInfo(id);
-  return { titulo: d.summary.title, poster: d.summary.poster, sinopsis: d.summary.synopsis, generos: d.summary.genres, anio: d.summary.year, calificacion: d.summary.rating,
-    episodios: d.episodes.map((e) => ({ id: e.sourceItemId, temporada: e.season, episodio: e.episode, titulo: e.title, duracion: e.durationSec, sinopsis: e.synopsis, direccion: c.episodeUrl(e.sourceItemId, e.containerExtension) })) };
-}
-(globalThis as unknown as { ficha: (tipo: string, id: string, ext: string) => void }).ficha = (tipo, id, ext) => {
-  ficha(tipo, id, ext).then((f) => nativo.ficha(JSON.stringify({ tipo, id, ...f })), (e: unknown) => nativo.ficha(JSON.stringify({ tipo, id, error: porque(e) })));
-};
-
-/** Canales de la guía [{id, nombres}] → para cada canal de la lista, cuál le toca (−1 = ninguno). */
-(globalThis as unknown as { emparejar: (json: string) => string }).emparejar = (json) => {
-  const guia = (JSON.parse(json) as [string, string[]][]).map(([id, displayNames]) => ({ id, displayNames }));
-  const lugar = new Map(guia.map((g, i) => [g.id, i] as const));
-  const r = matchEpg(paraGuia, guia);
-  return JSON.stringify(paraGuia.map((c) => lugar.get(r.get(c.key)?.epgChannelId ?? '') ?? -1));
+(globalThis as unknown as { atender: (id: number, nombre: string, json: string) => void }).atender = (id, nombre, json) => {
+  const f = api[nombre];
+  Promise.resolve()
+    .then(() => { if (!f) throw new Error(`No existe «${nombre}».`); return (f as (...a: unknown[]) => unknown)(...(JSON.parse(json || '[]') as unknown[])); })
+    .then((r) => nativo.contesta(id, r === undefined ? 'null' : JSON.stringify(r), ''), (e: unknown) => nativo.contesta(id, '', porque(e)));
 };

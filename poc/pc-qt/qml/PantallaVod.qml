@@ -1,57 +1,83 @@
 import QtQuick
-import "../gen/vod.js" as V
+import TMax 1.0
 // Películas o series: categorías a la izquierda y carteles a la derecha. "Inicio" son filas (continuar viendo, mi lista…).
 Item {
     id: p
+    property string lista    // id de la lista abierta
     property string tipo: "m" // m = películas · s = series
+    readonly property string clase: tipo === "m" ? "movie" : "series"
     property bool activa: true
-    readonly property var cat: tipo === "m" ? cerebro.peliculas : cerebro.series
-    readonly property string fuente: cerebro.claveFuente
     property string zona: "categorias" // categorias · texto (buscar) · contenido
     property int categoria: 0
     property int fila: 0        // en Inicio: cuál fila; en la cuadrícula no se usa
     property var columnas: ({}) // en Inicio: en qué cartel iba cada fila
     readonly property int fijas: 3
-    readonly property int totalCategorias: fijas + cat.categorias.cuantos
-    readonly property var filas: {
-        avance.version; cat.version; cat.versionInicio;
-        if (!visible) return [];
-        return [
-            { titulo: "Continuar viendo", lista: avance.continuar(fuente, tipo, 20).map((x) => tipo === "m" ? x : Object.assign({}, x, { id: x.serie, ext: x.extSerie || "", titulo: x.tituloSerie || x.titulo })) },
-            { titulo: "Mi lista", lista: avance.laLista(fuente, tipo) },
-            { titulo: "Agregadas recientemente", lista: cat.mejores("agregado", 30) },
-            { titulo: "Mejor calificadas", lista: cat.mejores("calificacion", 30) }
-        ].filter((f) => f.lista.length);
-    }
-    property var miLista: []
+    property var cats: []
+    property string modo: "provider"
+    property bool apagadas: false
+    property bool porPaginas: false
+    property bool leyendo: false
+    property string error
+    property var filas: []
+    property int pagina: 0
+    property bool hayMas: false
+    property bool pidiendo: false
+    property int vuelta: 0      // lo que llegue de una categoría que ya se dejó, se ignora
+    readonly property int totalCategorias: fijas + cats.length
+    readonly property alias titulos: ti
+    Filas { id: ti }
     signal abrir(var titulo)
     signal salir()
+    signal opcionesTitulo(var t, bool deContinuar, real x, real y)
+    signal opcionesCategoria(var c, real x, real y)
 
     function nombreCategoria(i) { return i === 0 ? "Inicio" : i === 1 ? "Buscar" : i === 2 ? "Mi lista" : ""; }
-    function entrar(t) { if (t !== tipo) { tipo = t; reiniciar(); } if (!cat.total) cerebro.cargarVod(); else cerebro.cargarVod(false); }
-    function reiniciar() { categoria = 0; fila = 0; columnas = {}; zona = "categorias"; buscador.text = ""; soltarTexto(); mostrar(); }
+    function entrar(t) { if (t !== tipo) tipo = t; reiniciar(); }
+    function reiniciar() { categoria = 0; fila = 0; columnas = {}; zona = "categorias"; buscador.text = ""; soltarTexto(); filas = []; cats = []; ti.poner([]); cargar(); mostrar(); }
+    function cargar() {
+        if (!lista) return;
+        const l = lista, t = tipo;
+        leyendo = true; error = "";
+        cerebro.pedir("categorias", [lista, clase, false], (r) => { if (l !== p.lista || t !== p.tipo) return; p.leyendo = false; p.cats = r.categorias; p.modo = r.modo; p.apagadas = r.apagadas; p.porPaginas = r.porPaginas; if (p.categoria >= p.totalCategorias) p.irCategoria(0); }, (e) => { p.leyendo = false; p.error = e; });
+        inicioOtraVez();
+    }
+    /** Después de ver algo o de tocar "Mi lista": las filas del inicio. */
+    function inicioOtraVez() { const l = lista, t = tipo; if (l) cerebro.pedir("inicioVod", [lista, clase], (r) => { if (l === p.lista && t === p.tipo) { p.filas = r; p.fila = Math.min(p.fila, Math.max(0, r.length - 1)); } }); }
     function soltarTexto() { buscador.focus = false; }
     function mostrar() {
-        if (categoria === 1) cat.buscar(buscador.text);
-        else if (categoria >= fijas) cat.abrirCategoria(categoria - fijas);
+        vuelta++; pagina = 0; hayMas = false; pidiendo = false; error = ""; ti.poner([]);
+        if (categoria === 0) inicio.positionViewAtBeginning(); else { hayMas = true; mas(); }
         rejilla.currentIndex = 0; rejilla.positionViewAtBeginning();
-        inicio.positionViewAtBeginning();
+    }
+    function mas() {
+        if (pidiendo || !hayMas || !lista || categoria === 0) return;
+        const v = vuelta;
+        const llega = (r) => { if (v !== p.vuelta) return; p.pidiendo = false; p.pagina++; p.hayMas = r.mas && r.titulos.length > 0; if (p.pagina === 1) { ti.poner(r.titulos); rejilla.currentIndex = 0; } else ti.agregar(r.titulos); Qt.callLater(rejilla.revisar); };
+        const falla = (e) => { if (v !== p.vuelta) return; p.pidiendo = false; p.hayMas = false; p.error = e; };
+        pidiendo = true;
+        if (categoria === 1) cerebro.pedir("buscarVod", [lista, clase, buscador.text], llega, falla);
+        else cerebro.pedir("titulos", [lista, clase, categoria === 2 ? "__fav" : cats[categoria - fijas].id, pagina], llega, falla);
     }
     function irCategoria(i) { categoria = Math.max(0, Math.min(totalCategorias - 1, i)); espera.restart(); }
-    // Al recorrer categorías con el botón apretado no se arma cada cuadrícula: solo donde se detiene.
-    Timer { id: espera; interval: p.cat.porPaginas ? (p.categoria === 1 ? 600 : 300) : 120; onTriggered: p.mostrar() }
-    Connections { target: p.cat; function onLlego() { if (p.visible) p.mostrar(); } }
+    // Al recorrer categorías con el botón apretado no se pide cada una: solo donde se detiene.
+    Timer { id: espera; interval: p.categoria === 1 ? (p.porPaginas ? 700 : 300) : p.porPaginas ? 350 : 120; onTriggered: p.mostrar() }
 
     readonly property bool enFilas: categoria === 0
-    readonly property int cuantosAqui: categoria === 2 ? (avance.version, avance.laLista(fuente, tipo).length) : cat.cuantos
+    readonly property int cuantosAqui: ti.cuantos
     function columna(f) { return Math.min(columnas[f] || 0, Math.max(0, (filas[f] ? filas[f].lista.length : 1) - 1)); }
     function ponerColumna(f, c) { const x = Object.assign({}, columnas); x[f] = c; columnas = x; }
     function alContenido() {
         if (espera.running) { espera.stop(); mostrar(); }
         if (categoria === 1) { zona = "texto"; buscador.forceActiveFocus(); }
-        else if (enFilas ? filas.length : cuantosAqui) { fila = Math.min(fila, Math.max(0, filas.length - 1)); zona = "contenido"; }
+        else if (enFilas ? filas.length : cuantosAqui || pidiendo) { fila = Math.min(fila, Math.max(0, filas.length - 1)); zona = "contenido"; }
     }
+    function marcado() { return zona !== "contenido" ? null : enFilas ? (filas[fila] ? filas[fila].lista[columna(fila)] : null) : ti.en(rejilla.currentIndex); }
     function accion(a) {
+        if (a === "opciones" || a === "favorito") {
+            if (zona === "categorias") { if (categoria >= fijas) opcionesCategoria(cats[categoria - fijas], -1, -1); }
+            else if (marcado() && marcado().id) opcionesTitulo(marcado(), enFilas && filas[fila].titulo === "Continuar viendo", -1, -1);
+            return;
+        }
         if (zona === "categorias") {
             if (a === "arriba") irCategoria(categoria - 1); else if (a === "abajo") irCategoria(categoria + 1);
             else if (a === "canalmas") irCategoria(categoria - 8); else if (a === "canalmenos") irCategoria(categoria + 8);
@@ -60,7 +86,7 @@ Item {
             return;
         }
         if (zona === "texto") {
-            if (a === "abajo" || a === "ok") { if (cat.cuantos) { soltarTexto(); zona = "contenido"; } }
+            if (a === "abajo" || a === "ok") { if (ti.cuantos) { soltarTexto(); zona = "contenido"; } }
             else if (a === "atras" || a === "arriba") { soltarTexto(); zona = "categorias"; }
             return;
         }
@@ -81,10 +107,8 @@ Item {
         else if (a === "izquierda") { if (i % k) rejilla.currentIndex = i - 1; else zona = "categorias"; }
         else if (a === "ok") elegir(i);
     }
-    function elegir(i) { const t = categoria === 2 ? avance.laLista(fuente, tipo)[i] : cat.en(i); if (t && t.id) abrir(t); }
-    function clave(t) { return fuente + ":" + tipo + ":" + t.id; }
-    /** Cuánto lleva visto: en series, el del último episodio (viene en la propia fila de "Continuar viendo"). */
-    function parte(t) { if (t.dur > 0) return t.visto ? 0 : t.pos / t.dur; if (tipo !== "m") return 0; const a = avance.de(clave(t)); return a.dur > 0 && !a.visto ? a.pos / a.dur : 0; }
+    function elegir(i) { const t = ti.en(i); if (t && t.id) abrir(t); }
+    function parte(t) { return t.dur > 0 && !t.visto ? t.pos / t.dur : 0; }
 
     // ---------- Categorías ----------
     Rectangle {
@@ -103,13 +127,13 @@ Item {
                 id: f
                 required property int index
                 readonly property bool actual: index === p.categoria
-                readonly property var g: { p.cat.version; return index < p.fijas ? null : p.cat.categorias.en(index - p.fijas); }
+                readonly property var g: index < p.fijas ? null : p.cats[index - p.fijas] || null
                 width: ListView.view.width; height: 48; radius: 13
                 color: rc.containsMouse ? "#2B3038" : actual ? (p.activa && p.zona === "categorias" ? "#252930" : "#1C1F24") : "transparent"
                 border { width: actual && p.activa && p.zona === "categorias" && !control.conMouse ? 2 : 0; color: "#D7F36A" }
                 Letra { x: 14; width: parent.width - 28 - n.width; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 15; font.weight: f.actual ? Font.DemiBold : Font.Normal; text: f.g ? f.g.nombre : p.nombreCategoria(f.index) }
-                Letra { id: n; anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter } font.pixelSize: 13; color: "#6C727C"; text: f.g && f.g.canales ? Number(f.g.canales).toLocaleString(Qt.locale("es_MX"), "f", 0) : "" }
-                MouseArea { id: rc; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { p.soltarTexto(); p.categoria = f.index; p.mostrar(); p.zona = "categorias"; p.alContenido(); } }
+                Letra { id: n; anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter } font.pixelSize: 13; color: "#6C727C"; text: f.g && f.g.cuantos ? Number(f.g.cuantos).toLocaleString(Qt.locale("es_MX"), "f", 0) : "" }
+                MouseArea { id: rc; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; acceptedButtons: Qt.LeftButton | Qt.RightButton; onClicked: (e) => { if (e.button === Qt.RightButton) { if (f.g) { const q = mapToItem(null, e.x, e.y); p.opcionesCategoria(f.g, q.x, q.y); } return; } p.soltarTexto(); p.categoria = f.index; p.mostrar(); p.zona = "categorias"; p.alContenido(); } }
             }
         }
     }
@@ -146,6 +170,7 @@ Item {
                         y: 4; width: 150; height: 275
                         t: modelData; avanzado: p.parte(modelData)
                         marcado: p.activa && p.zona === "contenido" && p.fila === ff.index && p.columna(ff.index) === index
+                        onOpciones: (x, y) => p.opcionesTitulo(modelData, ff.modelData.titulo === "Continuar viendo", x, y)
                         onTocado: { p.zona = "contenido"; p.fila = ff.index; p.ponerColumna(ff.index, index); p.abrir(modelData); }
                     }
                 }
@@ -177,24 +202,22 @@ Item {
             visible: !p.enFilas
             clip: true; reuseItems: true
             cellWidth: width / porFila; cellHeight: (cellWidth - 18) * 1.5 + 68
-            model: !visible || !p.visible ? null : p.categoria === 2 ? (avance.version, avance.laLista(p.fuente, p.tipo)) : p.cat
+            model: visible ? ti : null
             // Los portales dan el catálogo de a poquito: se pide más antes de llegar al final.
             onContentYChanged: revisar(); onContentHeightChanged: revisar(); onHeightChanged: revisar()
-            function revisar() { if (visible && p.cat.porPaginas && p.categoria !== 2 && contentHeight - contentY + originY < height * 2) p.cat.mas(); }
-            Connections { target: p.cat; function onCambio() { Qt.callLater(rejilla.revisar); } }
+            function revisar() { if (visible && contentHeight - contentY + originY < height * 2.5) p.mas(); }
             highlightMoveDuration: 120; highlightRangeMode: control.conMouse ? GridView.NoHighlightRange : GridView.ApplyRange; preferredHighlightBegin: 0; preferredHighlightEnd: height
             boundsBehavior: Flickable.StopAtBounds
             delegate: Item {
                 id: celda
                 required property int index
-                required property var model
-                readonly property var dato: (p.categoria === 2 ? model.modelData : model.titulo) || ({})
+                required property var dato
                 width: rejilla.cellWidth; height: rejilla.cellHeight
                 Cartel {
                     x: 6; y: 6; width: parent.width - 18; height: parent.height - 12
                     t: celda.dato
-                    avanzado: { avance.version; return p.parte(celda.dato); }
-                    visto: { avance.version; return p.tipo === "m" && !!avance.de(p.clave(celda.dato)).visto; }
+                    avanzado: p.parte(celda.dato); visto: !!celda.dato.visto
+                    onOpciones: (x, y) => { rejilla.currentIndex = celda.index; p.opcionesTitulo(celda.dato, false, x, y); }
                     marcado: p.activa && p.zona === "contenido" && celda.index === rejilla.currentIndex
                     onTocado: { p.soltarTexto(); p.zona = "contenido"; rejilla.currentIndex = celda.index; p.elegir(celda.index); }
                 }
@@ -203,18 +226,19 @@ Item {
         Barra { de: rejilla; paso: rejilla.cellHeight; anchors.rightMargin: 0 }
         Barra { de: inicio; paso: 334; anchors.rightMargin: 0 }
         Rectangle {
-            visible: !p.enFilas && p.categoria !== 2 && p.cuantosAqui > 0 && (p.cat.pidiendo || p.cat.error !== "") && rejilla.atYEnd
+            visible: !p.enFilas && p.cuantosAqui > 0 && (p.pidiendo || p.error !== "") && rejilla.atYEnd
             anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 16 }
             width: trae.implicitWidth + 40; height: 42; radius: 21; color: "#F2252930"
-            Letra { id: trae; anchors.centerIn: parent; font.pixelSize: 14; text: p.cat.error !== "" ? p.cat.error + " Clic para intentar otra vez." : "Trayendo más…" }
-            MouseArea { anchors.fill: parent; enabled: p.cat.error !== ""; cursorShape: Qt.PointingHandCursor; onClicked: p.cat.mas(true) }
+            Letra { id: trae; anchors.centerIn: parent; font.pixelSize: 14; text: p.error !== "" ? p.error + " Clic para intentar otra vez." : "Trayendo más…" }
+            MouseArea { anchors.fill: parent; enabled: p.error !== ""; cursorShape: Qt.PointingHandCursor; onClicked: { p.error = ""; p.hayMas = true; p.mas(); } }
         }
         Letra {
             anchors.centerIn: parent; width: Math.min(implicitWidth, parent.width - 40); wrapMode: Text.Wrap; horizontalAlignment: Text.AlignHCenter; color: "#A4AAB4"
             visible: p.enFilas ? !p.filas.length : !p.cuantosAqui
-            text: !p.cat.total ? (cerebro.mensajeVod || (cerebro.grupos.cuantos ? "Tu lista no trae " + (p.tipo === "m" ? "películas." : "series.") : "Primero agrega tu lista."))
-                : !p.enFilas && p.categoria !== 2 && p.cat.pidiendo ? "Preguntando al portal…" : !p.enFilas && p.categoria !== 2 && p.cat.error !== "" ? p.cat.error
-                : p.categoria === 1 ? (buscador.text.length > (p.cat.porPaginas ? 1 : 0) ? "No encontré nada con ese nombre." : "Escribe parte del nombre.") : p.categoria === 2 ? "Aquí sale lo que agregues con «Mi lista»." : p.enFilas ? "Elige una categoría a la izquierda." : "Esta categoría está vacía."
+            text: !p.lista ? "Primero agrega tu lista." : p.apagadas ? (p.tipo === "m" ? "Las películas" : "Las series") + " de esta lista están apagadas. Se encienden en Mis listas → Opciones."
+                : p.leyendo || (!p.enFilas && p.pidiendo) ? (p.porPaginas ? "Preguntando al portal…" : "Un momento…") : p.error !== "" ? p.error
+                : !p.cats.length ? "Esta lista no trae " + (p.tipo === "m" ? "películas" : "series") + ", o todavía se está actualizando."
+                : p.categoria === 1 ? (buscador.text.length > 1 ? "No encontré nada con ese nombre." : "Escribe parte del nombre.") : p.categoria === 2 ? "Aquí sale lo que agregues con «Mi lista»." : p.enFilas ? "Elige una categoría a la izquierda." : "Esta categoría está vacía."
         }
     }
 }

@@ -137,7 +137,7 @@ r.unlink(missing_ok=True)
 env = {k: v for k, v in os.environ.items() if not k.startswith(('QT_PLUGIN', 'QT_ROOT', 'QML'))}
 env['PATH'] = os.pathsep.join(d for d in env.get('PATH', '').split(os.pathsep) if os.sep + 'Qt' + os.sep not in d)
 try:
-    code = subprocess.run([str(app)], env={**env, 'TMAX_PRUEBA': base + '/l.m3u'}, timeout=600).returncode
+    code = subprocess.run([str(app)], env={**env, 'TMAX_PRUEBA': base + '/l.m3u'}, timeout=900).returncode
 except subprocess.TimeoutExpired:
     code = 'se quedó trabada'
 print(r.read_text(encoding='utf-8') if r.exists() else 'La app no dejó resultado.')

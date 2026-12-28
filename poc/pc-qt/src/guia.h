@@ -10,15 +10,14 @@
 #include <memory>
 
 struct Programa { qint64 inicio = 0, fin = -1; QString titulo, descripcion; };
-struct CanalGuia { QString id; QStringList nombres; QVector<Programa> programas; };
+struct CanalGuia { QString id; QStringList nombres; QVector<Programa> programas; QString logo = {}; };
 
 /** Lo que ve la pantalla. No cambia después de armarse, así que se puede pasar entre hilos sin copiarla. */
 struct Guia {
     QVector<CanalGuia> canales;
-    QVector<int> deCanal; // canal de la lista → canal de la guía (−1 = sin guía)
-    qint64 cuando = 0;    // cuándo se bajó
-    int conGuia = 0;
-    QByteArray lista;     // huella de los canales con que se emparejó: si no cambiaron, no hay que repetirlo
+    QHash<QString, int> indice; // id del canal en la guía → su lugar (no se guarda: se arma al abrir)
+    qint64 cuando = 0;          // cuándo se bajó
+    void armar() { indice.clear(); for (int i = 0; i < canales.size(); i++) indice.insert(canales[i].id, i); }
 };
 using GuiaP = QSharedPointer<const Guia>;
 Q_DECLARE_METATYPE(GuiaP)
@@ -45,6 +44,7 @@ private:
     bool m_enCanal = false, m_enPrograma = false, m_tirar = false;
     QByteArray m_idCanal, m_deQuien;
     QStringList m_nombres;
+    QString m_logo;
     Programa m_p;
 };
 
@@ -64,5 +64,5 @@ private:
 };
 
 /** Copia en disco, para que la guía salga al instante al abrir la app. */
-bool guardarGuia(const QString &archivo, const QByteArray &fuente, const Guia &g);
-bool abrirGuia(const QString &archivo, const QByteArray &fuente, Guia *g);
+bool guardarGuia(const QString &archivo, const Guia &g);
+bool abrirGuia(const QString &archivo, Guia *g);

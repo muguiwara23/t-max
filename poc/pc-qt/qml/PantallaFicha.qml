@@ -11,16 +11,16 @@ Rectangle {
     property int boton: 0
     property int temporada: 0
     property int episodio: 0
-    readonly property string fuente: cerebro.claveFuente
-    readonly property string clave: fuente + ":" + tipo + ":" + (t.id || "")
-    readonly property var episodios: f.episodios ? V.Vod.orderEpisodes(f.episodios.map((e) => Object.assign({ season: e.temporada, episode: e.episodio, sourceItemId: e.id }, e))) : []
+    readonly property string clave: t.id || ""
+    signal cambio() // avance o Mi lista
+    readonly property var episodios: f.episodios ? V.Vod.orderEpisodes(f.episodios.map((e) => Object.assign({ season: e.temporada, episode: e.episodio, sourceItemId: e.key }, e))) : []
     readonly property var temporadas: { const r = []; for (const e of episodios) if (r.indexOf(e.season) < 0) r.push(e.season); return r; }
     readonly property var deTemporada: episodios.filter((e) => e.season === temporadas[temporada])
-    readonly property var visto: { avance.version; return avance.de(clave); }
+    readonly property var visto: f
     /** Qué toca ver: la regla es la misma de iPad y TV. Un episodio que apenas se abrió no cuenta: si no, se saltaría al que sigue. */
-    readonly property var toca: { avance.version; return tipo === "s" && episodios.length ? V.Vod.continueEpisode(episodios, (e) => { const a = avance.de(fuente + ":e:" + e.id); return a.fecha && (a.visto || V.Vod.resumeFrom(a.pos, a.dur) !== null) ? { position: a.pos || 0, duration: a.dur || 0, completed: !!a.visto, updated: a.fecha } : undefined; }) : null; }
+    readonly property var toca: tipo === "s" && episodios.length ? V.Vod.continueEpisode(episodios, (a) => a.fecha && (a.visto || V.Vod.resumeFrom(a.pos, a.dur) !== null) ? { position: a.pos || 0, duration: a.dur || 0, completed: !!a.visto, updated: a.fecha } : undefined) : null
     readonly property var desde: V.Vod.resumeFrom(visto.pos, visto.dur)
-    readonly property bool enLista: { avance.version; return avance.enMiLista(clave); }
+    readonly property bool enLista: !!f.favorita
     readonly property var botones: {
         const r = [];
         if (tipo === "m") {
@@ -38,35 +38,30 @@ Rectangle {
 
     function abrir(tipo_, titulo) {
         tipo = tipo_; t = titulo; f = {}; cargando = true; zona = "botones"; boton = 0; temporada = 0; episodio = 0;
-        cerebro.pedirFicha(tipo, t.id, t.ext || "");
+        leer(true);
     }
-    Connections {
-        target: cerebro
-        function onFichaLista(ficha) {
-            if (ficha.tipo !== p.tipo || ficha.id !== p.t.id) return;
-            p.cargando = false; p.f = ficha;
-            if (p.toca) p.irAEpisodio(p.toca.episode.id);
-        }
+    /** `parar`: ponerse en el episodio que toca. Al regresar de ver algo se vuelve a leer, sin moverse. */
+    function leer(parar) {
+        const k = t.id;
+        cerebro.pedir("ficha", [k], (r) => { if (k !== p.t.id) return; p.cargando = false; p.f = r; if (parar && p.toca) p.irAEpisodio(p.toca.episode.key); }, (e) => { if (k === p.t.id) { p.cargando = false; p.f = { error: e }; } });
     }
     function irAEpisodio(id) {
-        const e = episodios.find((x) => x.id === id);
+        const e = episodios.find((x) => x.key === id);
         if (!e) return;
         temporada = Math.max(0, temporadas.indexOf(e.season));
-        episodio = Math.max(0, deTemporada.findIndex((x) => x.id === id));
+        episodio = Math.max(0, deTemporada.findIndex((x) => x.key === id));
     }
-    function dato(e, desdeInicio) {
-        const k = fuente + ":e:" + e.id, a = avance.de(k);
-        return { clave: k, tipo: "e", id: e.id, serie: t.id, extSerie: t.ext || "", tituloSerie: t.titulo, titulo: t.titulo, sub: V.Vod.episodeLabel(e) + (e.titulo && e.titulo !== t.titulo ? " · " + e.titulo : ""), poster: t.poster || f.poster || "", direccion: e.direccion, dur: e.duracion || a.dur || 0,
-                 desde: desdeInicio ? 0 : V.Vod.resumeFrom(a.pos, a.dur) || 0 };
+    function dato(e) {
+        return { clave: e.key, tipo: "e", serie: t.id, titulo: t.titulo, sub: V.Vod.episodeLabel(e) + (e.titulo && e.titulo !== t.titulo ? " · " + e.titulo : ""), poster: f.poster || t.poster || "", direccion: e.direccion, dur: e.duracion || e.dur || 0, desde: V.Vod.resumeFrom(e.pos, e.dur) || 0 };
     }
-    function verEpisodio(e) { const l = episodios.map((x) => dato(x, false)); const i = episodios.findIndex((x) => x.id === e.id); reproducir(l[i], l, i); }
+    function verEpisodio(e) { reproducir(dato(e), episodios.map(dato), episodios.findIndex((x) => x.key === e.key)); }
+    function marcar(e) { cerebro.pedir("marcarVisto", [e.key, "episode", !e.visto, { title: t.titulo, parentKey: t.id, subtitle: dato(e).sub, poster: dato(e).poster }], () => { p.leer(false); p.cambio(); }); }
     function tocar(h) {
-        if (h === "lista") return avance.miLista(clave, { tipo: tipo, id: t.id, ext: t.ext || "", titulo: t.titulo, poster: t.poster || f.poster || "", anio: t.anio || 0, calificacion: t.calificacion || "" }, !enLista);
-        if (h === "visto") return avance.guardar(clave, Object.assign(base(), { visto: !visto.visto, pos: 0 }));
+        if (h === "lista") return cerebro.pedir("miLista", [clave, !enLista], () => { p.leer(false); p.cambio(); });
+        if (h === "visto") return cerebro.pedir("marcarVisto", [clave, "movie", !visto.visto, { title: t.titulo, poster: f.poster || "" }], () => { p.leer(false); p.cambio(); });
         if (tipo === "s") return verEpisodio(toca.episode);
-        if (f.direccion) reproducir(Object.assign(base(), { clave: clave, direccion: f.direccion, sub: "", desde: h === "inicio" ? 0 : desde || 0 }), [], 0);
+        if (f.direccion) reproducir({ clave: clave, tipo: "m", titulo: t.titulo, sub: "", poster: f.poster || t.poster || "", direccion: f.direccion, dur: f.duracion || f.dur || 0, desde: h === "inicio" ? 0 : desde || 0 }, [], 0);
     }
-    function base() { return { tipo: "m", id: t.id, ext: t.ext || "", titulo: t.titulo, poster: t.poster || f.poster || "", dur: f.duracion || visto.dur || 0 }; }
     function accion(a) {
         if (a === "atras") return salir();
         if (zona === "botones") {
@@ -80,7 +75,7 @@ Rectangle {
             if (a === "arriba") { if (episodio > 0) episodio--; else zona = temporadas.length > 1 ? "temporadas" : "botones"; }
             else if (a === "abajo") episodio = Math.min(deTemporada.length - 1, episodio + 1);
             else if (a === "canalmas") episodio = Math.max(0, episodio - 5); else if (a === "canalmenos") episodio = Math.min(deTemporada.length - 1, episodio + 5);
-            else if (a === "ok") verEpisodio(deTemporada[episodio]);
+            else if (a === "ok") verEpisodio(deTemporada[episodio]); else if (a === "opciones") marcar(deTemporada[episodio]);
         }
     }
     onBotonesChanged: if (boton >= botones.length) boton = Math.max(0, botones.length - 1)
@@ -141,7 +136,7 @@ Rectangle {
             required property var modelData
             required property int index
             readonly property bool actual: control.conMouse ? re.containsMouse : p.zona === "episodios" && index === p.episodio
-            readonly property var a: { avance.version; return avance.de(p.fuente + ":e:" + modelData.id); }
+            readonly property var a: modelData
             width: eps.width; height: (actual || control.conMouse) && modelData.sinopsis ? 92 : 60; // con el mouse no crece al pasar: brincaría la lista
              radius: 14
             color: actual ? "#252930" : "#8014161A"; border { width: actual && !control.conMouse ? 2 : 0; color: "#D7F36A" }
@@ -151,6 +146,7 @@ Rectangle {
             Letra { anchors { right: parent.right; rightMargin: 18 } y: 21; font.pixelSize: 13; color: ep.a.visto ? "#D7F36A" : "#A4AAB4"; text: ep.a.visto ? "Visto" : V.Vod.humanDuration(ep.modelData.duracion || ep.a.dur) || "" }
             Rectangle { visible: !ep.a.visto && ep.a.dur > 0 && ep.a.pos >= 30; x: 56; y: 50; width: 180; height: 3; radius: 2; color: "#343943"; Rectangle { height: 3; radius: 2; color: "#D7F36A"; width: parent.visible ? parent.width * ep.a.pos / ep.a.dur : 0 } }
             MouseArea { id: re; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { p.zona = "episodios"; p.episodio = ep.index; p.verEpisodio(ep.modelData); } }
+            Boton { id: bv; property bool sobre: false; visible: control.conMouse && (re.containsMouse || sobre); chico: true; anchors { right: parent.right; rightMargin: 110; verticalCenter: parent.verticalCenter } icono: "check"; puesto: !!ep.a.visto; ayuda: ep.a.visto ? "Marcar como no visto" : "Marcar como visto"; HoverHandler { onHoveredChanged: bv.sobre = hovered } onTocado: p.marcar(ep.modelData) }
         }
     }
     Barra { de: eps }

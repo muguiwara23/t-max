@@ -37,7 +37,9 @@ public:
     Q_INVOKABLE void parar();
     Q_INVOKABLE void pausar();
     /** Responde a pideEnlace: la dirección de verdad, con las cabeceras que quiere el servidor. */
-    Q_INVOKABLE void enlace(const QString &clave, const QString &url, const QVariantMap &cabeceras, const QString &error);
+    Q_INVOKABLE void enlace(const QString &clave, const QString &url, const QVariantMap &cabeceras, const QVariantList &props, const QString &error);
+    /** Un ajuste de mpv para lo que se está viendo (formato de imagen, letra de los subtítulos…). */
+    Q_INVOKABLE void ajustar(const QVariantList &props);
     /** Las pistas de "audio" o "sub": [{id, texto, puesta}]; en subtítulos la primera es apagarlos. */
     Q_INVOKABLE QVariantList pistas(const QString &tipo) const;
     Q_INVOKABLE void ponerPista(const QString &tipo, const QString &id);
@@ -67,6 +69,7 @@ private:
     void poner(const QString &estado, const QString &mensaje = {});
     void abrir();
     void reproducir(const QString &url, const QVariantMap &cabeceras);
+    void soltar();
     void empezar(const QString &url);
     void falla(const QString &por);
     bool preparar();
@@ -81,5 +84,5 @@ private:
     mutable double m_dura = 0;
     double m_corte = -1; // dónde fue el último corte de una película
     int m_conexiones = 0, m_intentos = 0;
-    QTimer m_reintento;
+    QTimer m_reintento, m_atorado;
 };

@@ -20,28 +20,29 @@ clic pausa. La pantalla se acomoda sola a lo último que se usó: mouse, o tecla
 | E | Guía: ↑ ↓ canales, ← → horas, OK para ver lo que está al aire (el video sigue en la esquina) |
 | G | 4 canales a la vez (el sonido sigue al cuadro marcado) |
 | D | Poner o quitar de Favoritos |
+| O | Opciones de lo marcado (canal, grupo, categoría o título). Con el mouse: clic derecho o «…» |
+| B | Buscar en canales, guía, películas y series |
 | P | Ventana flotante (se arrastra; doble clic u OK para regresar) |
 | I | Datos: resolución, cuadros perdidos, si decodifica la tarjeta de video |
-| M / Menú | Menú → **Control**: ver qué manda cada botón del control y asignarlo |
+| M / Menú | Menú. En **Ajustes → Control remoto**: ver qué manda cada botón del control y asignarlo |
 | F, A, S, Espacio, + − | Pantalla completa, audio, subtítulos, pausa, volumen |
 
 ## Cómo está hecha
-- `js/cerebro.ts` usa `packages/core` **sin cambios**; corre en el motor de JavaScript de Qt, en su propio hilo (`src/cerebro.cpp`).
+- **Usa la misma parte de datos de iPad y TV, sin cambiarla**: `clients/ios/src/data` (listas, grupos, canales, películas,
+  portales, respaldos, perfiles, control parental, avisos) y, de la TV, sus opciones por lista y su respaldo. `js/cerebro.ts`
+  solo junta lo que pide cada pantalla. Un arreglo allá llega aquí al volver a compilar; al revés, un cambio allá puede
+  romper esto: el flujo de Qt también corre cuando cambia esa carpeta.
+- `js/piezas/`: lo que en el iPad es del aparato (base de datos, contraseñas, red, relojes, avisos) aquí lo pone Qt.
+  `js/preparar.mjs` hace el cambio al armar. Corre en el motor de JavaScript de Qt, en su propio hilo (`src/cerebro.cpp`).
+- `src/base.cpp`: SQLite (`tmax.db`, las mismas tablas) y las contraseñas (`llaves.json`).
 - `src/guia.cpp`: la guía (XMLTV, también .gz) se lee en C++ mientras baja, porque el motor de JavaScript de Qt tardaba
   minutos con una grande. Mismas reglas que el núcleo: `prueba-guia` la compara con `contracts/fixtures/xmltv`. El
-  emparejado con los canales sí es el del núcleo. Se guarda en disco y se renueva cada 6 horas (de 3 h atrás a 48 h adelante).
-- `src/catalogo.cpp`: películas y series. Se piden la primera vez que se entra a esas secciones y se guardan 12 horas. Los
-  carteles se guardan en disco (hasta 150 MB).
-- `src/avance.cpp`: por dónde iba cada película o episodio, lo visto y «Mi lista» (`avance.json`, sin direcciones de video ni
-  contraseñas). Desde dónde continuar, cuándo cuenta como vista y qué episodio toca son las reglas de iPad y TV
-  (`clients/ios/src/data/vod-mapping.ts`, sin cambios).
-- Portales Stalker: el cliente es el del núcleo (`stalker.ts`). Las direcciones son claves `tmax:…` y el enlace de verdad se
-  pide en cada conexión (`MpvItem::pideEnlace`), porque caduca. La señal de vida sale solo mientras se ve algo. La guía corta
-  se pide de los canales a la vista, de uno en uno. El catálogo llega por páginas (`Catalogo::mas`).
-- Favoritos y Recientes: van en `avance.json` por lista, con una clave por canal (sin direcciones).
+  emparejado con los canales sí es el compartido. Un archivo por lista.
+- Las direcciones de lo que se reproduce son claves `tmax:…`: la de verdad se pide en cada conexión (`MpvItem::pideEnlace`),
+  porque las de los portales caducan. Antes de pedir otra se cuelga la anterior: muchos servidores dejan una sola a la vez.
 - `src/registro.cpp`: si la app se cierra sola, al volver a abrir lo avisa y deja `cierre-anterior.txt` con los últimos
   pasos. Sin direcciones ni contraseñas; no se manda a ningún lado.
-- `js/mapa.js`: un `Map`/`Set` rápido; el de Qt busca uno por uno.
+- `js/mapa.js`: un `Map`/`Set` rápido (el de Qt busca uno por uno) y las funciones que a ese motor le faltan.
 - `src/mpvitem.cpp`: cada video es una pieza de la pantalla con su propio mpv. Cambiar de tamaño no reconecta.
 - `src/control.cpp`: todo botón se vuelve una acción; las pantallas (`qml/`) solo conocen acciones.
 - `qml/PruebaAuto.qml` + `prueba/correr.py`: se recorre sola y revisa que la imagen salga bien (se corre en Windows y Linux).
@@ -50,12 +51,13 @@ clic pausa. La pantalla se acomoda sola a lo último que se usó: mouse, o tecla
   `TMAX_MPV="nombre=valor;…"` prueba ajustes.
 
 ## Límites conocidos
-- Una lista a la vez (Xtream, M3U o portal Stalker). Sin plugins, perfiles ni grabación.
+- Todavía no: plugins, grabación, Trakt, carteles y listas de TMDB, saltar intro, temporizador para dormir.
 - Stalker: probado con un portal inventado; falta uno real. Muchos portales dejan ver un solo canal a la vez por MAC, así que
-  «4 canales» puede no servir ahí. Sin programas pasados.
+  «4 canales» puede no servir ahí.
 - Las películas de una lista M3U no traen sinopsis ni reparto: se ve lo que trae la lista.
-- El avance no se comparte con iPad, TV ni con la otra T-Max PC.
-- Guía: sin recordatorios ni programas pasados; no lee guías `.xz`; si la lista M3U trae varias, usa la primera.
+- El avance no se comparte solo con iPad ni TV: se lleva y se trae con el respaldo.
+- Los avisos de programas salen solo con T-Max abierta.
+- Guía: no lee guías `.xz`; si la lista M3U trae varias, usa la primera.
 - La lista y su contraseña (o MAC) se guardan sin cifrar en esta computadora, igual que en T-Max PC.
 - HDR se ve convertido a color normal. HDR real necesita otra forma de dibujar.
 - En Linux con X11, algunos controles mandan botones con números altos que el sistema no pasa a los programas. Si en la
