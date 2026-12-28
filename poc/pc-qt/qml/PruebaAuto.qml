@@ -223,7 +223,7 @@ Item {
         ["pide instalar", Qt.Key_Return, () => { return r.elDialogo.abierto && r.elDialogo.p.titulo === "¿Instalar «Plugin inventado»?"; }], ["foto", "plugin-instalar"],
         ["lo instala", () => clicBoton("", "Instalar"), () => aj().plugins.length === 1 && r.plugins.length === 1], ["foto", "plugin-ajustes"], ["sale", Qt.Key_Escape, () => r.capa === ""],
         ["mouse: Plugins", () => clicRiel("Plugins"), () => r.seccion === "plugins" && vod().nombre === "Plugin inventado" && vod().filas.length === 2 && vod().filas[0].titulo === "Obras de prueba" && vod().cats.length === 1], ["foto", "plugin"],
-        ["ver más", () => clic(busca((x) => x.g && x.g.nombre === "Obras de prueba")), () => vod().titulos.cuantos >= 60],
+        ["ver más", () => clic(busca((x) => x.g && x.g.nombre === "Obras de prueba")), () => vod().titulos.cuantos >= 30], ["la rueda trae otra página", null, () => { control.raton("rueda", r.width * 0.7, r.height * 0.6, -480); return vod().titulos.cuantos >= 60; }],
         ["buscar en el plugin", () => clicTexto("Buscar"), () => vod().zona === "texto"], ["escribe", null, () => { control.escribir("algo"); return true; }], ["encuentra", null, () => vod().titulos.cuantos === 1 && vod().titulos.en(0).titulo === "Encontré algo"],
         ["la ficha, y no se sale de su caja", () => r.abrirFicha(vod().filas[0].lista[0]), () => r.enFicha && ficha().f.sinopsis === "no salió undefined undefined undefined undefined undefined undefined"], ["foto", "plugin-ficha"],
         ["Ver", () => clicBoton("play", "Ver"), () => viendo(r.actual) && r.peli.titulo === "Obra 1"],
