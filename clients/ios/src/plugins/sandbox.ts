@@ -65,6 +65,64 @@ const RUNTIME = `(function () {
       try { post({ t: 'log', text: Array.prototype.map.call(arguments, String).join(' ').slice(0, 500) }); } catch (e) {}
     }
   });
+
+  // Compatibilidad de catálogo Kino: las llamadas siguen pasando por el puente tmax.
+  function loadKino(code) {
+    var names = [];
+    // Subconjunto explícito: un módulo autónomo con funciones exportadas, sin imports.
+    var body = code.replace(/^\\s*export\\s+(async\\s+)?function\\s+([A-Za-z_$][\\w$]*)\\s*\\(/gm, function (_, asyncPart, name) {
+      names.push(name);
+      return (asyncPart || '') + 'function ' + name + '(';
+    });
+    if (!names.length || /^\\s*(import|export)\\s/m.test(body)) throw new Error('Módulo Kino no compatible.');
+    function words(text) {
+      return String(text || '').normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase().match(/[a-z0-9]+/g) || [];
+    }
+    function score(item, titles) {
+      var actual = words(item.title), best = 0;
+      (titles || []).forEach(function (title) {
+        var q = words(title);
+        if (!q.length) return;
+        var n = q.filter(function (w) { return actual.indexOf(w) !== -1; }).length;
+        best = Math.max(best, n / q.length * (0.8 + 0.2 * n / Math.max(actual.length, 1)));
+      });
+      return best;
+    }
+    var kino = Object.freeze({
+      fetch: tmax.fetch, config: tmax.settings, storage: tmax.storage, log: tmax.log,
+      error: function (code, message) { var e = new Error(message || code); e.code = code; return e; },
+      rank: Object.freeze({
+        shortQuery: function (q) { return String(q || '').split(/[:,;]/)[0].trim(); },
+        filterRelevant: function (items, titles) { return items.filter(function (i) { return score(i, titles) >= 0.65; }); },
+        sortBySimilarity: function (items, titles) { return items.slice().sort(function (a, b) { return score(b, titles) - score(a, titles); }); }
+      })
+    });
+    var exports = new Function('kino', '"use strict";\\n' + body + '\\nreturn {' + names.map(function (n) { return JSON.stringify(n) + ':' + n; }).join(',') + '};')(kino);
+    function item(i) {
+      return Object.assign({}, i, { id: i.ref || i.id, type: i.kind === 'series' ? 'series' : 'movie', description: i.overview || i.description });
+    }
+    function items(list) { return Array.isArray(list) ? list.filter(function (i) { return i && typeof i === 'object'; }).map(item) : []; }
+    function page(p) { return Array.isArray(p) ? items(p) : { items: items(p && p.items), next: p && p.next }; }
+    var adapter = {};
+    if (exports.home) adapter.home = async function () {
+      var rows = await exports.home();
+      return Array.isArray(rows) ? rows.map(function (r) { return Object.assign({}, r, { id: r.ref || r.id, items: items(r.items), more: !!exports.browse && !!r.ref }); }) : [];
+    };
+    if (exports.browse) adapter.browse = async function (ref, cursor) { return page(await exports.browse(ref, cursor)); };
+    if (exports.search) adapter.search = async function (q) { return page(await exports.search({ q: q })); };
+    if (exports.details) adapter.details = async function (ref) { var d = await exports.details(ref); return d ? item(d) : null; };
+    if (exports.episodes) adapter.episodes = async function (ref) {
+      var result = await exports.episodes(ref), list = Array.isArray(result) ? result : result && result.episodes;
+      return Array.isArray(list) ? list.map(function (e) { return Object.assign({}, e, { id: e.ref || e.id, episode: e.number || e.episode, durationSec: e.durationMs > 0 ? Math.round(e.durationMs / 1000) : e.durationSec }); }) : [];
+    };
+    if (exports.resolve) adapter.resolve = async function (ref) {
+      var r = await exports.resolve(ref);
+      if (!r || r.drm) throw new Error('Fuente Kino no compatible.');
+      return Object.assign({}, r, { durationSec: r.durationMs > 0 ? Math.round(r.durationMs / 1000) : r.durationSec });
+    };
+    if (!adapter.resolve) throw new Error('El módulo Kino no exporta resolve.');
+    return adapter;
+  }
   function onMessage(e) {
     var m;
     try { m = JSON.parse(typeof e.data === 'string' ? e.data : ''); } catch (x) { return; }
@@ -74,7 +132,8 @@ const RUNTIME = `(function () {
       settings = m.settings || {};
       store = m.store || {};
       try {
-        (new Function('tmax', String(m.code)))(tmax);
+        if (m.engine === 'kino') plugin = loadKino(String(m.code));
+        else (new Function('tmax', String(m.code)))(tmax);
         if (!plugin) throw new Error('El plugin no llamó a tmax.register(...).');
         post({ t: 'loaded', methods: Object.keys(plugin).filter(function (k) { return typeof plugin[k] === 'function'; }) });
       } catch (err) {
