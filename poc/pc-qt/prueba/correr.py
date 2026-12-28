@@ -50,8 +50,8 @@ def stalker(q, cab):
         h = int(time.time()) // 3600 * 3600
         return {'js': [{'start_timestamp': h + k * 3600, 'stop_timestamp': h + k * 3600 + 3600, 'name': f"Corto {k + 1} de {q['ch_id']}", 'descr': 'Guía corta del portal.'} for k in range(4)]}
     if a == 'create_link':
-        n = len(enlaces) + 1
-        enlaces[str(n)] = 0
+        n = f"{len(enlaces) + 1}{'v' if t == 'itv' else ''}"  # v = en vivo
+        enlaces[n] = 0
         return {'js': {'cmd': f"ffmpeg {base.replace('127.0.0.1', '127.1')}/temporal/{n}/c.m3u8"}}
     if a == 'get_categories': return {'js': [{'id': '*', 'title': 'All'}] + ([{'id': '5', 'title': 'Cine P'}, {'id': '6', 'title': 'Terror P'}] if t == 'vod' else [{'id': '7', 'title': 'Series P'}])}
     if a == 'get_ordered_list':
@@ -131,6 +131,15 @@ class Callado(http.server.SimpleHTTPRequestHandler):
                 if time.time() - enlaces[n] > 5: # mpv abre la lista dos veces seguidas; más tarde ya no vale
                     falta.append('enlace vencido')
                     return self.send_error(403)
+            elif n.endswith('v'):  # un canal en vivo llega a su ritmo, no de golpe: cada parte de 6 segundos tarda 3
+                d = (videos / u.path.rsplit('/', 1)[1]).read_bytes()
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(d)))
+                self.end_headers()
+                for i in range(0, len(d), len(d) // 30 + 1):
+                    self.wfile.write(d[i:i + len(d) // 30 + 1])
+                    time.sleep(0.1)
+                return
         if u.path == '/player_api.php' or u.path.startswith('/cartel/'):
             q = dict(urllib.parse.parse_qsl(u.query))
             b = cartel(int(u.path[8:-4])) if u.path.startswith('/cartel/') else json.dumps(xtream(q.get('action'), q)).encode()
