@@ -1,6 +1,6 @@
 // Guía XMLTV sin cargarla entera en la memoria: se baja a un archivo temporal y la app la lee por pedazos.
-// (Antes la página recibía la guía completa como un solo texto; con guías grandes Windows cerraba la ventana
-// por falta de memoria.) Descomprime .gz y .xz al vuelo. Es lo mismo que hace T-Max TV en Android.
+// (Antes la página recibía la guía completa como un solo texto; con guías muy grandes gastaba más de
+// 1.5 GB o la guía se perdía sin aviso.) Descomprime .gz y .xz al vuelo. Es lo mismo que hace T-Max TV en Android.
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufReader, Read, Write};

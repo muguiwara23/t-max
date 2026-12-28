@@ -15,16 +15,17 @@ import { pcMpvExtra } from '../shims/expo-mpv';
 import { setAppDirs } from '../shims/expo-file-system';
 import { exportTv, importBackup } from '../src/model';
 import { installPcEpgReader } from './epgReader';
+import { goesThroughRust } from './net';
 
-export const PC_VERSION = '0.3.1';
+export const PC_VERSION = '0.3.2';
 
 const nativeFetch = globalThis.fetch.bind(globalThis);
 (globalThis as { __tmaxNativeFetch?: typeof fetch }).__tmaxNativeFetch = nativeFetch;
 
-// Todo lo que va a otro servidor (listas, guía, TMDB, Trakt…) sale por Rust.
+// Todo lo que va a otro servidor (listas, guía, TMDB, Trakt…) sale por Rust; lo interno de Tauri, nunca (ver net.ts).
 globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-  if (/^https?:\/\//i.test(url) && !url.startsWith(location.origin)) return tauriFetch(url, init);
+  if (goesThroughRust(url, location.origin)) return tauriFetch(url, init);
   return nativeFetch(input, init);
 }) as typeof fetch;
 

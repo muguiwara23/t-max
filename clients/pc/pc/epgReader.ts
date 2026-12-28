@@ -1,5 +1,5 @@
 // Lector de guía de la PC: Rust la baja a un archivo temporal (src-tauri/src/epg.rs) y aquí se lee por pedazos.
-// Nunca está entera en la memoria: con guías de cientos de MB la ventana se cerraba ("Out of Memory").
+// Nunca está entera en la memoria: una guía de cientos de MB gastaba más de 1.5 GB o se perdía.
 import { AppError, redact } from '@tmax/core';
 import { invoke } from '@tauri-apps/api/core';
 

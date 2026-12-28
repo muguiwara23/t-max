@@ -72,8 +72,23 @@ jobs:
           npx tsc --noEmit
           npm test
       - name: Compilar
+        id: compilar
         run: npx tauri build ${{ matrix.args }}
+      # Abrirla en un Windows de verdad: que arranque, cree su base y no se dispare la memoria.
+      - name: Probar que abre (Windows)
+        if: ${{ matrix.name == 'Windows' }}
+        run: python scripts/smoke.py src-tauri/target/release/tmax-pc.exe
+      - name: Captura de la prueba
+        if: ${{ always() && matrix.name == 'Windows' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Captura-de-la-prueba-Windows
+          path: clients/pc/captura-arranque.png
+          retention-days: 14
+          if-no-files-found: ignore
+      # El instalador se guarda aunque la prueba falle (la ejecución queda en rojo para que se note).
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.compilar.outcome == 'success' }}
         with:
           name: T-Max-PC-${{ matrix.name }}
           path: ${{ matrix.files }}
