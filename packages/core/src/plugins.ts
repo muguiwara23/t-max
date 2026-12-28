@@ -24,6 +24,9 @@ export interface PluginSetting {
 
 export interface PluginManifest {
   format: number;
+  /** Ausente en plugins nativos instalados antes de Kino. */
+  engine?: 'kino';
+  apiVersion?: number;
   /** Identificador estable (minúsculas, números, punto, guion). */
   id: string;
   name: string;
@@ -114,6 +117,23 @@ export function parsePluginManifest(raw: unknown, manifestUrl: string): PluginMa
   if (!parseHttpUrl(manifestUrl)) throw new PluginError('La dirección del manifiesto debe empezar con http:// o https://.');
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new PluginError('El manifiesto no es un objeto JSON.');
   const m = raw as Record<string, unknown>;
+  // Primera compatibilidad: módulos Kino API 37 con hosts explícitos.
+  if (m.tmaxPlugin === undefined && m.apiVersion === 37) {
+    if (!Array.isArray(m.capabilities) || !m.capabilities.includes('resolve') ||
+        !Array.isArray(m.hosts) || m.hosts.some(h => typeof h !== 'string') ||
+        m.fetchHosts !== undefined || m.streamHosts !== undefined || m.liveStreamHosts !== undefined) {
+      throw new PluginError('Este manifiesto Kino pide permisos todavía no compatibles.');
+    }
+    const native = parsePluginManifest({ ...m, tmaxPlugin: 1 }, manifestUrl);
+    if (native.id.length > 58 || !/^[a-z0-9][a-z0-9._-]{1,57}$/.test(native.id)) {
+      throw new PluginError('Identificador Kino no compatible.');
+    }
+    if (!native.entryUrl.startsWith('https://') || !manifestUrl.startsWith('https://') ||
+        native.hosts.some(h => h === 'localhost' || !/^(\*\.)?[a-z][a-z0-9.-]+\.[a-z]{2,}$/.test(h))) {
+      throw new PluginError('Kino experimental requiere HTTPS y dominios explícitos.');
+    }
+    return { ...native, id: 'kino.' + native.id, engine: 'kino', apiVersion: 37 };
+  }
   const format = typeof m.tmaxPlugin === 'number' ? m.tmaxPlugin : NaN;
   if (!Number.isInteger(format)) throw new PluginError('Este archivo no es un manifiesto de plugin de T-Max (falta "tmaxPlugin").');
   if (format > PLUGIN_FORMAT) throw new PluginError('Este plugin pide una versión más nueva de T-Max. Actualiza la app.');
