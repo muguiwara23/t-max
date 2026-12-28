@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=T-Max Qt (prueba)
+Comment=Reproductor de IPTV
+Exec=tmax-qt
+Icon=tmax-qt
+Categories=AudioVideo;Video;TV;
+Terminal=false

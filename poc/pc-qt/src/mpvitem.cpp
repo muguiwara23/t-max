@@ -1,0 +1,285 @@
+#include "mpvitem.h"
+#include "mpvlib.h"
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QOpenGLContext>
+#include <QOpenGLFunctions>
+#include <QOpenGLFramebufferObject>
+#include <QQuickOpenGLUtils>
+#include <QQuickWindow>
+#include <QThreadPool>
+#include <cmath>
+#include <mutex>
+
+// Lo comparten la pieza (hilo de la app) y su dibujante (hilo de dibujo): se cierra cuando los dos lo sueltan.
+struct MpvNucleo {
+    mpv_handle *mpv = nullptr;
+    mpv_render_context *render = nullptr; // solo lo toca el hilo de dibujo
+    std::mutex cerrojo;
+    MpvItem *pieza = nullptr; // nullptr en cuanto la pieza desaparece
+    ~MpvNucleo() {
+        // Cerrar un canal puede tardar (red): fuera del hilo de dibujo para no congelar la imagen.
+        if (mpv_handle *h = mpv) QThreadPool::globalInstance()->start([h] { Mpv::lib().terminate_destroy(h); });
+    }
+};
+
+class Dibujante : public QQuickFramebufferObject::Renderer {
+public:
+    explicit Dibujante(std::shared_ptr<MpvNucleo> n) : m(std::move(n)) {}
+    ~Dibujante() override {
+        if (m && m->render) {
+            Mpv::lib().render_context_set_update_callback(m->render, nullptr, nullptr);
+            Mpv::lib().render_context_free(m->render);
+            m->render = nullptr;
+        }
+    }
+    QOpenGLFramebufferObject *createFramebufferObject(const QSize &size) override {
+        crear();
+        return QQuickFramebufferObject::Renderer::createFramebufferObject(size);
+    }
+    void render() override {
+        if (!m || !m->render) return;
+        // mpv espera el OpenGL "de fábrica" y Qt lo deja con sus ajustes (y al revés).
+        QQuickOpenGLUtils::resetOpenGLState();
+        Mpv::lib().render_context_update(m->render);
+        QOpenGLFramebufferObject *f = framebufferObject();
+        mpv_opengl_fbo destino{int(f->handle()), f->width(), f->height(), 0};
+        int voltear = 0, esperar = 0;
+        mpv_render_param p[] = {{MPV_RENDER_PARAM_OPENGL_FBO, &destino},
+                                {MPV_RENDER_PARAM_FLIP_Y, &voltear},
+                                {MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME, &esperar}, // con 4 videos, ninguno frena a los demás
+                                {MPV_RENDER_PARAM_INVALID, nullptr}};
+        Mpv::lib().render_context_render(m->render, p);
+        QQuickOpenGLUtils::resetOpenGLState();
+    }
+
+private:
+    void crear() {
+        if (!m || m->render || !m->mpv) return;
+        mpv_opengl_init_params gl{[](void *, const char *n) -> void * {
+                                      QOpenGLContext *c = QOpenGLContext::currentContext();
+                                      return c ? reinterpret_cast<void *>(c->getProcAddress(QByteArray(n))) : nullptr;
+                                  },
+                                  nullptr};
+        mpv_render_param p[] = {{MPV_RENDER_PARAM_API_TYPE, const_cast<char *>(MPV_RENDER_API_TYPE_OPENGL)},
+                                {MPV_RENDER_PARAM_OPENGL_INIT_PARAMS, &gl},
+                                {MPV_RENDER_PARAM_INVALID, nullptr}};
+        if (Mpv::lib().render_context_create(&m->render, m->mpv, p) < 0) {
+            m->render = nullptr;
+            return;
+        }
+        // Sin tarjeta de video (dibuja el procesador): escalado simple. Es más ligero, y el fino sale rayado o negro con los
+        // gráficos por software de Mesa (también en mpv solo, sin T-Max).
+        const QByteArray quien = reinterpret_cast<const char *>(QOpenGLContext::currentContext()->functions()->glGetString(GL_RENDERER));
+        if (quien.contains("llvmpipe") || quien.contains("softpipe") || quien.contains("SwiftShader")) {
+            std::lock_guard g(m->cerrojo);
+            if (m->pieza) QMetaObject::invokeMethod(m->pieza, "escaladoSimple", Qt::QueuedConnection);
+        }
+        Mpv::lib().render_context_set_update_callback(
+            m->render,
+            [](void *d) {
+                auto *n = static_cast<MpvNucleo *>(d);
+                std::lock_guard g(n->cerrojo);
+                if (n->pieza) QMetaObject::invokeMethod(n->pieza, "update", Qt::QueuedConnection);
+            },
+            m.get());
+    }
+    std::shared_ptr<MpvNucleo> m;
+};
+
+MpvItem::MpvItem(QQuickItem *parent) : QQuickFramebufferObject(parent) {
+    m_reintento.setSingleShot(true);
+    connect(&m_reintento, &QTimer::timeout, this, &MpvItem::abrir);
+    // El mpv se crea ya, para que el dibujante lo encuentre; no gasta red ni procesador hasta que se le pide un canal.
+    preparar();
+}
+
+MpvItem::~MpvItem() {
+    if (!m) return;
+    Mpv::lib().set_wakeup_callback(m->mpv, nullptr, nullptr);
+    std::lock_guard g(m->cerrojo);
+    m->pieza = nullptr;
+}
+
+QQuickFramebufferObject::Renderer *MpvItem::createRenderer() const { return new Dibujante(m); }
+
+bool MpvItem::preparar() {
+    const Mpv &l = Mpv::lib();
+    if (!l.ok) {
+        poner(QStringLiteral("error"), l.error);
+        return false;
+    }
+    m = std::make_shared<MpvNucleo>();
+    m->pieza = this;
+    m->mpv = l.create();
+    if (!m->mpv) {
+        m.reset();
+        poner(QStringLiteral("error"), QStringLiteral("mpv no arrancó."));
+        return false;
+    }
+    // Mismos ajustes que T-Max PC (clients/pc/shims/expo-mpv).
+    const char *op[][2] = {{"vo", "libmpv"}, {"hwdec", "auto-safe"}, {"idle", "yes"}, {"keep-open", "no"}, {"config", "no"},
+                           {"osc", "no"}, {"input-default-bindings", "no"}, {"ytdl", "no"}, {"cache", "yes"},
+                           {"demuxer-max-bytes", "64MiB"}, {"network-timeout", "20"}, {"audio-client-name", "T-Max"},
+                           {"stream-lavf-o", "reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=5"}};
+    for (auto &o : op) l.set_option_string(m->mpv, o[0], o[1]);
+    const QByteArray hw = qgetenv("TMAX_HWDEC");
+    if (!hw.isEmpty()) l.set_option_string(m->mpv, "hwdec", hw.constData());
+    const QByteArray reg = qgetenv("TMAX_REGISTRO"); // carpeta para el registro detallado de mpv (puede traer direcciones)
+    static int cual = 0;
+    if (!reg.isEmpty()) l.set_option_string(m->mpv, "log-file", (reg + "/mpv" + QByteArray::number(cual++) + ".log").constData());
+    for (const QByteArray &o : qgetenv("TMAX_MPV").split(';')) // ajustes sueltos para probar: nombre=valor;nombre=valor
+        if (const auto i = o.indexOf('='); i > 0) l.set_option_string(m->mpv, o.left(i).constData(), o.mid(i + 1).constData());
+    if (l.initialize(m->mpv) < 0) {
+        m.reset();
+        poner(QStringLiteral("error"), QStringLiteral("mpv no arrancó."));
+        return false;
+    }
+    l.observe_property(m->mpv, 1, "pause", MPV_FORMAT_FLAG);
+    l.observe_property(m->mpv, 2, "paused-for-cache", MPV_FORMAT_FLAG);
+    l.set_wakeup_callback(m->mpv, [](void *d) { QMetaObject::invokeMethod(static_cast<MpvItem *>(d), [d] { static_cast<MpvItem *>(d)->eventos(); }, Qt::QueuedConnection); }, this);
+    return true;
+}
+
+void MpvItem::poner(const QString &e, const QString &msj) {
+    if (e == m_estado && msj == m_mensaje) return;
+    m_estado = e;
+    m_mensaje = msj;
+    emit cambioEstado();
+}
+
+void MpvItem::ver(const QString &url) {
+    if (!m) return;
+    m_url = url;
+    m_intentos = 0;
+    m_conexiones = 0;
+    m_pausa = false;
+    Mpv::lib().set_property_string(m->mpv, "pause", "no");
+    abrir();
+}
+
+void MpvItem::abrir() {
+    m_reintento.stop();
+    if (!m || m_url.isEmpty()) return;
+    m_abierto = false;
+    m_conexiones++;
+    poner(QStringLiteral("cargando"), m_intentos ? QStringLiteral("Se cortó la señal · reconectando…") : QStringLiteral("Cargando…"));
+    const QByteArray u = m_url.toUtf8();
+    const char *c[] = {"loadfile", u.constData(), nullptr};
+    Mpv::lib().command_async(m->mpv, 0, c);
+}
+
+void MpvItem::parar() {
+    m_reintento.stop();
+    m_url.clear();
+    if (m) {
+        const char *c[] = {"stop", nullptr};
+        Mpv::lib().command_async(m->mpv, 0, c);
+    }
+    poner(QStringLiteral("quieto"));
+}
+
+void MpvItem::falla(const QString &por) {
+    if (m_url.isEmpty()) return;
+    if (m_intentos >= 5) return poner(QStringLiteral("error"), por);
+    poner(QStringLiteral("cargando"), QStringLiteral("Se cortó la señal · reconectando…"));
+    m_reintento.start(1000 << qMin(m_intentos, 3));
+    m_intentos++;
+}
+
+void MpvItem::eventos() {
+    while (m) {
+        const mpv_event *e = Mpv::lib().wait_event(m->mpv, 0);
+        if (e->event_id == MPV_EVENT_NONE) break;
+        if (e->event_id == MPV_EVENT_PLAYBACK_RESTART) {
+            m_abierto = true;
+            m_intentos = 0;
+        } else if (e->event_id == MPV_EVENT_PROPERTY_CHANGE) {
+            const auto *p = static_cast<const mpv_event_property *>(e->data);
+            if (p->format == MPV_FORMAT_FLAG) (e->reply_userdata == 1 ? m_pausa : m_espera) = *static_cast<int *>(p->data);
+        } else if (e->event_id == MPV_EVENT_END_FILE) {
+            const auto *f = static_cast<const mpv_event_end_file *>(e->data);
+            if (f->reason == MPV_END_FILE_REASON_ERROR) falla(QStringLiteral("Este canal no abre (%1).").arg(QString::fromUtf8(Mpv::lib().error_string(f->error))));
+            else if (f->reason == MPV_END_FILE_REASON_EOF) falla(QStringLiteral("La señal terminó."));
+            m_abierto = false;
+            continue;
+        } else continue;
+        if (m_abierto && !m_url.isEmpty()) poner(m_pausa ? QStringLiteral("pausa") : m_espera ? QStringLiteral("cargando") : QStringLiteral("viendo"), !m_pausa && m_espera ? QStringLiteral("Cargando…") : QString());
+    }
+}
+
+void MpvItem::escaladoSimple() {
+    for (const char *n : {"scale", "dscale", "cscale"}) Mpv::lib().set_property_string(m->mpv, n, "bilinear");
+}
+
+void MpvItem::pausar() {
+    if (m && m_abierto) Mpv::lib().set_property_string(m->mpv, "pause", m_pausa ? "no" : "yes");
+}
+
+void MpvItem::setSilencio(bool s) {
+    if (s == m_silencio) return;
+    m_silencio = s;
+    if (m) Mpv::lib().set_property_string(m->mpv, "mute", s ? "yes" : "no");
+    emit cambioSilencio();
+}
+
+void MpvItem::volumen(int cambio) {
+    if (!m) return;
+    const QByteArray v = QByteArray::number(cambio);
+    const char *c[] = {"add", "volume", v.constData(), nullptr};
+    Mpv::lib().command_async(m->mpv, 0, c);
+}
+
+static QString leer(mpv_handle *h, const char *n) {
+    char *s = Mpv::lib().get_property_string(h, n);
+    const QString r = QString::fromUtf8(s ? s : "");
+    if (s) Mpv::lib().free(s);
+    return r;
+}
+
+double MpvItem::posicion() const {
+    double t = -1;
+    if (!m || !m_abierto || Mpv::lib().get_property(m->mpv, "time-pos", MPV_FORMAT_DOUBLE, &t) < 0) return -1;
+    return t;
+}
+
+QString MpvItem::siguientePista(const QString &tipo) {
+    if (!m) return {};
+    const bool sub = tipo == QLatin1String("sub");
+    QList<QJsonObject> p;
+    int actual = -1;
+    const auto todas = QJsonDocument::fromJson(leer(m->mpv, "track-list").toUtf8()).array();
+    for (const auto &v : todas) {
+        const QJsonObject o = v.toObject();
+        if (o[QStringLiteral("type")].toString() != tipo) continue;
+        if (o[QStringLiteral("selected")].toBool()) actual = p.size();
+        p << o;
+    }
+    if (p.isEmpty()) return sub ? QStringLiteral("Sin subtítulos") : QStringLiteral("Sin audio");
+    int i = actual + 1;
+    if (i >= p.size()) i = sub ? -1 : 0; // los subtítulos también se pueden apagar
+    const QByteArray id = i < 0 ? QByteArray("no") : QByteArray::number(p[i][QStringLiteral("id")].toInt());
+    Mpv::lib().set_property_string(m->mpv, sub ? "sid" : "aid", id.constData());
+    if (i < 0) return QStringLiteral("Subtítulos: no");
+    const QString n = p[i][QStringLiteral("title")].toString(p[i][QStringLiteral("lang")].toString(QStringLiteral("pista %1").arg(i + 1)));
+    return (sub ? QStringLiteral("Subtítulos: %1 (%2 de %3)") : QStringLiteral("Audio: %1 (%2 de %3)")).arg(n).arg(i + 1).arg(p.size());
+}
+
+QVariantMap MpvItem::datos() const {
+    QVariantMap r;
+    if (!m || !m_abierto) return r;
+    auto h = m->mpv;
+    const QString gamma = leer(h, "video-params/gamma");
+    const bool hdr = gamma == QLatin1String("pq") || gamma == QLatin1String("hlg");
+    const QString hw = leer(h, "hwdec-current");
+    r[QStringLiteral("imagen")] = leer(h, "width") + QStringLiteral(" × ") + leer(h, "height");
+    r[QStringLiteral("cuadros")] = QString::number(leer(h, "container-fps").toDouble(), 'f', 2) + QStringLiteral(" del canal · ") + QString::number(leer(h, "estimated-vf-fps").toDouble(), 'f', 1) + QStringLiteral(" medidos");
+    r[QStringLiteral("video")] = leer(h, "video-format");
+    r[QStringLiteral("audio")] = leer(h, "audio-codec-name") + QStringLiteral(" · ") + leer(h, "audio-params/hr-channels");
+    r[QStringLiteral("decodifica")] = hw.isEmpty() || hw == QLatin1String("no") ? QStringLiteral("procesador") : QStringLiteral("tarjeta de video (%1)").arg(hw);
+    r[QStringLiteral("perdidos")] = QStringLiteral("%1 al dibujar · %2 al decodificar").arg(leer(h, "frame-drop-count"), leer(h, "decoder-frame-drop-count"));
+    r[QStringLiteral("color")] = hdr ? QStringLiteral("HDR (%1), se muestra convertido a color normal").arg(gamma) : QStringLiteral("normal (%1)").arg(gamma);
+    r[QStringLiteral("reserva")] = QString::number(leer(h, "demuxer-cache-duration").toDouble(), 'f', 1) + QStringLiteral(" s");
+    return r;
+}

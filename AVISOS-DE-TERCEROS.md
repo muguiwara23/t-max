@@ -135,3 +135,14 @@ specific language governing permissions and limitations under the License.
 - **Origen:** paquetes `flate2` y `liblzma` de crates.io; `liblzma` incluye liblzma de XZ Utils (0BSD).
 - **Para qué:** abrir guías XMLTV comprimidas (`.gz` y `.xz`) en T-Max PC, sin cargarlas enteras en la memoria.
 - **Dónde:** dependencias de `clients/pc/src-tauri/Cargo.toml`, sin cambios.
+
+## Qt 6 — LGPL-3.0 / GPL-3.0 (solo en la prueba `poc/pc-qt`)
+
+- **Origen:** https://www.qt.io (módulos Core, Gui, Qml, Quick, Network, OpenGL y Svg), sin cambios.
+- **Para qué:** las pantallas de la prueba de T-Max PC propia. En Linux se usa el del sistema; en Windows sus librerías van
+  junto al programa como archivos aparte (se pueden cambiar), copiadas por `windeployqt`.
+
+## Cabeceras de mpv (`client.h`, `render.h`, `render_gl.h`) — ISC
+
+- **Origen:** https://github.com/mpv-player/mpv, versión 0.37 (carpeta `libmpv`), con su aviso de copyright, sin cambios.
+- **Dónde:** `poc/pc-qt/terceros/mpv/`. Solo describen cómo hablar con mpv; la librería se carga al abrir la app.

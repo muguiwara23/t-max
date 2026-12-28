@@ -1,0 +1,14 @@
+{
+  "name": "tmax-pc-qt",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "scripts": {
+    "preparar": "node js/preparar.mjs",
+    "typecheck": "tsc --noEmit -p js"
+  },
+  "devDependencies": {
+    "@expo-google-fonts/manrope": "^0.4.1",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.9.0"
+  }
+}

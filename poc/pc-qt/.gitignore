@@ -1,0 +1,7 @@
+node_modules/
+gen/
+build/
+*.png
+prueba.txt
+video/
+T-Max-Qt/

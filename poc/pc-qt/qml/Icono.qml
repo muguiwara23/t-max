@@ -1,0 +1,29 @@
+import QtQuick
+// Los mismos iconos de T-Max (clients/ios/src/ui/Icon.tsx).
+Image {
+    property string nombre
+    property color color: "#F4F5F7"
+    property int lado: 22
+    readonly property var lineas: ({
+        live: '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="m8 3 4 4 4-4"/>',
+        settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9 7 7M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/>',
+        list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+        plus: '<path d="M12 5v14M5 12h14"/>', back: '<path d="m15 18-6-6 6-6"/>', chevron: '<path d="m9 6 6 6-6 6"/>', close: '<path d="M18 6 6 18M6 6l12 12"/>',
+        prev: '<path d="M6 5v14"/><path d="M18 5 9 12l9 7z"/>', next: '<path d="M18 5v14"/><path d="M6 5l9 7-9 7z"/>',
+        subtitles: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 10.5a2 2 0 1 0 0 3M17 10.5a2 2 0 1 0 0 3"/>',
+        audio: '<path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 9a4 4 0 0 1 0 6"/>',
+        expand: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>', collapse: '<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>',
+        multi: '<rect x="3" y="5" width="8" height="6" rx="1"/><rect x="13" y="5" width="8" height="6" rx="1"/><rect x="3" y="13" width="8" height="6" rx="1"/><rect x="13" y="13" width="8" height="6" rx="1"/>',
+        flotante: '<rect x="3" y="4" width="18" height="15" rx="2"/><rect x="12" y="11" width="7" height="6" rx="1"/>',
+        control: '<rect x="7" y="2" width="10" height="20" rx="4"/><circle cx="12" cy="8" r="2.4"/><path d="M10.5 14h.01M13.5 14h.01M10.5 17h.01M13.5 17h.01"/>',
+        info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>'
+    })
+    readonly property var rellenos: ({ play: '<path d="M7 4v16l13-8z"/>', pause: '<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>' })
+    width: lado; height: lado
+    sourceSize: Qt.size(lado * 2, lado * 2)
+    source: {
+        const c = String(color), r = rellenos[nombre];
+        const g = r ? '<g fill="' + c + '">' + r : '<g fill="none" stroke="' + c + '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + (lineas[nombre] || '');
+        return 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">' + g + '</g></svg>');
+    }
+}
