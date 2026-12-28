@@ -10,11 +10,16 @@ Window {
     color: "#0A0B0D"
 
     property string modo: "casa"     // casa · completa · cuatro · flotante
-    property string capa: ""         // lista · controles · control · fuente
+    property string capa: ""         // lista · controles · guia · control · fuente
     property bool verInfo: false
     property string zona: "lista"    // en casa: riel · lista
     property int riel: 0
-    property int boton: 3
+    property int boton: 0
+    readonly property int botonPausa: botones.findIndex((b) => b.hace === "pausa")
+    property double ahora: Date.now()
+    readonly property bool enCasa: modo === "casa" && capa !== "guia"
+    readonly property var programa: { cerebro.versionGuia; return canal ? cerebro.programaEn(canal.canalId, ahora) : ({}); }
+    Timer { interval: 20000; repeat: true; running: true; onTriggered: r.ahora = Date.now() }
     property int actual: 0           // cuál de los 4 videos es el principal (o el elegido en "4 canales")
     property var canalDe: [null, null, null, null]
     readonly property var video: videos.count === 4 ? videos.itemAt(actual) : null
@@ -23,9 +28,9 @@ Window {
     property string venia: "casa"
 
     readonly property var opcionesRiel: [
-        { icono: "live", texto: "En vivo" }, { icono: "multi", texto: "4 canales" }, { icono: "control", texto: "Control" }, { icono: "plus", texto: "Tu lista" }, { icono: "close", texto: "Salir" }]
+        { icono: "live", texto: "En vivo", hace: "vivo" }, { icono: "guia", texto: "Guía", hace: "guia" }, { icono: "multi", texto: "4 canales", hace: "cuatro" }, { icono: "control", texto: "Control", hace: "control" }, { icono: "plus", texto: "Tu lista", hace: "fuente" }, { icono: "close", texto: "Salir", hace: "salir" }]
     readonly property var botones: [
-        { icono: "list", texto: "Canales", hace: "lista" }, { icono: "audio", texto: "Audio", hace: "audio" }, { icono: "prev", texto: "Canal anterior", hace: "canalmenos" },
+        { icono: "list", texto: "Canales", hace: "lista" }, { icono: "guia", texto: "Guía", hace: "guia" }, { icono: "audio", texto: "Audio", hace: "audio" }, { icono: "prev", texto: "Canal anterior", hace: "canalmenos" },
         { icono: video && video.estado === "pausa" ? "play" : "pause", texto: "Pausa", hace: "pausa", grande: true },
         { icono: "next", texto: "Canal siguiente", hace: "canalmas" }, { icono: "subtitles", texto: "Subtítulos", hace: "subtitulos" }, { icono: "multi", texto: "4 canales a la vez", hace: "cuatro" },
         { icono: "flotante", texto: "Ventana flotante", hace: "flotante" }, { icono: "info", texto: "Información", hace: "info" }, { icono: "collapse", texto: "Salir de pantalla completa", hace: "completa" }]
@@ -43,7 +48,7 @@ Window {
         if (!canal) return;
         if (cerebro.canales.grupo !== canal.grupo) cerebro.canales.abrirGrupo(canal.grupo);
         const n = cerebro.canales.cuantos;
-        if (n) { ver((canal.fila + d + n) % n); lista.irA(canal.grupo, canal.fila); avisar(canal.numero + " · " + canal.nombre); }
+        if (n) { ver((canal.fila + d + n) % n); lista.irA(canal.grupo, canal.fila); avisar(canal.numero + " · " + canal.nombre + (programa.titulo ? "  —  " + programa.titulo : "")); }
     }
     function elegir(fila) {
         const c = cerebro.canales.canal(fila), mismo = canal && canal.direccion === c.direccion && video.estado !== "error";
@@ -76,7 +81,31 @@ Window {
     }
     function entrarRiel(i) {
         riel = i;
-        if (i === 0) zona = "lista"; else if (i === 1) ponerModo("cuatro"); else if (i === 2) capa = "control"; else if (i === 3) capa = "fuente"; else Qt.quit();
+        const h = opcionesRiel[i].hace;
+        if (h === "vivo") zona = "lista"; else if (h === "guia") abrirGuia(); else if (h === "cuatro") ponerModo("cuatro"); else if (h === "salir") Qt.quit(); else capa = h;
+    }
+
+    // ---------- Guía ----------
+    function abrirGuia() {
+        if (!cerebro.grupos.cuantos) return avisar("Primero agrega tu lista.");
+        if (modo === "flotante" || modo === "cuatro") return;
+        ahora = Date.now();
+        // La del grupo que se está mirando; si no hay ninguno abierto, la del canal que se ve o la del grupo marcado.
+        if (modo === "casa" && lista.zona === "grupos") lista.entrar();
+        else if (modo !== "casa" && canal) lista.irA(canal.grupo, canal.fila);
+        capa = "guia";
+        pantallaGuia.abrir(lista.canalActual);
+    }
+    function deLaGuia(fila, enVivo, p) {
+        const c = cerebro.canales.canal(fila), mismo = canal && canal.direccion === c.direccion && video.estado !== "error";
+        if (p.titulo && !enVivo) return avisar(p.inicio > ahora ? "Empieza a las " + pantallaGuia.hora(p.inicio) : "Ese programa ya pasó");
+        if (!mismo) return ver(fila);
+        capa = "";
+        ponerModo("completa");
+    }
+    Connections {
+        target: cerebro
+        function onListaNueva() { for (let i = 0; i < 4; i++) videos.itemAt(i).parar(); r.canalDe = [null, null, null, null]; lista.zona = "grupos"; if (r.modo !== "casa") r.ponerModo("casa"); }
     }
 
     function accion(a, repetida) {
@@ -84,7 +113,8 @@ Window {
         if (capa === "fuente") return pantallaFuente.accion(a);
         if (repetida && a !== "arriba" && a !== "abajo" && a !== "izquierda" && a !== "derecha" && !a.startsWith("vol") && !a.startsWith("canal")) return;
         switch (a) { // valen en cualquier parte
-        case "pausa": if (canal) { video.pausar(); if (modo === "completa") capa = "controles"; } return;
+        case "pausa": if (canal) { video.pausar(); if (modo === "completa" && capa === "") { boton = botonPausa; capa = "controles"; } } return;
+        case "guia": if (capa === "guia") capa = ""; else abrirGuia(); return;
         case "info": verInfo = !verInfo; return;
         case "audio": case "subtitulos": if (canal) avisar(video.siguientePista(a === "audio" ? "audio" : "sub")); return;
         case "volmas": case "volmenos": if (canal) { video.volumen(a === "volmas" ? 5 : -5); avisar(a === "volmas" ? "Volumen +" : "Volumen −"); } return;
@@ -93,6 +123,7 @@ Window {
         case "completa": if (modo === "casa") { if (canal) ponerModo("completa"); } else ponerModo("casa"); return;
         case "menu": if (modo === "casa") zona = zona === "riel" ? "lista" : "riel"; else capa = "control"; return;
         }
+        if (capa === "guia") return pantallaGuia.accion(a);
         if (modo === "casa" && zona === "riel") {
             if (a === "arriba") riel = Math.max(0, riel - 1);
             else if (a === "abajo") riel = Math.min(opcionesRiel.length - 1, riel + 1);
@@ -117,7 +148,7 @@ Window {
             else if (a === "canalmas") zapear(1); else if (a === "canalmenos") zapear(-1);
             return;
         }
-        if (a === "ok") { boton = 3; capa = "controles"; } else if (a === "arriba" || a === "canalmas") zapear(1); else if (a === "abajo" || a === "canalmenos") zapear(-1);
+        if (a === "ok") { boton = botonPausa; capa = "controles"; } else if (a === "arriba" || a === "canalmas") zapear(1); else if (a === "abajo" || a === "canalmenos") zapear(-1);
         else if (a === "izquierda") abrirLista(); else if (a === "atras") ponerModo("casa");
     }
     function abrirLista() { if (canal) lista.irA(canal.grupo, canal.fila); capa = "lista"; }
@@ -135,7 +166,14 @@ Window {
 
     // ---------- Los videos: siempre los mismos, solo cambian de lugar ----------
     Rectangle { anchors.fill: parent; color: "#000"; visible: r.modo !== "casa" }
-    Rectangle { id: marco; visible: r.modo === "casa"; x: 554; y: 84; width: parent.width - x - 24; height: Math.min(width * 9 / 16, parent.height - 230); radius: 6; color: "#000" }
+    Rectangle { id: marco; visible: r.enCasa; x: 554; y: 84; width: parent.width - x - 24; height: Math.min(width * 9 / 16, parent.height - 230); radius: 6; color: "#000" }
+    PantallaGuia {
+        id: pantallaGuia
+        anchors.fill: parent; visible: r.capa === "guia"
+        ahora: r.ahora; viendo: r.canal ? r.canal.direccion : ""; anchoVideo: 400
+        onSalir: r.capa = ""
+        onElegir: (fila, enVivo, p) => r.deLaGuia(fila, enVivo, p)
+    }
     Repeater {
         id: videos
         model: 4
@@ -146,10 +184,11 @@ Window {
             readonly property bool enCuatro: r.modo === "cuatro"
             visible: enCuatro || principal
             silencio: !principal
-            x: enCuatro ? (index % 2) * r.width / 2 : r.modo === "casa" ? marco.x : 0
-            y: enCuatro ? Math.floor(index / 2) * r.height / 2 : r.modo === "casa" ? marco.y : 0
-            width: enCuatro ? r.width / 2 : r.modo === "casa" ? marco.width : r.width
-            height: enCuatro ? r.height / 2 : r.modo === "casa" ? marco.height : r.height
+            readonly property bool enGuia: r.capa === "guia"
+            x: enCuatro ? (index % 2) * r.width / 2 : enGuia ? r.width - 424 : r.enCasa ? marco.x : 0
+            y: enCuatro ? Math.floor(index / 2) * r.height / 2 : enGuia ? 24 : r.enCasa ? marco.y : 0
+            width: enCuatro ? r.width / 2 : enGuia ? 400 : r.enCasa ? marco.width : r.width
+            height: enCuatro ? r.height / 2 : enGuia ? 225 : r.enCasa ? marco.height : r.height
             Letra { anchors.centerIn: parent; width: Math.min(implicitWidth, parent.width - 40); text: v.estado === "quieto" ? (v.enCuatro ? "OK para elegir canal" : "Elige un canal") : v.mensaje; visible: text !== "" && v.estado !== "viendo"; color: "#A4AAB4" }
             Rectangle { anchors.fill: parent; color: "transparent"; border { width: 4; color: "#D7F36A" } visible: v.enCuatro && v.principal && r.capa === "" }
             Rectangle {
@@ -163,8 +202,9 @@ Window {
                 onPressed: (e) => desde = Qt.point(e.x, e.y)
                 onPositionChanged: (e) => { if (r.modo === "flotante" && pressed && Math.abs(e.x - desde.x) + Math.abs(e.y - desde.y) > 8) r.startSystemMove(); }
                 onClicked: {
-                    if (r.modo === "cuatro") { if (r.capa === "lista") r.capa = ""; else if (v.principal) r.abrirLista(); else r.actual = v.index; }
-                    else if (r.modo === "completa") { if (r.capa === "") { r.capa = "controles"; } else r.capa = ""; }
+                    if (r.capa === "guia") { r.capa = ""; if (r.canal) r.ponerModo("completa"); }
+                    else if (r.modo === "cuatro") { if (r.capa === "lista") r.capa = ""; else if (v.principal) r.abrirLista(); else r.actual = v.index; }
+                    else if (r.modo === "completa") { if (r.capa === "") { r.boton = r.botonPausa; r.capa = "controles"; } else r.capa = ""; }
                 }
                 onDoubleClicked: { if (r.modo === "flotante") r.ponerModo(r.venia); else if (r.modo !== "cuatro" && r.canal) r.ponerModo(r.modo === "casa" ? "completa" : "casa"); }
             }
@@ -173,7 +213,7 @@ Window {
 
     // ---------- Pantalla principal ----------
     Rectangle {
-        visible: r.modo === "casa"
+        visible: r.enCasa
         x: 16; y: 16; width: 92; height: parent.height - 32; radius: 20; color: "#14161A"
         Column {
             anchors { top: parent.top; topMargin: 14; horizontalCenter: parent.horizontalCenter }
@@ -197,11 +237,12 @@ Window {
     }
     Lista {
         id: lista
-        visible: r.modo === "casa" || r.capa === "lista"
+        visible: r.enCasa || r.capa === "lista"
         x: r.modo === "casa" ? 120 : 24; y: r.modo === "casa" ? 16 : 24
         width: 414; height: parent.height - 2 * y
         color: r.modo === "casa" ? "#14161A" : "#E6121418"
         activa: r.capa === "lista" || (r.zona === "lista" && r.capa === "")
+        ahora: r.ahora
         viendo: r.canal ? r.canal.direccion : ""
         onElegir: (fila) => r.elegir(fila)
         Column {
@@ -211,21 +252,34 @@ Window {
             Boton { anchors.horizontalCenter: parent.horizontalCenter; visible: !cerebro.cargando; texto: "Agregar tu lista"; icono: "plus"; marcado: true; onTocado: r.capa = "fuente" }
         }
     }
-    Letra { visible: r.modo === "casa"; x: marco.x; y: 30; width: marco.width; font.pixelSize: 26; font.weight: Font.Bold; text: r.canal ? r.canal.numero + " · " + r.canal.nombre : "TV en vivo" }
+    Letra { visible: r.enCasa; x: marco.x; y: 30; width: marco.width; font.pixelSize: 26; font.weight: Font.Bold; text: r.canal ? r.canal.numero + " · " + r.canal.nombre : "TV en vivo" }
     Column {
-        visible: r.modo === "casa"
-        x: marco.x; y: marco.y + marco.height + 18; width: marco.width; spacing: 10
-        Letra { width: parent.width; color: "#A4AAB4"; text: cerebro.mensaje }
-        Letra { width: parent.width; color: "#6C727C"; font.pixelSize: 14; wrapMode: Text.Wrap; text: "OK: ver · OK otra vez: pantalla completa · G: 4 canales · P: ventana flotante · I: información · M: menú" }
+        id: debajo
+        // Lo del canal marcado en la lista; si se está en los grupos, lo del que se ve.
+        readonly property int canalId: { cerebro.canales.grupo; if (lista.zona === "canales") { const c = cerebro.canales.canal(lista.canalActual); if (c.canalId !== undefined) return c.canalId; } return r.canal ? r.canal.canalId : -1; }
+        readonly property var p: { cerebro.versionGuia; return cerebro.programaEn(canalId, r.ahora); }
+        readonly property var s: { cerebro.versionGuia; return cerebro.siguiente(canalId, r.ahora); }
+        visible: r.enCasa
+        x: marco.x; y: marco.y + marco.height + 16; width: marco.width; spacing: 6
+        Letra { visible: !!debajo.p.titulo; width: parent.width; font.pixelSize: 20; font.weight: Font.DemiBold; text: debajo.p.titulo || "" }
+        Letra { visible: !!debajo.p.titulo; width: parent.width; font.pixelSize: 14; color: "#D7F36A"; text: debajo.p.titulo ? pantallaGuia.hora(debajo.p.inicio) + " – " + pantallaGuia.hora(debajo.p.fin) + (debajo.s.titulo ? "   ·   Después: " + debajo.s.titulo : "") : "" }
+        Letra { visible: text !== ""; width: parent.width; font.pixelSize: 14; color: "#A4AAB4"; wrapMode: Text.Wrap; maximumLineCount: 2; text: debajo.p.descripcion || "" }
+        Letra { visible: !debajo.p.titulo; width: parent.width; color: "#A4AAB4"; text: [cerebro.mensaje, cerebro.mensajeGuia].filter((x) => x).join("  ·  ") }
     }
+    Letra { visible: r.enCasa; x: marco.x; y: parent.height - 38; width: marco.width; color: "#6C727C"; font.pixelSize: 13; text: "OK: ver · OK otra vez: pantalla completa · E: guía · G: 4 canales · P: flotante · I: datos · M: menú" }
 
     // ---------- Encima del video ----------
     Rectangle {
         visible: r.capa === "controles" && r.modo === "completa"
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-        height: 260
+        height: 300
         gradient: Gradient { GradientStop { position: 0; color: "#00000000" } GradientStop { position: 1; color: "#E6000000" } }
-        Letra { x: 48; y: 84; width: parent.width - 96; font.pixelSize: 26; font.weight: Font.Bold; text: r.canal ? r.canal.numero + " · " + r.canal.nombre : "" }
+        Letra { x: 48; y: 72; width: parent.width - 96; font.pixelSize: 26; font.weight: Font.Bold; text: r.canal ? r.canal.numero + " · " + r.canal.nombre : "" }
+        Letra { visible: !!r.programa.titulo; x: 48; y: 108; width: parent.width - 96; text: r.programa.titulo ? r.programa.titulo + "   ·   " + pantallaGuia.hora(r.programa.inicio) + " – " + pantallaGuia.hora(r.programa.fin) : "" }
+        Rectangle {
+            visible: !!r.programa.titulo; x: 48; y: 138; width: parent.width - 96; height: 4; radius: 2; color: "#59FFFFFF"
+            Rectangle { height: 4; radius: 2; color: "#D7F36A"; width: r.programa.titulo ? parent.width * Math.max(0, Math.min(1, (r.ahora - r.programa.inicio) / (r.programa.fin - r.programa.inicio))) : 0 }
+        }
         Row {
             anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 56 }
             spacing: 16

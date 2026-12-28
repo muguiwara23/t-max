@@ -71,6 +71,7 @@ int main(int argc, char **argv) {
     app.setFont(QFont(QStringLiteral("Manrope")));
 
     qRegisterMetaType<QVector<QStringList>>();
+    qRegisterMetaType<GuiaP>();
     qmlRegisterType<MpvItem>("TMax", 1, 0, "Video");
     qmlRegisterUncreatableType<ListaGrupos>("TMax", 1, 0, "ListaGrupos", QString());
     qmlRegisterUncreatableType<ListaCanales>("TMax", 1, 0, "ListaCanales", QString());

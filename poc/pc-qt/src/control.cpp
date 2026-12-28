@@ -20,6 +20,7 @@ static const QList<Accion> &tabla() {
         {"pausa", "Pausa / reproducir", {Qt::Key_Space, Qt::Key_MediaTogglePlayPause, Qt::Key_MediaPlay, Qt::Key_MediaPause}},
         {"canalmas", "Canal +", {Qt::Key_PageUp, Qt::Key_ChannelUp, Qt::Key_MediaNext}},
         {"canalmenos", "Canal −", {Qt::Key_PageDown, Qt::Key_ChannelDown, Qt::Key_MediaPrevious}},
+        {"guia", "Guía", {Qt::Key_E, Qt::Key_Guide}},
         {"info", "Información", {Qt::Key_I, Qt::Key_Info}},
         {"cuatro", "4 canales a la vez", {Qt::Key_G, Qt::Key_Red}},
         {"flotante", "Ventana flotante", {Qt::Key_P, Qt::Key_Green}},

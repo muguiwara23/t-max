@@ -1,6 +1,6 @@
 # ADR-0012: T-Max PC propia (sin ventana web), con Qt
 
-**Estado:** Propuesta, en prueba (rama `prueba/qt`) · **Fecha:** 2026-12-28 · **Decide:** Arturo
+**Estado:** En desarrollo en la rama `prueba/qt`; a Arturo le gustó más que la actual (2026-12-28) · **Fecha:** 2026-12-28 · **Decide:** Arturo
 
 ## Contexto
 T-Max PC (0.3.x) es la app del iPad dibujada en una ventana web (Tauri) con el video de mpv **detrás**. Funciona en
@@ -11,6 +11,7 @@ video tapa los botones. Arturo además quiere usarla en un Linux ligero (Lubuntu
 App aparte con **Qt 6 (QML + C++)** y **libmpv** dibujando dentro de la misma escena que los botones.
 - Las pantallas son propias, pensadas primero para control remoto y teclado; el ratón también sirve.
 - El **cerebro no se reescribe**: `packages/core` (listas, Xtream, Stalker, guía) corre dentro del motor de JavaScript de Qt.
+  Excepción: leer el archivo de la guía va en C++ por velocidad, validado con `contracts/fixtures/xmltv`.
 - La T-Max PC actual no se toca y sigue siendo la que se publica hasta que Arturo decida.
 
 ## Qué tiene que demostrar la prueba (`poc/pc-qt`)

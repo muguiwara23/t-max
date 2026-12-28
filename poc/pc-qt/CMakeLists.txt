@@ -9,14 +9,27 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 find_package(Qt6 6.4 REQUIRED COMPONENTS Quick Qml Network OpenGL)
 
-qt_add_executable(tmax-qt WIN32 src/main.cpp src/mpvlib.cpp src/mpvitem.cpp src/cerebro.cpp src/control.cpp
+# Para guías .gz: el zlib que trae Qt (Windows) o el del sistema (Linux)
+find_package(Qt6 QUIET OPTIONAL_COMPONENTS ZlibPrivate)
+if(TARGET Qt6::ZlibPrivate)
+  set(ZLIB_LISTO Qt6::ZlibPrivate)
+else()
+  find_package(ZLIB REQUIRED)
+  set(ZLIB_LISTO ZLIB::ZLIB)
+endif()
+
+qt_add_executable(tmax-qt WIN32 src/main.cpp src/mpvlib.cpp src/mpvitem.cpp src/cerebro.cpp src/control.cpp src/guia.cpp
   src/mpvitem.h src/cerebro.h src/control.h)
 file(GLOB QMLS RELATIVE ${CMAKE_SOURCE_DIR} CONFIGURE_DEPENDS qml/*.qml)
 qt_add_resources(tmax-qt recursos PREFIX / FILES ${QMLS} gen/cerebro.js gen/Manrope-Regular.ttf gen/Manrope-SemiBold.ttf gen/Manrope-Bold.ttf gen/icono.png)
 target_include_directories(tmax-qt PRIVATE terceros/mpv)
 target_compile_definitions(tmax-qt PRIVATE VERSION_APP="${PROJECT_VERSION}")
-target_link_libraries(tmax-qt PRIVATE Qt6::Quick Qt6::Qml Qt6::Network Qt6::OpenGL)
+target_link_libraries(tmax-qt PRIVATE Qt6::Quick Qt6::Qml Qt6::Network Qt6::OpenGL ${ZLIB_LISTO})
+
+qt_add_executable(prueba-guia prueba/guia.cpp src/guia.cpp)
+target_link_libraries(prueba-guia PRIVATE Qt6::Core ${ZLIB_LISTO})
 if(MSVC)
+  target_compile_options(prueba-guia PRIVATE /utf-8)
   target_compile_options(tmax-qt PRIVATE /utf-8)
 endif()
 

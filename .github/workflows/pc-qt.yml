@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
   push:
     branches: ['prueba/qt']
-    paths: ['poc/pc-qt/**', 'packages/core/**', '.github/workflows/pc-qt.yml']
+    paths: ['poc/pc-qt/**', 'packages/core/**', 'contracts/fixtures/xmltv/**', '.github/workflows/pc-qt.yml']
 
 concurrency:
   group: pc-qt-${{ github.ref }}
@@ -40,11 +40,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm, cache-dependency-path: poc/pc-qt/package-lock.json }
-      - run: npm ci && npm run typecheck && npm run preparar
+      - run: npm ci && npm run typecheck && npm test && npm run preparar
       - run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q cmake ninja-build qt6-base-dev qt6-declarative-dev libgl-dev
+          sudo apt-get install -y -q cmake ninja-build qt6-base-dev qt6-declarative-dev libgl-dev zlib1g-dev
           cmake -B build -G Ninja -DCMAKE_INSTALL_PREFIX=/usr && cmake --build build
+          build/prueba-guia ../../contracts/fixtures/xmltv
           cd build && cpack && dpkg -I T-Max-Qt-Linux.deb
       - uses: actions/upload-artifact@v4
         with: { name: T-Max-Qt-Linux, path: poc/pc-qt/build/T-Max-Qt-Linux.deb, retention-days: 14 }
@@ -101,6 +102,8 @@ jobs:
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           if ($LASTEXITCODE) { exit 1 }
           cmake --build build
+          if ($LASTEXITCODE) { exit 1 }
+          build/prueba-guia ../../contracts/fixtures/xmltv
       # Todo en una carpeta: Qt, mpv (compilación de zhongfly/mpv-winbuild) y las librerías de Microsoft. Sin instalador.
       - name: Armar la carpeta
         env:

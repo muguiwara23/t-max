@@ -14,6 +14,7 @@ Item {
     function viendo(i) { return vid(i).estado === "viendo" && vid(i).posicion() > 0.3; }
     function vid(i) { for (let k = 0, n = 0; k < lista.length; k++) if (lista[k].conexiones !== undefined && n++ === i) return lista[k]; }
     property string porque
+    function guia() { for (let k = 0; k < lista.length; k++) if (lista[k].celdas !== undefined) return lista[k]; }
     /** La imagen del video i se ve bien en su lugar. */
     function seVe(i) {
         const v = vid(i), an = Math.min(v.width, v.height * 16 / 9), al = an * 9 / 16; // sin las franjas negras
@@ -26,7 +27,20 @@ Item {
         ["baja con flechas", Qt.Key_Down, () => true],
         ["OK abre el canal", Qt.Key_Return, () => viendo(r.actual)],
         ["imagen bien en la vista previa", null, () => seVe(0)],
+        ["la guía llega y le toca al canal", null, () => cerebro.programaEn(r.canal.canalId, Date.now()).titulo === "Programa 2 de Deportes 2"],
         ["foto", "casa"],
+        ["abre la guía", Qt.Key_E, () => r.capa === "guia"],
+        ["la guía marca el canal y el programa de ahora", null, () => guia().fila === 1 && guia().marcada.titulo === "Programa 2 de Deportes 2"],
+        ["imagen bien en la esquina de la guía", null, () => seVe(0)],
+        ["derecha: el que sigue", Qt.Key_Right, () => guia().marcada.titulo === "Programa 3 de Deportes 2"],
+        ["OK en uno que no empieza no cambia nada", Qt.Key_Return, () => r.capa === "guia" && r.canal.fila === 1],
+        ["foto", "guia"],
+        ["abajo: el canal de abajo a la misma hora", Qt.Key_Down, () => guia().marcada.titulo === "Programa 3 de Deportes 3"],
+        ["un canal sin guía no estorba", Qt.Key_Down, () => guia().fila === 3 && guia().marcada.titulo === ""],
+        ["sube", Qt.Key_Up, () => guia().fila === 2], ["sube", Qt.Key_Up, () => guia().fila === 1],
+        ["izquierda: regresa a ahora", Qt.Key_Left, () => guia().marcada.titulo === "Programa 2 de Deportes 2"],
+        ["izquierda: uno que ya pasó", Qt.Key_Left, () => guia().marcada.titulo === "Programa 1 de Deportes 2"],
+        ["cierra la guía", Qt.Key_Escape, () => r.capa === ""],
         ["OK otra vez: pantalla completa", Qt.Key_Return, () => r.modo === "completa" && r.width >= Screen.width && r.height >= Screen.height],
         ["sin volver a conectar", null, () => r.video.conexiones === 1],
         ["imagen bien en pantalla completa", null, () => seVe(0)],
@@ -53,7 +67,7 @@ Item {
         ["foto", "cuatro"],
         ["Atrás deja el elegido", Qt.Key_Escape, () => r.modo === "completa" && r.actual === 2 && viendo(2) && vid(0).estado === "quieto"],
         ["Atrás a la lista", Qt.Key_Escape, () => r.modo === "casa" && r.visibility === Window.Windowed && viendo(2)],
-        ["al riel", Qt.Key_M, () => r.zona === "riel"], ["baja", Qt.Key_Down, () => r.riel === 1], ["baja", Qt.Key_Down, () => r.riel === 2],
+        ["al riel", Qt.Key_M, () => r.zona === "riel"], ["baja", Qt.Key_Down, () => r.riel === 1], ["baja", Qt.Key_Down, () => r.riel === 2], ["baja", Qt.Key_Down, () => r.riel === 3],
         ["pantalla del control", Qt.Key_Return, () => r.capa === "control"],
         ["asignar «Arriba»", Qt.Key_Return, () => control.asignando === "arriba"],
         ["botón raro asignado", Qt.Key_HomePage, () => control.asignando === "" && control.acciones[0].propia],

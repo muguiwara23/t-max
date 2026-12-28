@@ -13,6 +13,6 @@
 | [0009](0009-metadatos-peliculas-series.md) | Datos de Películas y Series: proveedor primero, TMDB opcional | Aceptado |
 | [0010](0010-cliente-roku.md) | Cliente Roku: nodo Video, TS con `streamFormat: "ts"`, configuración desde el celular | Propuesto (POC) |
 | [0011](0011-cliente-tv.md) | T-Max TV: app aparte para TV con React Native TV, comparte datos con la del celular | Aceptado (paso 1) |
-| [0012](0012-pc-propia-qt.md) | T-Max PC propia con Qt (sin ventana web), con el mismo núcleo | Propuesto (en prueba) |
+| [0012](0012-pc-propia-qt.md) | T-Max PC propia con Qt (sin ventana web), con el mismo núcleo | En desarrollo (rama `prueba/qt`) |
 
 Formato: Contexto → Decisión → Opciones → Consecuencias → Acciones. Las decisiones no se borran: se marcan como "Reemplazada por ADR-XXXX".

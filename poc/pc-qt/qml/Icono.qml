@@ -16,6 +16,7 @@ Image {
         multi: '<rect x="3" y="5" width="8" height="6" rx="1"/><rect x="13" y="5" width="8" height="6" rx="1"/><rect x="3" y="13" width="8" height="6" rx="1"/><rect x="13" y="13" width="8" height="6" rx="1"/>',
         flotante: '<rect x="3" y="4" width="18" height="15" rx="2"/><rect x="12" y="11" width="7" height="6" rx="1"/>',
         control: '<rect x="7" y="2" width="10" height="20" rx="4"/><circle cx="12" cy="8" r="2.4"/><path d="M10.5 14h.01M13.5 14h.01M10.5 17h.01M13.5 17h.01"/>',
+        guia: '<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 10h18M9 4v17"/>',
         info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>'
     })
     readonly property var rellenos: ({ play: '<path d="M7 4v16l13-8z"/>', pause: '<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>' })
