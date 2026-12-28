@@ -280,6 +280,13 @@ export async function catalogRefs(kind: VodKind): Promise<CatalogRef[]> {
   );
 }
 
+// Compartir la lectura simultánea de la preferencia, nunca la llave con el plugin.
+let checking: Promise<boolean> | undefined;
+export function hasPluginMetadataKey(): Promise<boolean> {
+  checking ??= getSetting('metaTmdbKey').then(k => !!k?.trim()).finally(() => { checking = undefined; });
+  return checking;
+}
+
 // Solo se invoca tras el consentimiento de la persona en la caja del plugin.
 export async function pluginMetadata(path: string, params?: unknown): Promise<Record<string, unknown>> {
   const query = tmdbQuery(path, params);

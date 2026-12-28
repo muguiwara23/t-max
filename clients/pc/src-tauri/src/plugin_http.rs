@@ -32,7 +32,7 @@ pub async fn plugin_request(url: String, form: Option<String>) -> Result<serde_j
     let name = host.clone();
     let addresses = tauri::async_runtime::spawn_blocking(move || {
         (name.as_str(), 443).to_socket_addrs().map(|it| it.collect::<Vec<_>>())
-    }).await.map_err(|_| failed)?.map_err(|_| failed)?;
+    }).await.map_err(|_| failed)?.map_err(|_| "plugin_dns")?;
     if addresses.is_empty() || addresses.iter().any(|s| !public(s.ip())) {
         return Err(denied.into());
     }
@@ -54,15 +54,19 @@ pub async fn plugin_request(url: String, form: Option<String>) -> Result<serde_j
         }
         None => client.get(parsed),
     };
-    let mut response = request.send().await.map_err(|_| failed)?;
+    let mut response = request.send().await.map_err(|e| {
+        if e.is_timeout() { "plugin_timeout" }
+        else if e.is_connect() { "plugin_connect" }
+        else { failed }
+    })?;
     let status = response.status();
     if status.is_redirection() {
-        return Err(denied.into());
+        return Err("plugin_redirect".into());
     }
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| failed)? {
+    while let Some(chunk) = response.chunk().await.map_err(|e| if e.is_timeout() { "plugin_timeout" } else { "plugin_read" })? {
         if bytes.len() + chunk.len() > 8 * 1024 * 1024 {
-            return Err(denied.into());
+            return Err("plugin_size".into());
         }
         bytes.extend_from_slice(&chunk);
     }

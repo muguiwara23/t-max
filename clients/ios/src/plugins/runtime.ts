@@ -23,8 +23,8 @@ import {
 
 import { formProblem, DomainPermissions, type PermissionKind } from './permissions';
 import { pc } from '../platform/pc';
-import { pluginArt, pluginMetadata } from '../data/meta';
-import { lookup } from './metadata';
+import { hasPluginMetadataKey, pluginArt, pluginMetadata } from '../data/meta';
+import { lookup, MetadataQueue } from './metadata';
 import { checked, contract, destination, repoOf, RequestBudget } from './protocol';
 import { Alert, Platform } from 'react-native';
 import { logEvent } from '../data/diag';
@@ -51,6 +51,7 @@ interface Box {
   manifest: PluginManifest;
   send: ((s: string) => void) | null;
   budget: RequestBudget;
+  metadata: MetadataQueue;
   serving: boolean;
   busy: number;
   started: Promise<void>;
@@ -130,7 +131,7 @@ async function boxFor(id: string): Promise<Box> {
     started.catch(() => {});
     const session = info.manifest.kinoAccess === 'server' ? pluginSession(id) : undefined;
     if (info.manifest.kinoAccess === 'server' && !session) throw new PluginError('Abre Ajustes → Plugins e inicia sesión en tu servidor.');
-    b = { id, session, budget: new RequestBudget(), serving: false, busy: 0, grants: new DomainPermissions(), key: `${id}#${++seq}`, manifest: info.manifest, send: null, started, startOk: ok, startFail: fail, calls: new Map(), idle: null, logs: 0 };
+    b = { id, session, budget: new RequestBudget(), metadata: new MetadataQueue(), serving: false, busy: 0, grants: new DomainPermissions(), key: `${id}#${++seq}`, manifest: info.manifest, send: null, started, startOk: ok, startFail: fail, calls: new Map(), idle: null, logs: 0 };
     const box = b;
     const t = setTimeout(() => box.startFail(new PluginError('El plugin tardó demasiado en arrancar.')), START_TIMEOUT);
     started.then(() => clearTimeout(t), () => clearTimeout(t));
@@ -205,14 +206,15 @@ export function handleBoxMessage(key: string, data: string, send: (s: string) =>
         }
         send(JSON.stringify(r));
       };
-      if (b.manifest.engine === 'kino' && (b.busy >= 12 || !b.budget.take('total', 600, 600000))) {
+      const metadata = b.manifest.engine === 'kino' && m.t === 'service' && (m.service === 'tmdb' || m.service === 'meta');
+      if (b.manifest.engine === 'kino' && ((!metadata && b.busy >= 12) || !b.budget.take('total', 600, 600000))) {
         reply({ t: 'fetched', id: m.id, ok: false, code: 'rate_limited', error: 'Demasiadas solicitudes. Espera un momento.' });
         break;
       }
-      b.busy++;
+      if (!metadata) b.busy++;
       void (m.t === 'fetch' ? doFetch(b, m) : service(b, m)).then(reply)
         .catch(() => reply({ t: 'fetched', id: m.id, ok: false, code: 'unavailable', error: 'Servicio no disponible.' }))
-        .finally(() => { b.busy--; });
+        .finally(() => { if (!metadata) b.busy--; });
       break;
     }
     case 'store':
@@ -278,11 +280,15 @@ async function service(b: Box, m: Record<string, unknown>) {
       if (b.serving) throw Error('provider_busy');
       const d = destination(b.manifest.kinoProtocol?.consumes, m.alias, m.method);
       if (!b.budget.take(d.repo + ':' + d.door, 30, 10000)) throw Error('rate_limited');
-      const matches = (await listPlugins()).filter(p => p.enabled && p.id !== b.id &&
+      const candidates = (await listPlugins()).filter(p => p.id !== b.id &&
         p.manifest.engine === 'kino' && !p.manifest.kinoAccess &&
         repoOf(p.manifest.manifestUrl) === d.repo && repoOf(p.manifest.entryUrl) === d.repo);
+      const matches = candidates.filter(p => p.enabled);
+      if (!candidates.length) throw Error('provider_absent');
+      if (!matches.length) throw Error('provider_disabled');
+      if (matches.length > 1) throw Error('provider_ambiguous');
       const target = matches[0];
-      if (!target || matches.length !== 1 || !target.manifest.kinoProtocol ||
+      if (!target || !target.manifest.kinoProtocol ||
           target.manifest.kinoProtocol.adult !== b.manifest.kinoProtocol?.adult) throw Error('provider_missing');
       const spec = contract(target.manifest.kinoProtocol.provides, d.door, d.method);
       const arg = checked(m.arg === undefined ? {} : m.arg, spec.input, spec.types, true);
@@ -297,26 +303,34 @@ async function service(b: Box, m: Record<string, unknown>) {
       } catch { throw Error('provider_failed'); }
       finally { provider.serving = false; }
       value = checked(result, spec.output, spec.types, false);
-    } else if ((m.service === 'meta' || m.service === 'tmdb')) {
-      if (!b.budget.take('metadata', 30, 60000)) throw Error('rate_limited');
-      if (!await askDomain(b, 'TMDB', 'metadatos') || !live()) throw Error('denied');
-      const get = (path: string, params?: unknown) => {
-        if (!live() || !b.budget.take('tmdb', 20, 10000)) throw Error('rate_limited');
-        return pluginMetadata(path, params);
-      };
-      if (m.service === 'tmdb') value = await get(String(m.path), m.params);
-      else {
-        const query = m.query as { ids?: unknown; type?: unknown } | undefined;
-        const row = await lookup(api >= 9 ? query : { ids: query?.ids, type: query?.type }, get);
-        value = row && { ...row, poster: pluginArt(row.poster), backdrop: pluginArt(row.backdrop) };
-      }
+    } else if (m.service === 'meta' || m.service === 'tmdb') {
+      const key = JSON.stringify([active, m.service, m.query, m.path, m.params]);
+      if (key.length > 16384) throw Error('invalid_request');
+      value = await b.metadata.run(key, async () => {
+        if (!live() || !await askDomain(b, 'TMDB', 'metadatos') || !live()) throw Error('denied');
+        if (!await hasPluginMetadataKey()) throw Error('no_tmdb_key');
+        if (!b.budget.take('metadata', 30, 60000)) throw Error('rate_limited');
+        const get = (path: string, params?: unknown) => {
+          if (!live() || !b.budget.take('tmdb', 20, 10000)) throw Error('rate_limited');
+          return pluginMetadata(path, params);
+        };
+        if (m.service === 'tmdb') return get(String(m.path), m.params);
+        else {
+          const query = m.query as { ids?: unknown; type?: unknown } | undefined;
+          const row = await lookup(api >= 9 ? query : { ids: query?.ids, type: query?.type }, get);
+          return row && { ...row, poster: pluginArt(row.poster), backdrop: pluginArt(row.backdrop) };
+        }
+      });
     } else throw Error('not_declared');
     return { ...base, ok: true, value };
   } catch (e) {
     const errors: Record<string, string> = {
-      denied: 'Permiso denegado.', no_tmdb_key: 'Configura tu clave de TMDB en Ajustes.',
+      denied: 'Permiso denegado.', no_tmdb_key: 'Configura la llave de TMDB en Ajustes y pulsa Probar y guardar.',
       invalid_request: 'Consulta inválida.', rate_limited: 'Demasiadas consultas.', not_found: 'Sin resultados.',
       not_declared: 'Función no declarada.', provider_missing: 'Falta un proveedor compatible y activo.',
+      provider_absent: 'No se encontró el proveedor del repositorio declarado.',
+      provider_disabled: 'El proveedor está desactivado en Ajustes → Plugins.',
+      provider_ambiguous: 'Hay varios proveedores activos para este repositorio.',
       provider_busy: 'Proveedor ocupado.', provider_failed: 'Falló el proveedor.',
       bad_input: 'Datos de entrada inválidos.', bad_output: 'Respuesta del proveedor inválida.',
       invalid_key: 'Revisa la clave configurada en Ajustes.', unavailable: 'Servicio no disponible.',
@@ -408,8 +422,18 @@ async function doFetch(b: Box, m: Record<string, unknown>): Promise<Record<strin
     });
     return { t: 'fetched', id, ok: true, status: res.status, url: res.url || url, headers: out, body };
   } catch (e: unknown) {
-    const msg = e instanceof Error && e.name === 'AbortError' ? 'El sitio no respondió a tiempo.' : 'No se pudo conectar con el sitio.';
-    return { t: 'fetched', id, ok: false, code: ctrl.signal.aborted ? 'timeout' : 'network', error: msg };
+    const reason = e instanceof Error ? e.message : e;
+    const timeout = ctrl.signal.aborted || reason === 'plugin_timeout' || (e instanceof Error && e.name === 'AbortError');
+    const errors = new Map([
+      ['plugin_dns', 'No se pudo resolver el dominio.'],
+      ['plugin_connect', 'Falló la conexión HTTPS.'],
+      ['plugin_redirect', 'El sitio respondió con una redirección no permitida.'],
+      ['plugin_size', 'La respuesta superó 8 MiB.'],
+      ['plugin_read', 'Se interrumpió la descarga.'],
+    ]);
+    const msg = timeout ? 'El sitio no respondió a tiempo.' :
+      (typeof reason === 'string' && errors.get(reason)) || 'No se pudo conectar con el sitio.';
+    return { t: 'fetched', id, ok: false, code: timeout ? 'timeout' : 'network', error: msg };
   } finally {
     clearTimeout(timer);
   }

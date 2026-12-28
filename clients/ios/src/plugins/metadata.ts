@@ -49,3 +49,31 @@ export async function lookup(query: unknown, get: (path: string, params?: Row) =
     overview: row.overview, genres: Array.isArray(row.genres) ? row.genres.slice(0, 5).map(g => g.name) : [],
     poster: row.poster_path, backdrop: row.backdrop_path, sources: ['tmdb'] };
 }
+
+// Una cola por caja. Los títulos de una portada pueden llegar todos a la vez.
+// Comparte únicamente solicitudes simultáneas, nunca respuestas entre plugins.
+export class MetadataQueue {
+  private active = 0;
+  private waiting: (() => void)[] = [];
+  private pending = new Map<string, Promise<unknown>>();
+
+  run(key: string, work: () => Promise<unknown>): Promise<unknown> {
+    const previous = this.pending.get(key);
+    if (previous) return previous;
+    if (this.waiting.length >= 40) return Promise.reject(Error('rate_limited'));
+    const slot = new Promise<void>(resolve => {
+      if (this.active < 4) {
+        this.active++;
+        resolve();
+      } else this.waiting.push(resolve);
+    });
+    const result = slot.then(work).finally(() => {
+      this.pending.delete(key);
+      const next = this.waiting.shift();
+      if (next) next();
+      else this.active--;
+    });
+    this.pending.set(key, result);
+    return result;
+  }
+}

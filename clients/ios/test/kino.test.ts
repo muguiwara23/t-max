@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { checked, contract, destination, repoOf, RequestBudget } from '../src/plugins/protocol.ts';
-import { lookup, tmdbQuery } from '../src/plugins/metadata.ts';
+import { lookup, tmdbQuery, MetadataQueue } from '../src/plugins/metadata.ts';
 
 test('Una llamada requiere alias, puerta, método y tipos compatibles', () => {
   const consumes = { cine: { repo: 'demo/test', door: 'movies', calls: ['one'] } };
@@ -37,4 +37,22 @@ test('Metadatos restringe rutas y evita elegir entre títulos ambiguos', async (
   const query = { type: 'movie', title: 'dia' };
   assert.equal(await lookup(query, get), null);
   assert.equal((await lookup({ ...query, year: 1999 }, get))?.ids.tmdb, 1);
+});
+
+test('Metadatos agrupa consultas simultáneas, limita la concurrencia y libera errores', async () => {
+  const queue = new MetadataQueue();
+  let active = 0, peak = 0, count = 0;
+  const tasks = Array.from({ length: 32 }, (_, i) => queue.run(String(i % 16), async () => {
+    count++;
+    peak = Math.max(peak, ++active);
+    await Promise.resolve();
+    active--;
+    return i;
+  }));
+  const results = await Promise.all(tasks);
+  assert.equal(count, 16);
+  assert.equal(peak, 4);
+  assert.deepEqual(results.slice(0, 16), results.slice(16));
+  await assert.rejects(queue.run('0', async () => { throw Error('sin llave'); }));
+  assert.equal(await queue.run('0', async () => 'ok'), 'ok');
 });
