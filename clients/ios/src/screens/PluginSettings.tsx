@@ -40,7 +40,7 @@ function PluginAccess({ manifest: m, installed = false }: { manifest: PluginMani
       )}
       {net && <T kind="caption" color={colors.textSecondary}>
         Consultas {net.fetch ? 'también fuera de la lista' : 'solo en sitios declarados'} · Reproducción {net.stream ? 'también fuera de la lista' : 'solo en sitios declarados'}.
-        Solo consultas GET y enlaces directos HTTPS. Se pide permiso por dominio y tipo de uso.
+        Consultas GET y enlaces directos HTTPS. En PC, los formularios POST requieren un dominio declarado y permiso por separado.
       </T>}
       {temporary && <T kind="caption" color={colors.textSecondary}>
         Los permisos y rechazos se borran al apagar el plugin o al cerrar su sesión.

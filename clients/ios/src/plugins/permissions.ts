@@ -1,5 +1,5 @@
 // Una instancia por caja. No persiste decisiones ni comparte permisos entre plugins.
-export type PermissionKind = 'consulta' | 'reproducción' | 'RSS' | 'audio' | 'metadatos' | 'comunicación';
+export type PermissionKind = 'consulta' | 'envío de formulario' | 'reproducción' | 'RSS' | 'audio' | 'metadatos' | 'comunicación';
 export interface Decision {
   key: string;
   kind: PermissionKind;
@@ -36,4 +36,20 @@ export class DomainPermissions {
     this.pending.set(key, answer);
     return answer;
   }
+}
+
+// Una consulta de lectura nunca autoriza a enviar datos. Solo formularios pequeños
+// codificados en ASCII, sin archivos, cookies ni cabeceras suministradas por el módulo.
+export function formProblem(declared: boolean, desktop: boolean, body: unknown, headers: unknown): string | null {
+  if (!declared) return 'POST bloqueado. El dominio no figura en el manifiesto.';
+  if (!desktop) return 'POST con permiso temporal disponible solo en PC.';
+  const type = Object.entries(headers && typeof headers === 'object' ? headers : {})
+    .find(([key]) => key.toLowerCase() === 'content-type')?.[1];
+  if (typeof type !== 'string' || !/^application\/x-www-form-urlencoded(?:;\s*charset=utf-8)?$/i.test(type)) {
+    return 'POST bloqueado. Solo se admiten formularios.';
+  }
+  if (typeof body !== 'string' || body.length > 65536 || !/^[\x20-\x7e]*$/.test(body) || /%(?![a-f0-9]{2})/i.test(body)) {
+    return 'POST bloqueado. Formulario inválido o mayor de 64 KiB.';
+  }
+  return null;
 }

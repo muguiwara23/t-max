@@ -20,7 +20,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            plugin_http::plugin_get,
+            plugin_http::plugin_request,
             db::db_open,
             db::db_exec,
             db::db_run,

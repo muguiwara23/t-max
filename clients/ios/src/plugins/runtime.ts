@@ -21,7 +21,7 @@ import {
   type PluginStream,
 } from '@tmax/core';
 
-import { DomainPermissions, type PermissionKind } from './permissions';
+import { formProblem, DomainPermissions, type PermissionKind } from './permissions';
 import { pc } from '../platform/pc';
 import { pluginArt, pluginMetadata } from '../data/meta';
 import { lookup } from './metadata';
@@ -38,6 +38,7 @@ const MAX_BODY = 8 * 1024 * 1024;
 
 interface Pending {
   hints?: Set<string>;
+  stage: string;
   res: (v: unknown) => void;
   rej: (e: Error) => void;
   timer: ReturnType<typeof setTimeout>;
@@ -58,6 +59,7 @@ interface Box {
   calls: Map<number, Pending>;
   idle: ReturnType<typeof setTimeout> | null;
   logs: number;
+  lastLog?: string;
   grants: DomainPermissions;
   session?: ReturnType<typeof pluginSession>;
 }
@@ -189,6 +191,13 @@ export function handleBoxMessage(key: string, data: string, send: (s: string) =>
       const pending = b.calls.size === 1 ? [...b.calls.values()][0] : undefined;
       const reply = (r: Record<string, unknown>) => {
         if (boxes.get(b.id) !== b) return;
+        if (b.manifest.engine === 'kino' && (!r.ok || Number(r.status) >= 400)) {
+          const step = pending?.stage ?? 'consulta';
+          const op = m.t === 'fetch' ? (m.method === 'POST' ? 'POST' : m.method === 'GET' ? 'GET' : 'otro método')
+            : m.service === 'call' ? 'proveedor' : 'metadatos';
+          const reason = r.ok ? 'HTTP ' + Number(r.status) : String(r.error ?? 'Error');
+          log(b, step + ' · ' + (reason.startsWith(op + ' ') ? reason : op + ' · ' + reason));
+        }
         if (pending && b.manifest.engine === 'kino' && !r.ok && typeof r.error === 'string') {
           const source = m.t === 'fetch' ? 'Red' : m.service === 'call' ? 'Proveedor' : 'TMDB';
           pending.hints ??= new Set();
@@ -217,7 +226,8 @@ export function handleBoxMessage(key: string, data: string, send: (s: string) =>
 
 function log(b: Box, text: string): void {
   // Un plugin no puede llenar el registro: máximo 30 líneas por arranque.
-  if (b.logs++ >= 30) return;
+  if (b.lastLog === text || b.logs++ >= 30) return;
+  b.lastLog = text;
   logEvent({ kind: 'info', source: `plugin ${b.manifest.name}`, msg: text.slice(0, 300) });
 }
 
@@ -325,17 +335,36 @@ async function doFetch(b: Box, m: Record<string, unknown>): Promise<Record<strin
   }
   const gated = !!b.manifest.kinoNetwork;
   const external = gated || (!b.session && !hostAllowed(url, b.manifest.hosts));
-  const feed = external && m.method === 'GET' && b.calls.size
+  const desktop = pc();
+  const post = gated && m.method === 'POST';
+  const active = [...b.calls.keys()];
+  const inProgress = () => boxes.get(b.id) === b && active.some(key => b.calls.has(key));
+  const feed = external && (m.method === 'GET' || post) && b.calls.size
     ? gated ? kinoPermissionHost(b.manifest, url, 'consulta') : b.manifest.kinoAccess === 'podcast' ? kinoAudioHost(url) : null
     : null;
-  if ((b.session && !kinoServerMatches(b.session.server, url)) ||
-      (external && (!feed || !await askDomain(b, feed, gated ? 'consulta' : 'RSS') || !b.calls.size)) ||
-      (b.manifest.engine === 'kino' && !url.startsWith('https://'))) {
-    const error = feed ? 'Consulta denegada. Revisa los permisos en Ajustes → Plugins.'
-      : gated ? 'Consulta bloqueada. Solo se admiten solicitudes GET HTTPS a dominios autorizados en el puerto 443.'
-      : 'T-Max bloqueó esa conexión. El sitio no está autorizado.';
-    log(b, error);
+  const block = (error: string) => {
+    if (b.manifest.engine !== 'kino') log(b, error);
     return { t: 'fetched', id, ok: false, code: 'denied', error };
+  };
+  if (gated) {
+    if (!inProgress()) return block('Consulta fuera de una operación activa.');
+    if (!post && m.method !== 'GET') return block(m.method === 'HEAD' ? 'Método HEAD no admitido.' : 'Método HTTP no admitido.');
+    const parsed = parseHttpUrl(url);
+    if (!parsed || !url.startsWith('https://')) return block('Dirección inválida o sin HTTPS.');
+    if (parsed.port && parsed.port !== '443') return block('Puerto distinto de 443.');
+    if (!kinoAudioHost(url)) return block('Nombre de dominio no permitido.');
+    if (post) {
+      const reason = formProblem(hostAllowed(url, b.manifest.hosts), !!desktop, m.body, m.headers);
+      if (reason) return block(reason);
+    }
+  }
+  const kind = post ? 'envío de formulario' : gated ? 'consulta' : 'RSS';
+  if ((b.session && !kinoServerMatches(b.session.server, url)) ||
+      (b.manifest.engine === 'kino' && !url.startsWith('https://')) || (external && !feed)) {
+    return block('El dominio no está autorizado para esta consulta.');
+  }
+  if (external && feed && (!await askDomain(b, feed, kind) || !inProgress())) {
+    return block('Consulta denegada o vencida. Revisa los permisos en Ajustes → Plugins.');
   }
   const method = m.method === 'POST' || m.method === 'HEAD' ? m.method : 'GET';
   const headers: Record<string, string> = {};
@@ -354,9 +383,8 @@ async function doFetch(b: Box, m: Record<string, unknown>): Promise<Record<strin
       payload = JSON.stringify({ user: b.session.user, password: b.session.password });
       headers['Content-Type'] = 'application/json';
     }
-    const desktop = pc();
     if (external && desktop) {
-      const r = await desktop.pluginGet(url);
+      const r = await desktop.pluginRequest(url, post ? String(m.body) : null);
       return { t: 'fetched', id, ok: true, status: r.status, body: r.body, url, headers: {} };
     }
     const res = await fetch(url, { method, headers, body: payload, signal: ctrl.signal,
@@ -405,7 +433,7 @@ async function call(id: string, method: string, args: unknown[], expected?: Box,
       b.calls.delete(n);
       rej(new PluginError('El plugin tardó demasiado en contestar.'));
     }, expected ? 10000 : CALL_TIMEOUT);
-    b.calls.set(n, { res, rej, timer });
+    b.calls.set(n, { res, rej, timer, stage: ['home', 'browse', 'search', 'resolve', 'details', 'episodes'].includes(method) ? method : 'servicio' });
     b.send!(JSON.stringify({ t: 'call', id: n, method, args }));
   }).catch((err: unknown) => {
     if (b.manifest.engine !== 'kino') throw err;
@@ -453,7 +481,11 @@ export async function pluginEpisodes(id: string, itemId: string): Promise<Plugin
 
 /** El enlace a reproducir: se verifica contra el manifiesto o el permiso explícito de esta caja. */
 export async function pluginResolve(id: string, itemId: string): Promise<PluginStream> {
-  const r = await call(id, 'resolve', [itemId]);
+  const r = await call(id, 'resolve', [itemId]).catch((error: unknown) => {
+    const current = boxes.get(id);
+    if (current?.manifest.engine === 'kino') log(current, 'resolve · El plugin falló antes de entregar un enlace.');
+    throw error;
+  });
   const url = String((r.value as { url?: unknown } | null)?.url ?? '');
   const mode = r.manifest.kinoAccess;
   if (mode === 'server') {
@@ -465,10 +497,15 @@ export async function pluginResolve(id: string, itemId: string): Promise<PluginS
   }
   if (r.manifest.kinoNetwork) {
     const host = kinoPermissionHost(r.manifest, url, 'reproducción');
-    if (!host) throw new PluginError('Reproducción bloqueada. Se requiere un dominio permitido con HTTPS en el puerto 443.');
+    if (!host) {
+      log(r.box, url ? 'resolve · Destino de reproducción no autorizado.' : 'resolve · El plugin respondió sin enlace directo.');
+      throw new PluginError('Reproducción bloqueada. Se requiere un dominio permitido con HTTPS en el puerto 443.');
+    }
     if (!await askDomain(r.box, host, 'reproducción')) throw new PluginError('Reproducción denegada. Revisa Ajustes → Plugins.');
     // Un permiso para un enlace directo no autoriza cabeceras ni recursos adicionales.
-    return normalizeStream({ url, durationSec: (r.value as PluginStream).durationSec }, [host]);
+    const direct = normalizeStream({ url, durationSec: (r.value as PluginStream).durationSec }, [host]);
+    log(r.box, 'resolve · Enlace directo validado para el reproductor.');
+    return direct;
   }
   if (mode === 'radio' || mode === 'podcast') {
     const host = kinoAudioHost(url);

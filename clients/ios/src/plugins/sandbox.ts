@@ -258,6 +258,16 @@ const RUNTIME = `(function () {
           opts = Object.assign({}, opts, { body: JSON.stringify(opts.body.json),
             headers: Object.assign({}, opts.headers, { 'Content-Type': 'application/json' }) });
         }
+        if (opts && opts.body && typeof opts.body === 'object' && has(opts.body, 'form')) {
+          var form = opts.body.form;
+          if (!form || typeof form !== 'object' || Array.isArray(form)) throw new Error('Formulario inválido.');
+          var encode = function (v) { return encodeURIComponent(String(v)).split('%20').join('+'); };
+          var encoded = Object.keys(form).map(function (key) {
+            return encode(key) + '=' + encode(form[key]);
+          }).join('&');
+          opts = Object.assign({}, opts, { body: encoded,
+            headers: Object.assign({}, opts.headers, { 'Content-Type': 'application/x-www-form-urlencoded' }) });
+        }
         var r = await tmax.fetch(url, opts), text = await r.text();
         return Object.assign({}, r, { text: function () { return text; }, json: function () { return JSON.parse(text); } });
       },

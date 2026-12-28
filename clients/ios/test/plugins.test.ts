@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import vm from 'node:vm';
 
-import { DomainPermissions } from '../src/plugins/permissions.ts';
+import { DomainPermissions, formProblem } from '../src/plugins/permissions.ts';
 import { centerTab, tabOffset } from '../src/plugins/tab-scroll.ts';
 import { hostAllowed, normalizeEpisodes, normalizeItems, normalizePage, normalizeRows, normalizeStream, parsePluginManifest } from '../../../packages/core/src/plugins.ts';
 import { SANDBOX_HTML, SANDBOX_RUNTIME } from '../src/plugins/sandbox.ts';
@@ -16,7 +16,7 @@ const PLUGIN_DIR = new URL('../../../plugins/internet-archive/', import.meta.url
 type Reply = { status: number; body: string };
 
 /** Arranca la caja en un contexto aislado y hace de "app": revisa sitios y contesta las peticiones. */
-function boot(code: string, hosts: string[], net: (url: string) => Reply, settings: Record<string, string> = {}, engine?: 'kino', catalog = false, apiVersion = 37, store: Record<string, string> = {}, provider = false) {
+function boot(code: string, hosts: string[], net: (url: string, request: Record<string, unknown>) => Reply, settings: Record<string, string> = {}, engine?: 'kino', catalog = false, apiVersion = 37, store: Record<string, string> = {}, provider = false) {
   const handlers: ((e: { data: string }) => void)[] = [];
   const asked: string[] = [];
   const waits = new Map<number, (v: { ok: boolean; value?: unknown; error?: string }) => void>();
@@ -34,7 +34,7 @@ function boot(code: string, hosts: string[], net: (url: string) => Reply, settin
       const url = String(m.url);
       asked.push(url);
       if (!hostAllowed(url, hosts)) return toBox({ t: 'fetched', id: m.id, ok: false, error: 'bloqueado' });
-      const r = net(url);
+      const r = net(url, m);
       toBox({ t: 'fetched', id: m.id, ok: true, status: r.status, url, headers: {}, body: r.body });
     } else if (m.t === 'result') waits.get(Number(m.id))?.(m as never);
   };
@@ -433,4 +433,38 @@ test('Kino muestra el mensaje para la persona y evita exponer la dirección inte
   `, [], () => assert.fail(), {}, 'kino');
   await box.ready;
   await assert.rejects(box.call('resolve', 'uno'), { message: 'Sin fuentes' });
+});
+
+test('Kino codifica formularios con espacios, acentos y caracteres reservados', async () => {
+  const box = boot(`
+    export async function home() {
+      await kino.fetch('https://medio.test/catalog', { method: 'POST', body: { form: { q: 'día & sol', page: 2 } } });
+      return [];
+    }
+    export function resolve() {}
+  `, ['medio.test'], (_, request) => {
+    assert.equal(request.method, 'POST');
+    assert.equal(request.body, 'q=d%C3%ADa+%26+sol&page=2');
+    assert.equal(formProblem(true, true, request.body, request.headers), null);
+    return { status: 200, body: '' };
+  }, {}, 'kino');
+  await box.ready;
+  await box.call('home');
+  assert.equal(box.asked.length, 1);
+});
+
+test('Kino rechaza formularios sin dominio declarado, fuera de PC o inválidos', () => {
+  const headers = { 'content-type': 'application/x-www-form-urlencoded; charset=UTF-8' };
+  assert.equal(formProblem(true, true, 'q=a', headers), null);
+  assert.ok(formProblem(false, true, 'q=a', headers));
+  assert.ok(formProblem(true, false, 'q=a', headers));
+  assert.ok(formProblem(true, true, 'q=a', {}));
+  for (const body of ['q=a\nb', 'q=%ff%', 'a'.repeat(65537), null]) assert.ok(formProblem(true, true, body, headers));
+});
+
+test('Autorizar GET no concede permiso para enviar un formulario', async () => {
+  const p = new DomainPermissions();
+  assert.ok(await p.request('consulta', 'medio.test', async () => true));
+  assert.equal(await p.request('envío de formulario', 'medio.test', async () => false), false);
+  assert.equal(p.list().length, 2);
 });

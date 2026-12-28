@@ -4,7 +4,7 @@ import { Platform } from 'react-native';
 
 export interface PcBridge {
   version: string;
-  pluginGet: (url: string) => Promise<{ status: number; body: string }>;
+  pluginRequest: (url: string, form: string | null) => Promise<{ status: number; body: string }>;
   setFullscreen: (on: boolean) => Promise<void>;
   isFullscreen: () => Promise<boolean>;
   /** Abre una dirección en VLC o en mpv aparte. */

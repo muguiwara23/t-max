@@ -20,7 +20,7 @@ fn public(ip: IpAddr) -> bool {
 }
 
 #[tauri::command]
-pub async fn plugin_get(url: String) -> Result<serde_json::Value, String> {
+pub async fn plugin_request(url: String, form: Option<String>) -> Result<serde_json::Value, String> {
     let denied = "Consulta de plugin bloqueada";
     let failed = "No se pudo consultar el sitio";
     let parsed = reqwest::Url::parse(&url).map_err(|_| denied)?;
@@ -43,7 +43,18 @@ pub async fn plugin_get(url: String) -> Result<serde_json::Value, String> {
         .resolve_to_addrs(&host, &addresses)
         .timeout(std::time::Duration::from_secs(30))
         .build().map_err(|_| failed)?;
-    let mut response = client.get(parsed).send().await.map_err(|_| failed)?;
+    let request = match form {
+        Some(body) => {
+            if body.len() > 65536 || !body.bytes().all(|b| (32..=126).contains(&b)) {
+                return Err(denied.into());
+            }
+            client.post(parsed)
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .body(body)
+        }
+        None => client.get(parsed),
+    };
+    let mut response = request.send().await.map_err(|_| failed)?;
     let status = response.status();
     if status.is_redirection() {
         return Err(denied.into());
