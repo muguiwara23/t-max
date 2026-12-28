@@ -1,0 +1,71 @@
+// Solo para consultas de plugins con permiso temporal. Sin cookies, proxy ni redirecciones.
+use std::net::{IpAddr, ToSocketAddrs};
+use tauri_plugin_http::reqwest;
+
+fn public(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v) => {
+            let [a, b, c, _] = v.octets();
+            !(v.is_private() || v.is_loopback() || v.is_link_local() || v.is_documentation()
+                || a == 0 || a >= 224 || (a == 100 && (64..128).contains(&b))
+                || (a == 192 && ((b == 0 && c == 0) || (b == 88 && c == 99)))
+                || (a == 198 && (18..=19).contains(&b)))
+        }
+        IpAddr::V6(v) => {
+            let [a, b, ..] = v.segments();
+            (0x2000..0x4000).contains(&a) && a != 0x2002 && a != 0x3fff
+                && !(a == 0x2001 && (b < 0x200 || b == 0xdb8))
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn plugin_get(url: String) -> Result<serde_json::Value, String> {
+    let denied = "Consulta de plugin bloqueada";
+    let failed = "No se pudo consultar el sitio";
+    let parsed = reqwest::Url::parse(&url).map_err(|_| denied)?;
+    if url.len() > 8192 || parsed.scheme() != "https" || parsed.port_or_known_default() != Some(443)
+        || !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(denied.into());
+    }
+    let host = parsed.domain().ok_or(denied)?.to_owned();
+    let name = host.clone();
+    let addresses = tauri::async_runtime::spawn_blocking(move || {
+        (name.as_str(), 443).to_socket_addrs().map(|it| it.collect::<Vec<_>>())
+    }).await.map_err(|_| failed)?.map_err(|_| failed)?;
+    if addresses.is_empty() || addresses.iter().any(|s| !public(s.ip())) {
+        return Err(denied.into());
+    }
+    // Conservar el nombre para TLS, fijar las IP ya revisadas para la conexión.
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .resolve_to_addrs(&host, &addresses)
+        .timeout(std::time::Duration::from_secs(30))
+        .build().map_err(|_| failed)?;
+    let mut response = client.get(parsed).send().await.map_err(|_| failed)?;
+    let status = response.status();
+    if status.is_redirection() {
+        return Err(denied.into());
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| failed)? {
+        if bytes.len() + chunk.len() > 8 * 1024 * 1024 {
+            return Err(denied.into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(serde_json::json!({ "status": status.as_u16(), "body": String::from_utf8_lossy(&bytes) }))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn red_publica() {
+        for ip in ["::1", "::ffff:127.0.0.1", "fc00::1", "fe80::1", "2001:db8::1", "2002::1",
+                   "127.0.0.1", "100.64.0.1", "169.254.169.254", "10.0.0.1", "192.168.0.1", "224.0.0.1"] {
+            assert!(!super::public(ip.parse().unwrap()));
+        }
+        assert!(super::public("93.184.216.34".parse().unwrap()));
+    }
+}

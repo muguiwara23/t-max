@@ -3,6 +3,7 @@
 mod db;
 mod epg;
 mod files;
+mod plugin_http;
 mod session;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -19,6 +20,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            plugin_http::plugin_get,
             db::db_open,
             db::db_exec,
             db::db_run,

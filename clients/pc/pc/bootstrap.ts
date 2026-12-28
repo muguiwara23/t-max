@@ -108,6 +108,7 @@ export const ready: Promise<void> = (async () => {
     version: PC_VERSION,
     setFullscreen: (on) => win.setFullscreen(on),
     isFullscreen: () => win.isFullscreen(),
+    pluginGet: (url) => invoke('plugin_get', { url }),
     openExternal: (player, url, userAgent, title) => invoke('open_external', { player, url, userAgent: userAgent ?? null, title: title ?? null }),
     applyMpvSettings,
     saveText: async (name, text) => {

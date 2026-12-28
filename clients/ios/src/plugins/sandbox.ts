@@ -29,7 +29,7 @@ const RUNTIME = `(function () {
   }, 20);
   var has = function (o, k) { return Object.prototype.hasOwnProperty.call(o, k); };
   var seq = 0, waits = {}, plugin = null, settings = {}, store = {};
-  function errText(e) { return String((e && e.message) || e || 'Error del plugin').slice(0, 300); }
+  function errText(e) { return String((e && (e.userMessage || e.message)) || e || 'Error del plugin').slice(0, 300); }
   function ask(payload) {
     return new Promise(function (res, rej) {
       var id = ++seq;
@@ -67,7 +67,7 @@ const RUNTIME = `(function () {
   });
 
   // Compatibilidad de catálogo Kino: las llamadas siguen pasando por el puente tmax.
-  function loadKino(code, useCatalog, apiVersion) {
+  function loadKino(code, useCatalog, apiVersion, env) {
     var names = [];
     // Subconjunto explícito: un módulo autónomo con funciones exportadas, sin imports.
     var body = code.replace(/^\\s*export\\s+(async\\s+)?function\\s+([A-Za-z_$][\\w$]*)\\s*\\(/gm, function (_, asyncPart, name) {
@@ -90,17 +90,20 @@ const RUNTIME = `(function () {
       return String(text || '').normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase().match(/[a-z0-9]+/g) || [];
     }
     function score(item, titles, select) {
+      if (!item) return 0;
       if (select) {
+        try {
         var fields = select(item);
         return Math.max.apply(null, [].concat(fields).map(function (title) { return score({ title: title }, titles); }));
+        } catch (_) { return 0; }
       }
       if (!Array.isArray(titles)) titles = [titles];
       var actual = words(item.title), best = 0;
       (titles || []).forEach(function (title) {
-        var q = words(title);
+        var q = Array.from(new Set(words(title).filter(function (w) { return w.length >= 3; })));
         if (!q.length) return;
         var n = q.filter(function (w) { return actual.indexOf(w) !== -1; }).length;
-        best = Math.max(best, n / q.length * (0.8 + 0.2 * n / Math.max(actual.length, 1)));
+        best = Math.max(best, n / q.length);
       });
       return best;
     }
@@ -108,6 +111,18 @@ const RUNTIME = `(function () {
     // No se escribe una marca persistente para un índice que se descarta al cerrarla.
     var index = new Map(), generation = 0, summary, catalogError;
     var catalog = Object.freeze({
+      count: function () { return index.size; },
+      upsert: function (rows) {
+        if (!Array.isArray(rows) || rows.length > 20000) throw new Error('Catálogo inválido.');
+        var next = new Map(index);
+        rows.forEach(function (r) {
+          if (!r || typeof r.id !== 'string' || !r.id || typeof r.title !== 'string') throw new Error('Ficha inválida.');
+          next.set(r.id, r);
+        });
+        if (next.size > 20000) throw new Error('Catálogo demasiado grande.');
+        index = next;
+      },
+      delete: function (ids) { ids.forEach(function (id) { index.delete(id); }); },
       clear: function () { index.clear(); generation++; summary = null; },
       importFile: async function (opts) {
         catalogError = null;
@@ -155,37 +170,75 @@ const RUNTIME = `(function () {
           return terms.every(function (term) { return text.includes(term); });
         });
         if (opts.order === 'title') matches.sort(function (a, b) { return a.title.localeCompare(b.title); });
-        return { items: matches.slice(at, at + Math.min(500, Math.max(1, opts.limit | 0))), total: matches.length };
+        return { items: matches.slice(at, at + Math.min(500, Math.max(1, (opts.limit || 50) | 0))), total: matches.length };
       }
     });
     var volatileStore = useCatalog || apiVersion === 7;
-    var temporary = new Map();
+    var bucket = volatileStore ? Object.create(null) : store;
+    var prefix = '@tmax:ttl:';
+    function bytesOf(s) { return encodeURIComponent(s).replace(/%../g, '.').length; }
+    function write(k, v) {
+      if (!volatileStore) tmax.storage.set(k, v);
+      else if (v == null) delete bucket[k]; else bucket[k] = v;
+    }
     var storage = Object.freeze({
       get: function (key) {
-        var entry = temporary.get(key);
-        if (!entry) return volatileStore ? null : tmax.storage.get(key);
-        if (entry.until > Date.now()) return entry.value;
-        temporary.delete(key);
-        return null;
+        if (!has(bucket, key)) return null;
+        var v = bucket[key];
+        if (!v.startsWith(prefix)) return v;
+        try {
+          var pair = JSON.parse(v.slice(prefix.length));
+          if (!Array.isArray(pair) || typeof pair[1] !== 'string') return v;
+          if (!pair[0] || pair[0] > Date.now()) return pair[1];
+          write(key, null);
+          return null;
+        } catch (_) { return v; }
       },
-      keys: function () {
-        var keys = new Set(volatileStore ? [] : Object.keys(store));
-        temporary.forEach(function (_, k) { if (storage.get(k) != null) keys.add(k); });
-        return Array.from(keys);
-      },
-      remove: function (key) { temporary.delete(key); if (!volatileStore) tmax.storage.set(key, null); },
+      keys: function () { return Object.keys(bucket).filter(function (k) { return storage.get(k) != null; }); },
+      remove: function (key) { write(String(key), null); },
       set: function (key, value, opts) {
+        key = String(key);
+        var ttl = opts && opts.ttlMs;
+        if (opts && has(opts, 'ttlMs') && (!Number.isInteger(ttl) || ttl <= 0 || ttl > 2592000000)) throw new Error('ttlMs inválido.');
+        if (key in Object.prototype || key.length > 256) throw new Error('Clave inválida.');
         if (value == null) return storage.remove(key);
-        var ttl = Number(opts && opts.ttlMs);
-        if (!volatileStore && !(ttl > 0)) { temporary.delete(key); return tmax.storage.set(key, value); }
-        if (temporary.size >= 300 && !temporary.has(key)) throw new Error('Caché llena.');
-        if (!volatileStore && has(store, key)) tmax.storage.set(key, null);
-        temporary.set(key, { value: String(value), until: ttl > 0 ? Date.now() + ttl : Infinity });
+        var v = String(value);
+        if (ttl || v.startsWith(prefix)) v = prefix + JSON.stringify([ttl ? Date.now() + ttl : 0, v]);
+        var keys = storage.keys();
+        if ((!has(bucket, key) && keys.length >= (env.large ? 1000 : 300)) || bytesOf(v) > 2097152) throw new Error('Caché llena.');
+        var copy = Object.assign(Object.create(null), bucket);
+        copy[key] = v;
+        if (bytesOf(JSON.stringify(copy)) > (env.large ? 16777216 : 262144)) throw new Error('Caché llena.');
+        write(key, v);
       }
     });
+    function service(payload) {
+      return ask(Object.assign({ t: 'service' }, payload)).then(function (r) { return r.value; });
+    }
+    function configValue(k) { return has(settings, k) ? JSON.parse(JSON.stringify(settings[k])) : undefined; }
+    function selectHtml(html, css) {
+      if (typeof css !== 'string' || css.length > 10000) throw new Error('Selector inválido.');
+      var template = document.createElement('template'), size = 0;
+      template.innerHTML = String(html).slice(0, 2000000);
+      return Array.prototype.slice.call(template.content.querySelectorAll(css), 0, 500).map(function (node) {
+        var attrs = Object.create(null), text = node.textContent.trim(), inner = node.innerHTML;
+        size += text.length + inner.length;
+        if (size > 5242880) throw new Error('Resultado demasiado grande.');
+        Array.from(node.attributes).forEach(function (a) { attrs[a.name] = a.value; });
+        return { text: text, html: inner, attrs: attrs };
+      });
+    }
     var log = Object.assign(function () { tmax.log.apply(null, arguments); }, { report: function () {} });
     var kino = Object.freeze({
-      lang: apiVersion === 35 ? 'es-MX' : 'es', appVersion: 'T-Max', apiVersion: apiVersion, catalog: useCatalog ? catalog : undefined,
+      lang: apiVersion === 35 ? 'es-MX' : 'es', appVersion: 'T-Max', apiVersion: 37, pluginApiVersion: apiVersion,
+      device: env.device === 'tv' ? 'tv' : 'phone', fetchAnyHost: false,
+      html: Object.freeze({ select: selectHtml }),
+      meta: Object.assign(function (query) { return service({ service: 'meta', query: query }); }, apiVersion >= 9 ? { byTitle: true } : {}),
+      tmdb: function (path, params) { return service({ service: 'tmdb', path: path, params: params }); },
+      plugins: apiVersion >= 20 ? Object.freeze({ call: function (alias, method, arg) {
+        return service({ service: 'call', alias: alias, method: method, arg: arg });
+      } }) : undefined,
+      catalog: useCatalog ? catalog : undefined,
       crypto: Object.freeze({ uuid: function () {
         var bytes = crypto.getRandomValues(new Uint8Array(16));
         bytes[6] = (bytes[6] & 15) | 64;
@@ -203,12 +256,12 @@ const RUNTIME = `(function () {
         var r = await tmax.fetch(url, opts), text = await r.text();
         return Object.assign({}, r, { text: function () { return text; }, json: function () { return JSON.parse(text); } });
       },
-      config: Object.freeze({ get: tmax.settings.get, all: function () { return Object.assign({}, settings); } }), storage: storage, log: Object.freeze(log),
-      error: function (code, message) { var e = new Error(message || code); e.code = code; return e; },
+      config: Object.freeze({ get: configValue, all: function () { return JSON.parse(JSON.stringify(settings)); } }), storage: storage, log: Object.freeze(log),
+      error: function (code, message) { var e = new Error(message || code); e.code = code; e.userMessage = message || code; return e; },
       rank: Object.freeze({
-        shortQuery: function (q) { return String(q || '').split(/[:,;]/)[0].trim(); },
-        filterRelevant: function (items, titles, select) { return items.filter(function (i) { return score(i, titles, select) >= 0.65; }); },
-        sortBySimilarity: function (items, titles, select) { return items.slice().sort(function (a, b) { return score(b, titles, select) - score(a, titles, select); }); }
+        shortQuery: function (q) { var full = typeof q === 'string' ? q.trim() : '', head = full.split(/[:,|–—]/)[0].trim(); return head.length >= 3 ? head : full; },
+        filterRelevant: function (items, titles, select) { return (Array.isArray(items) ? items : []).filter(function (i) { return score(i, titles, select) >= 0.60; }); },
+        sortBySimilarity: function (items, titles, select) { return (Array.isArray(items) ? items : []).slice().sort(function (a, b) { return score(b, titles, select) - score(a, titles, select); }); }
       })
     });
     var exports = new Function('kino', '"use strict";\\n' + body + '\\nreturn {' + names.map(function (n) { return JSON.stringify(n) + ':' + n; }).join(',') + '};')(kino);
@@ -219,14 +272,17 @@ const RUNTIME = `(function () {
     }
     function items(list) { return Array.isArray(list) ? list.filter(function (i) { return i && typeof i === 'object'; }).map(item) : []; }
     function page(p) { return Array.isArray(p) ? items(p) : { items: items(p && p.items), next: p && p.next }; }
-    var adapter = {};
+    var adapter = Object.create(null);
+    if (env.provider) Object.keys(exports).forEach(function (key) {
+      if (/^proto_[A-Za-z0-9]+_[A-Za-z0-9]+$/.test(key) && typeof exports[key] === 'function') adapter[key] = exports[key];
+    });
     if (exports.home) adapter.home = async function () {
       var rows = await exports.home();
       if (catalogError && !index.size) throw catalogError;
       return Array.isArray(rows) ? rows.map(function (r) { return Object.assign({}, r, { id: r.ref || r.id, items: items(r.items), more: !!exports.browse && !!r.ref }); }) : [];
     };
     if (exports.browse) adapter.browse = async function (ref, cursor) { return page(await exports.browse(ref, cursor)); };
-    if (exports.search) adapter.search = async function (q) { return page(await exports.search({ q: q })); };
+    if (exports.search) adapter.search = async function (q, cursor) { return page(await exports.search({ q: q, cursor: cursor })); };
     // Solo si falta portada normal. Cada página se pide al abrirla dentro del plugin.
     if (!adapter.home && typeof exports.liveChannels === 'function') {
       async function livePage(categoryId, cursor) {
@@ -251,11 +307,11 @@ const RUNTIME = `(function () {
       return Array.isArray(list) ? list.map(function (e) { return Object.assign({}, e, { id: e.ref || e.id, episode: e.number || e.episode, durationSec: e.durationMs > 0 ? Math.round(e.durationMs / 1000) : e.durationSec }); }) : [];
     };
     if (exports.resolve) adapter.resolve = async function (ref) {
-      var r = await exports.resolve(ref, {});
+      var r = await exports.resolve(ref);
       if (!r || r.drm || r.signContext) throw new Error('Fuente Kino no compatible.');
       return Object.assign({}, r, { durationSec: r.durationMs > 0 ? Math.round(r.durationMs / 1000) : r.durationSec });
     };
-    if (!adapter.resolve) throw new Error('El módulo Kino no exporta resolve.');
+    if (!adapter.resolve && !(env.provider && Object.keys(adapter).some(function (k) { return k.startsWith("proto_"); }))) throw new Error('El módulo Kino no exporta resolve.');
     if (!adapter.home && adapter.search) adapter.home = function () { return []; };
     // La caja caduca por inactividad. También se puede reanudar sin visitar la portada.
     if (useCatalog && typeof exports.ensureCatalog === 'function') {
@@ -284,7 +340,7 @@ const RUNTIME = `(function () {
       settings = m.settings || {};
       store = m.store || {};
       try {
-        if (m.engine === 'kino') plugin = loadKino(String(m.code), m.catalog, m.apiVersion);
+        if (m.engine === 'kino') plugin = loadKino(String(m.code), m.catalog, m.apiVersion, m);
         else (new Function('tmax', String(m.code)))(tmax);
         if (!plugin) throw new Error('El plugin no llamó a tmax.register(...).');
         post({ t: 'loaded', methods: Object.keys(plugin).filter(function (k) { return typeof plugin[k] === 'function'; }) });
@@ -302,7 +358,7 @@ const RUNTIME = `(function () {
       var w = waits[m.id];
       if (!w) return;
       delete waits[m.id];
-      if (m.ok) w.res(m); else w.rej(new Error(m.error || 'No se pudo conectar.'));
+      if (m.ok) w.res(m); else w.rej(Object.assign(new Error(m.error || 'No se pudo conectar.'), { code: m.code || 'network' }));
     }
   }
   window.addEventListener('message', onMessage);

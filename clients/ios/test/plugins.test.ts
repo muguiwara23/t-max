@@ -16,7 +16,7 @@ const PLUGIN_DIR = new URL('../../../plugins/internet-archive/', import.meta.url
 type Reply = { status: number; body: string };
 
 /** Arranca la caja en un contexto aislado y hace de "app": revisa sitios y contesta las peticiones. */
-function boot(code: string, hosts: string[], net: (url: string) => Reply, settings: Record<string, string> = {}, engine?: 'kino', catalog = false, apiVersion = 37) {
+function boot(code: string, hosts: string[], net: (url: string) => Reply, settings: Record<string, string> = {}, engine?: 'kino', catalog = false, apiVersion = 37, store: Record<string, string> = {}, provider = false) {
   const handlers: ((e: { data: string }) => void)[] = [];
   const asked: string[] = [];
   const waits = new Map<number, (v: { ok: boolean; value?: unknown; error?: string }) => void>();
@@ -25,7 +25,10 @@ function boot(code: string, hosts: string[], net: (url: string) => Reply, settin
   const toBox = (m: unknown) => setTimeout(() => handlers.forEach((h) => h({ data: JSON.stringify(m) })), 0);
   const fromBox = (s: string) => {
     const m = JSON.parse(s) as Record<string, unknown>;
-    if (m.t === 'ready') toBox({ t: 'load', code, engine, catalog, apiVersion, settings, store: {} });
+    if (m.t === 'ready') toBox({ t: 'load', code, engine, catalog, apiVersion, settings, store, provider, device: 'tv' });
+    else if (m.t === 'store') {
+      if (m.value == null) delete store[String(m.key)]; else store[String(m.key)] = String(m.value);
+    }
     else if (m.t === 'loaded' || m.t === 'loadError') loaded(m);
     else if (m.t === 'fetch') {
       const url = String(m.url);
@@ -304,7 +307,7 @@ test('Pestañas: ambas flechas alcanzan los extremos y el cambio de tamaño cons
 for (const apiVersion of [6, 9, 13, 20, 31]) {
   test(`Kino API ${apiVersion}: catálogo, búsqueda y reproducción con dominio declarado`, async () => {
     const code = `
-      const movie = { ref: 'uno', title: 'Corto ' + kino.apiVersion, kind: 'movie' };
+      const movie = { ref: 'uno', title: 'Corto ' + kino.pluginApiVersion, kind: 'movie' };
       export const home = async () => [{ id: 'fila', title: 'Cortos', items: [movie] }];
       export const search = ({ q }) => q === movie.title ? [movie] : [];
       export const resolve = (ref, options) => ({ url: 'https://medio.test/' + ref });
@@ -358,4 +361,52 @@ test('Dominios: permitir, denegar, revocar y separar por operación y sesión', 
   a.close();
   assert.equal(await pending, false);
   assert.deepEqual(a.list(), []);
+});
+
+test('Kino separa motor y módulo, respeta el cursor y no inyecta opciones en resolve', async () => {
+  const box = boot(`
+    export function search({q, cursor}) {
+      return { items: [{ref: cursor, title: kino.rank.shortQuery(q)}], next: 'fin' };
+    }
+    export function resolve(ref, opts) {
+      return {url: [kino.device, kino.apiVersion, kino.pluginApiVersion, typeof opts, typeof kino.config.get('falta')].join('/')};
+    }
+  `, [], () => assert.fail(), {}, 'kino', false, 10);
+  assert.equal((await box.ready).t, 'loaded');
+  assert.deepEqual(await box.call('search', 'Título — parte', 'dos'), {
+    items: [{ id: 'dos', ref: 'dos', title: 'Título', type: 'movie' }], next: 'fin',
+  });
+  assert.deepEqual(await box.call('resolve', 'uno'), { url: 'tv/37/10/undefined/undefined' });
+});
+
+test('Kino conserva la caducidad tras reiniciar y rechaza plazos inválidos sin borrar', async () => {
+  const store: Record<string, string> = {};
+  const open = () => boot(`
+    export function resolve(ref) {
+      if (ref === 'set') kino.storage.set('k', 'dato', { ttlMs: 60000 });
+      if (ref === 'invalid') kino.storage.set('k', 'cambio', { ttlMs: -1 });
+      return { url: kino.storage.get('k'), keys: kino.storage.keys() };
+    }
+  `, [], () => assert.fail(), {}, 'kino', false, 20, store);
+  const one = open();
+  await one.ready;
+  await one.call('resolve', 'set');
+  await assert.rejects(one.call('resolve', 'invalid'), /ttlMs/);
+  const two = open();
+  await two.ready;
+  assert.deepEqual(await two.call('resolve', 'get'), { url: 'dato', keys: ['k'] });
+  store.k = '@tmax:ttl:[1,"dato"]';
+  const three = open();
+  await three.ready;
+  assert.deepEqual(await three.call('resolve', 'get'), { url: null, keys: [] });
+});
+
+test('Kino solo publica las funciones de protocolo del proveedor', async () => {
+  const box = boot(`
+    export function proto_movies_one(arg) { return arg.id; }
+    export function internal() { return 2; }
+  `, [], () => assert.fail(), {}, 'kino', false, 20, {}, true);
+  assert.equal((await box.ready).t, 'loaded');
+  assert.equal(await box.call('proto_movies_one', { id: 7 }), 7);
+  await assert.rejects(box.call('internal'), /no sabe hacer/);
 });

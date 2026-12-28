@@ -1,0 +1,68 @@
+// Validación en la app. El módulo invitado nunca elige el método que se ejecuta en otra caja.
+type Dict = Record<string, unknown>;
+const record = (o: unknown): o is Dict => !!o && typeof o === 'object' && !Array.isArray(o);
+const own = (o: unknown, key: string): unknown =>
+  record(o) && Object.prototype.hasOwnProperty.call(o, key) && !(key in Object.prototype) ? o[key] : undefined;
+const name = (s: unknown): s is string => typeof s === 'string' && /^[a-zA-Z][a-zA-Z0-9]{0,31}$/.test(s) && !(s in Object.prototype);
+
+export function repoOf(url: string): string | null {
+  const match = /^https:\/\/raw\.githubusercontent\.com\/([\w.-]+\/[\w.-]+)\/(?:refs\/heads\/)?[\w.-]+\/[\w.-]+$/.exec(url);
+  return match?.[1]?.toLowerCase() ?? null;
+}
+
+export function destination(consumes: unknown, alias: unknown, method: unknown) {
+  if (!name(alias) || !name(method)) throw Error('not_declared');
+  const spec = own(consumes, alias);
+  if (!record(spec) || !name(spec.door) || !Array.isArray(spec.calls) || spec.calls.length > 16 ||
+      !spec.calls.includes(method) || typeof spec.repo !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(spec.repo)) throw Error('not_declared');
+  return { repo: spec.repo.toLowerCase(), door: spec.door, method };
+}
+
+export function contract(provides: unknown, door: string, method: string) {
+  const spec = own(provides, door);
+  const call = own(own(spec, 'calls'), method);
+  if (!name(door) || !name(method) || !record(call) || !call.out) throw Error('provider_missing');
+  return { input: call.in ?? {}, output: call.out, types: own(spec, 'types'), fn: 'proto_' + door + '_' + method };
+}
+
+export function checked(value: unknown, schema: unknown, types: unknown, input: boolean): unknown {
+  const fail = (): never => { throw Error(input ? 'bad_input' : 'bad_output'); };
+  const json = JSON.stringify(value);
+  if (!json || json.length > 65536 || encodeURIComponent(json).replace(/%../g, '.').length > 65536) fail();
+  let budget = 16000;
+  function visit(v: unknown, type: unknown, depth: number): unknown {
+    if (--budget < 0 || depth > 16) return fail();
+    if (typeof type === 'string') {
+      if (type.endsWith('?')) return v == null ? v : visit(v, type.slice(0, -1), depth + 1);
+      if (type.endsWith('[]')) return Array.isArray(v) ? v.map(x => visit(x, type.slice(0, -2), depth + 1)) : fail();
+      if (['string', 'number', 'boolean'].includes(type)) {
+        if (typeof v !== type || (type === 'number' && !Number.isFinite(v))) return fail();
+        return v;
+      }
+      if (/^[A-Z][A-Za-z0-9]{0,31}$/.test(type)) return visit(v, own(types, type), depth + 1);
+      return fail();
+    }
+    if (!record(type) || !record(v)) return fail();
+    if (input && Object.keys(v).some(k => own(type, k) === undefined)) return fail();
+    const result: Dict = {};
+    for (const [k, t] of Object.entries(type)) {
+      if (k in Object.prototype) return fail();
+      const field = visit(own(v, k), t, depth + 1);
+      if (field !== undefined) result[k] = field;
+    }
+    return result;
+  }
+  return visit(value, schema, 0);
+}
+
+// Ventana deslizante independiente por plugin, servicio y puerta.
+export class RequestBudget {
+  private events = new Map<string, number[]>();
+  take(key: string, max: number, ms: number, now = Date.now()): boolean {
+    const recent = (this.events.get(key) ?? []).filter(t => t > now - ms);
+    if (recent.length >= max) return false;
+    recent.push(now);
+    this.events.set(key, recent);
+    return true;
+  }
+}

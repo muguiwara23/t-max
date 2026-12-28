@@ -1,3 +1,4 @@
+import { tmdbQuery } from '../plugins/metadata';
 // Fichas y tendencias para el inicio de Películas/Series (el "Top 10 de la semana" y los fondos grandes).
 // Cada equipo pregunta directo al servicio elegido (sin servidor de T-Max). Solo se piden LISTAS de
 // tendencias: nunca se manda qué ve la persona ni qué hay en su lista.
@@ -277,4 +278,29 @@ export async function catalogRefs(kind: VodKind): Promise<CatalogRef[]> {
     `SELECT v.key, v.title, v.year, v.tmdb FROM vod_items v JOIN sources s ON s.id = v.source_id AND s.enabled = 1 WHERE v.kind = ?`,
     [kind],
   );
+}
+
+// Solo se invoca tras el consentimiento de la persona en la caja del plugin.
+export async function pluginMetadata(path: string, params?: unknown): Promise<Record<string, unknown>> {
+  const query = tmdbQuery(path, params);
+  const key = await getSetting('metaTmdbKey');
+  if (!key) throw Error('no_tmdb_key');
+  const auth = tmdbAuth(key);
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 15000);
+  try {
+    const res = await fetch(TMDB + query.replace('?', '?' + auth.query), {
+      headers: auth.headers, signal: ctrl.signal, redirect: 'error', credentials: 'omit',
+    });
+    if (res.status === 404) throw Error('not_found');
+    if (res.status === 429) throw Error('rate_limited');
+    if (!res.ok) throw Error('unavailable');
+    const text = await res.text();
+    if (text.length > 2097152 || text.includes(key)) throw Error('unavailable');
+    return JSON.parse(text);
+  } finally { clearTimeout(timer); }
+}
+
+export function pluginArt(path: unknown): string | undefined {
+  return typeof path === 'string' && /^\/[\w.-]+$/.test(path) ? TMDB_IMG + '/w780' + path : undefined;
 }

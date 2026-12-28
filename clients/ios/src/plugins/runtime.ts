@@ -8,9 +8,9 @@ import {
   kinoServerMatches,
   parseHttpUrl,
   normalizeEpisodes,
+  normalizeItems,
   normalizePage,
   normalizeRows,
-  normalizeItems,
   normalizeStream,
   PluginError,
   type PluginEpisode,
@@ -22,9 +22,13 @@ import {
 } from '@tmax/core';
 
 import { DomainPermissions, type PermissionKind } from './permissions';
-import { Alert } from 'react-native';
+import { pc } from '../platform/pc';
+import { pluginArt, pluginMetadata } from '../data/meta';
+import { lookup } from './metadata';
+import { checked, contract, destination, repoOf, RequestBudget } from './protocol';
+import { Alert, Platform } from 'react-native';
 import { logEvent } from '../data/diag';
-import { pluginSession, getPlugin, getPluginCode, getPluginStore, onPluginCodeChanged, setPluginStore } from '../data/plugins';
+import { pluginOptions, listPlugins, pluginSession, getPlugin, getPluginCode, getPluginStore, onPluginCodeChanged, setPluginStore } from '../data/plugins';
 
 const CALL_TIMEOUT = 60000;
 const START_TIMEOUT = 20000;
@@ -44,6 +48,9 @@ interface Box {
   key: string;
   manifest: PluginManifest;
   send: ((s: string) => void) | null;
+  budget: RequestBudget;
+  serving: boolean;
+  busy: number;
   started: Promise<void>;
   startOk: () => void;
   startFail: (e: Error) => void;
@@ -109,6 +116,8 @@ async function boxFor(id: string): Promise<Box> {
     const info = await getPlugin(id);
     if (!info) throw new PluginError('Ese plugin ya no está instalado.');
     if (!info.enabled) throw new PluginError('Ese plugin está apagado (Ajustes → Plugins).');
+    const concurrent = boxes.get(id);
+    if (concurrent) return concurrent;
     let ok!: () => void;
     let fail!: (e: Error) => void;
     const started = new Promise<void>((res, rej) => {
@@ -118,7 +127,7 @@ async function boxFor(id: string): Promise<Box> {
     started.catch(() => {});
     const session = info.manifest.kinoAccess === 'server' ? pluginSession(id) : undefined;
     if (info.manifest.kinoAccess === 'server' && !session) throw new PluginError('Abre Ajustes → Plugins e inicia sesión en tu servidor.');
-    b = { id, session, grants: new DomainPermissions(), key: `${id}#${++seq}`, manifest: info.manifest, send: null, started, startOk: ok, startFail: fail, calls: new Map(), idle: null, logs: 0 };
+    b = { id, session, budget: new RequestBudget(), serving: false, busy: 0, grants: new DomainPermissions(), key: `${id}#${++seq}`, manifest: info.manifest, send: null, started, startOk: ok, startFail: fail, calls: new Map(), idle: null, logs: 0 };
     const box = b;
     const t = setTimeout(() => box.startFail(new PluginError('El plugin tardó demasiado en arrancar.')), START_TIMEOUT);
     started.then(() => clearTimeout(t), () => clearTimeout(t));
@@ -143,18 +152,19 @@ export function handleBoxMessage(key: string, data: string, send: (s: string) =>
   }
   switch (m.t) {
     case 'ready':
+      if (b.send) return;
       b.send = send;
       void (async () => {
         const [code, info, store] = await Promise.all([getPluginCode(b.id), getPlugin(b.id), getPluginStore(b.id)]);
-        if (!code || !info) return b.startFail(new PluginError('Ese plugin ya no está instalado.'));
-        send(JSON.stringify({ t: 'load', code, engine: info.manifest.engine, catalog: info.manifest.kinoCatalog, apiVersion: info.manifest.apiVersion, settings: b.session ? { server: b.session.server, user: b.session.user } : info.settings, store: b.session ? {} : store }));
+        if (boxes.get(b.id) !== b || !code || !info?.enabled) return b.startFail(new PluginError('Ese plugin ya no está instalado.'));
+        send(JSON.stringify({ t: 'load', code, engine: info.manifest.engine, catalog: info.manifest.kinoCatalog, apiVersion: b.manifest.kinoVersion ?? b.manifest.apiVersion, device: Platform.isTV ? 'tv' : 'phone', large: b.manifest.kinoLarge, provider: !!b.manifest.kinoProtocol?.provides, settings: b.session ? { server: b.session.server, user: b.session.user } : pluginOptions(info), store: b.session ? {} : store }));
       })().catch((e: unknown) => b.startFail(new PluginError(String(e))));
       break;
     case 'loaded':
       b.startOk();
       break;
     case 'loadError':
-      if (!b.session) log(b, `no arrancó: ${String(m.error)}`);
+      if (!b.session && b.manifest.engine !== 'kino') log(b, `no arrancó: ${String(m.error)}`);
       b.startFail(new PluginError(b.manifest.engine === 'kino'
         ? `Kino API ${b.manifest.apiVersion} · Carga del módulo · ${String(m.error)}`
         : `El plugin tiene un error: ${String(m.error)}`));
@@ -168,14 +178,24 @@ export function handleBoxMessage(key: string, data: string, send: (s: string) =>
       else p.rej(new PluginError(String(m.error ?? 'Error del plugin')));
       break;
     }
-    case 'fetch':
-      void doFetch(b, m).then((r) => send(JSON.stringify(r)));
+    case 'service':
+    case 'fetch': {
+      const reply = (r: unknown) => { if (boxes.get(b.id) === b) send(JSON.stringify(r)); };
+      if (b.manifest.engine === 'kino' && (b.busy >= 12 || !b.budget.take('total', 600, 600000))) {
+        reply({ t: 'fetched', id: m.id, ok: false, code: 'rate_limited', error: 'Demasiadas solicitudes. Espera un momento.' });
+        break;
+      }
+      b.busy++;
+      void (m.t === 'fetch' ? doFetch(b, m) : service(b, m)).then(reply)
+        .catch(() => reply({ t: 'fetched', id: m.id, ok: false, code: 'unavailable', error: 'Servicio no disponible.' }))
+        .finally(() => { b.busy--; });
       break;
+    }
     case 'store':
-      if (!b.session && typeof m.key === 'string') void setPluginStore(b.id, m.key, typeof m.value === 'string' ? m.value : null).catch(() => {});
+      if (!b.session && typeof m.key === 'string') void setPluginStore(b.id, m.key, typeof m.value === 'string' ? m.value : null, b.manifest).catch(() => {});
       break;
     case 'log':
-      if (!b.session) log(b, String(m.text ?? ''));
+      if (!b.session && b.manifest.engine !== 'kino') log(b, String(m.text ?? ''));
       break;
   }
 }
@@ -206,11 +226,11 @@ async function askDomain(b: Box, host: string, kind: PermissionKind): Promise<bo
   if (boxes.get(b.id) !== b) return false;
   const allowed = await b.grants.request(kind, host, () => {
     const result = dialogs.then(() => new Promise<boolean>((resolve) => {
-      if (boxes.get(b.id) !== b || ((kind === 'consulta' || kind === 'RSS') && !b.calls.size)) return resolve(false);
+      if (boxes.get(b.id) !== b || ((!['reproducción', 'audio'].includes(kind)) && !b.calls.size)) return resolve(false);
       const timer = setTimeout(() => resolve(false), 45000);
       const finish = (ok: boolean) => { clearTimeout(timer); resolve(ok); };
       Alert.alert('Permiso temporal de ' + kind,
-        host + '\n¿Permites a ' + b.manifest.name + ' usar este dominio para ' + kind + '? Puedes cambiarlo en Ajustes → Plugins.',
+        host + '\n¿Permites a ' + b.manifest.name + ' usar este destino para ' + kind + '? Puedes cambiarlo en Ajustes → Plugins.',
         [{ text: 'Denegar', style: 'cancel', onPress: () => finish(false) },
          { text: 'Permitir', onPress: () => finish(true) }], { cancelable: true, onDismiss: () => finish(false) });
     }));
@@ -221,9 +241,73 @@ async function askDomain(b: Box, host: string, kind: PermissionKind): Promise<bo
   return allowed && boxes.get(b.id) === b;
 }
 
+async function service(b: Box, m: Record<string, unknown>) {
+  const base = { t: 'fetched', id: m.id };
+  const active = [...b.calls.keys()];
+  const live = () => boxes.get(b.id) === b && active.some(n => b.calls.has(n));
+  const api = b.manifest.kinoVersion ?? b.manifest.apiVersion ?? 0;
+  try {
+    if (b.manifest.engine !== 'kino' || b.session || !live()) throw Error('not_declared');
+    let value: unknown;
+    if (m.service === 'call' && api >= 20) {
+      if (b.serving) throw Error('provider_busy');
+      const d = destination(b.manifest.kinoProtocol?.consumes, m.alias, m.method);
+      if (!b.budget.take(d.repo + ':' + d.door, 30, 10000)) throw Error('rate_limited');
+      const matches = (await listPlugins()).filter(p => p.enabled && p.id !== b.id &&
+        p.manifest.engine === 'kino' && !p.manifest.kinoAccess &&
+        repoOf(p.manifest.manifestUrl) === d.repo && repoOf(p.manifest.entryUrl) === d.repo);
+      const target = matches[0];
+      if (!target || matches.length !== 1 || !target.manifest.kinoProtocol ||
+          target.manifest.kinoProtocol.adult !== b.manifest.kinoProtocol?.adult) throw Error('provider_missing');
+      const spec = contract(target.manifest.kinoProtocol.provides, d.door, d.method);
+      const arg = checked(m.arg === undefined ? {} : m.arg, spec.input, spec.types, true);
+      const label = d.repo + ' · ' + d.door + '.' + d.method + ' · ' + target.manifest.version;
+      if (!live() || !await askDomain(b, label, 'comunicación') || !live()) throw Error('denied');
+      const provider = await boxFor(target.id);
+      if (provider.serving || b.serving || !live() || JSON.stringify(provider.manifest) !== JSON.stringify(target.manifest)) throw Error('provider_busy');
+      provider.serving = true;
+      let result: unknown;
+      try {
+        result = (await call(target.id, spec.fn, [arg], provider, live)).value;
+      } catch { throw Error('provider_failed'); }
+      finally { provider.serving = false; }
+      value = checked(result, spec.output, spec.types, false);
+    } else if ((m.service === 'meta' || m.service === 'tmdb')) {
+      if (!b.budget.take('metadata', 30, 60000)) throw Error('rate_limited');
+      if (!await askDomain(b, 'TMDB', 'metadatos') || !live()) throw Error('denied');
+      const get = (path: string, params?: unknown) => {
+        if (!live() || !b.budget.take('tmdb', 20, 10000)) throw Error('rate_limited');
+        return pluginMetadata(path, params);
+      };
+      if (m.service === 'tmdb') value = await get(String(m.path), m.params);
+      else {
+        const query = m.query as { ids?: unknown; type?: unknown } | undefined;
+        const row = await lookup(api >= 9 ? query : { ids: query?.ids, type: query?.type }, get);
+        value = row && { ...row, poster: pluginArt(row.poster), backdrop: pluginArt(row.backdrop) };
+      }
+    } else throw Error('not_declared');
+    return { ...base, ok: true, value };
+  } catch (e) {
+    const errors: Record<string, string> = {
+      denied: 'Permiso denegado.', no_tmdb_key: 'Configura tu clave de TMDB en Ajustes.',
+      invalid_request: 'Consulta inválida.', rate_limited: 'Demasiadas consultas.', not_found: 'Sin resultados.',
+      not_declared: 'Función no declarada.', provider_missing: 'Falta un proveedor compatible y activo.',
+      provider_busy: 'Proveedor ocupado.', provider_failed: 'Falló el proveedor.',
+      bad_input: 'Datos de entrada inválidos.', bad_output: 'Respuesta del proveedor inválida.',
+      unavailable: 'Servicio no disponible.',
+    };
+    const code = e instanceof Error && Object.prototype.hasOwnProperty.call(errors, e.message) ? e.message : 'unavailable';
+    return { ...base, ok: false, code, error: errors[code] };
+  }
+}
+
 async function doFetch(b: Box, m: Record<string, unknown>): Promise<Record<string, unknown>> {
   const id = m.id;
   const url = typeof m.url === 'string' ? m.url : '';
+  if (b.manifest.engine === 'kino' && (url.length > 8192 || !b.budget.take('fetch', 60, 60000) ||
+      (typeof m.body === 'string' && m.body.length > 1048576))) {
+    return { t: 'fetched', id, ok: false, code: 'rate_limited', error: 'Límite de solicitudes o tamaño excedido.' };
+  }
   const gated = !!b.manifest.kinoNetwork;
   const external = gated || (!b.session && !hostAllowed(url, b.manifest.hosts));
   const feed = external && m.method === 'GET' && b.calls.size
@@ -236,7 +320,7 @@ async function doFetch(b: Box, m: Record<string, unknown>): Promise<Record<strin
       : gated ? 'Consulta bloqueada. Solo se admiten solicitudes GET HTTPS a dominios autorizados en el puerto 443.'
       : 'T-Max bloqueó esa conexión. El sitio no está autorizado.';
     log(b, error);
-    return { t: 'fetched', id, ok: false, error };
+    return { t: 'fetched', id, ok: false, code: 'denied', error };
   }
   const method = m.method === 'POST' || m.method === 'HEAD' ? m.method : 'GET';
   const headers: Record<string, string> = {};
@@ -254,6 +338,11 @@ async function doFetch(b: Box, m: Record<string, unknown>): Promise<Record<strin
       if (url !== b.session.server + '/auth') throw new Error('Ruta no permitida');
       payload = JSON.stringify({ user: b.session.user, password: b.session.password });
       headers['Content-Type'] = 'application/json';
+    }
+    const desktop = pc();
+    if (external && desktop) {
+      const r = await desktop.pluginGet(url);
+      return { t: 'fetched', id, ok: true, status: r.status, body: r.body, url, headers: {} };
     }
     const res = await fetch(url, { method, headers, body: payload, signal: ctrl.signal,
       ...(external || b.session ? { credentials: 'omit' as const, redirect: 'error' as const } : {}) });
@@ -277,7 +366,7 @@ async function doFetch(b: Box, m: Record<string, unknown>): Promise<Record<strin
     return { t: 'fetched', id, ok: true, status: res.status, url: res.url || url, headers: out, body };
   } catch (e: unknown) {
     const msg = e instanceof Error && e.name === 'AbortError' ? 'El sitio no respondió a tiempo.' : 'No se pudo conectar con el sitio.';
-    return { t: 'fetched', id, ok: false, error: msg };
+    return { t: 'fetched', id, ok: false, code: ctrl.signal.aborted ? 'timeout' : 'network', error: msg };
   } finally {
     clearTimeout(timer);
   }
@@ -285,22 +374,22 @@ async function doFetch(b: Box, m: Record<string, unknown>): Promise<Record<strin
 
 // ---- pedirle algo al plugin ----
 
-async function call(id: string, method: string, args: unknown[]): Promise<{ value: unknown; manifest: PluginManifest; box: Box }> {
-  const b = await boxFor(id);
+async function call(id: string, method: string, args: unknown[], expected?: Box, live?: () => boolean): Promise<{ value: unknown; manifest: PluginManifest; box: Box }> {
+  const b = expected ?? await boxFor(id);
   try {
     await b.started;
   } catch (e) {
     // La próxima petición vuelve a intentar desde cero (otra caja).
-    stop(id, 'No arrancó.');
+    if (boxes.get(id) === b) stop(id, 'No arrancó.');
     throw e;
   }
-  if (!b.send) throw new PluginError('La caja del plugin no está lista.');
+  if (!b.send || boxes.get(id) !== b || (live && !live())) throw new PluginError('La caja del plugin no está lista.');
   const n = ++seq;
   const value = await new Promise<unknown>((res, rej) => {
     const timer = setTimeout(() => {
       b.calls.delete(n);
       rej(new PluginError('El plugin tardó demasiado en contestar.'));
-    }, CALL_TIMEOUT);
+    }, expected ? 10000 : CALL_TIMEOUT);
     b.calls.set(n, { res, rej, timer });
     b.send!(JSON.stringify({ t: 'call', id: n, method, args }));
   }).catch((err: unknown) => {
@@ -323,10 +412,14 @@ export async function pluginBrowse(id: string, rowId: string, cursor: string | n
 }
 
 export async function pluginSearch(id: string, query: string): Promise<PluginItem[]> {
+  return (await pluginSearchPage(id, query, null)).items;
+}
+
+export async function pluginSearchPage(id: string, query: string, cursor: string | null): Promise<PluginPage> {
   const q = query.trim().slice(0, 200);
-  if (!q) return [];
-  const v = (await call(id, 'search', [q])).value;
-  return Array.isArray(v) ? normalizeItems(v) : normalizePage(v).items;
+  if (!q) return normalizePage({ items: [] });
+  const v = (await call(id, 'search', cursor ? [q, cursor] : [q])).value;
+  return normalizePage(Array.isArray(v) ? { items: v } : v);
 }
 
 /** Ficha completa de un título (si el plugin la sabe dar; si no, null). */

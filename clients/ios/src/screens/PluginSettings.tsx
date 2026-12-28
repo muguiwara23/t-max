@@ -203,15 +203,25 @@ function PluginCard({ p, first, last, onRemove, open, toggle }: { open: boolean;
         <View style={{ gap: 8 }}>
           {m.settings.map((s) => (
             <View key={s.key} style={{ gap: 4 }}>
-              <T kind="label" color={colors.textSecondary}>{s.label}</T>
-              <TextInput secureTextEntry={m.kinoAccess === 'server' && s.key === 'password'} value={vals[s.key] ?? ''} onChangeText={(v) => { setVals((x) => ({ ...x, [s.key]: v })); setSaved(false); }}
+              <T kind="label" color={colors.textSecondary}>{s.label}{s.required ? ' *' : ''}</T>
+              {s.type === 'password' && <T kind="caption">El plugin recibe este dato solo durante la sesión.</T>}
+              {s.type === 'list' && <T kind="caption">Lista JSON de objetos, hasta 50 elementos.</T>}
+              {s.type === 'toggle' ? <Switch label={s.label} value={(vals[s.key] ?? s.initial) === 'true'}
+                onChange={v => { setVals(x => ({ ...x, [s.key]: String(v) })); setSaved(false); }} />
+                : s.type === 'select' ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                  {s.options?.map(o => <Button key={o.value} label={((vals[s.key] ?? s.initial) === o.value ? '✓ ' : '') + o.label}
+                    onPress={() => { setVals(x => ({ ...x, [s.key]: o.value })); setSaved(false); }} />)}
+                </View> :
+              <TextInput multiline={s.type === 'list'} secureTextEntry={s.type === 'password' || (m.kinoAccess === 'server' && s.key === 'password')} value={vals[s.key] ?? s.initial ?? ''} onChangeText={(v) => { setVals((x) => ({ ...x, [s.key]: v })); setSaved(false); }}
                 placeholder={s.hint ?? ''} placeholderTextColor={colors.textTertiary} autoCapitalize="none" autoCorrect={false}
-                keyboardType={s.type === 'url' ? 'url' : 'default'} style={styles.input} />
+                keyboardType={s.type === 'url' ? 'url' : 'default'} style={styles.input} />}
             </View>
           ))}
           <Button label={saved ? 'Guardado' : 'Guardar opciones'} style={{ alignSelf: 'flex-start' }}
             onPress={() => void setPluginSettings(p.id, vals).then(() => {
               if (m.kinoAccess === 'server') setVals({});
+              else setVals(x => Object.fromEntries(Object.entries(x).filter(([k]) =>
+                !m.settings.some(f => f.key === k && f.type === 'password'))));
               setSaved(true);
             }).catch((e) => Alert.alert('Opciones', pluginErrorText(e)))} />
         </View>

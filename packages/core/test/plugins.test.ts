@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import {
   hostAllowed,
   kinoAudioHost,
+  kinoConfig,
   kinoPermissionHost,
   kinoModuleWarnings,
   kinoServerMatches,
@@ -114,7 +115,7 @@ test('Kino conserva la versión y separa los identificadores del formato nativo'
 });
 
 test('Kino rechaza versiones desconocidas, permisos inválidos y código sin HTTPS', () => {
-  for (const apiVersion of [5, 7, 10, 38, '8', null]) {
+  for (const apiVersion of [0, -1, 7.5, 38, '8', null]) {
     assert.throws(() => parsePluginManifest({ ...kino, apiVersion }, MANIFEST_URL), /API de Kino/);
   }
   for (const apiVersion of [6, 8, 9, 13, 20, 31, 35, 37]) {
@@ -201,4 +202,29 @@ test('Kino sin portada ni sitios fijos exige permiso de consulta y avisa de func
   assert.match(m.kinoWarnings?.join(' ') ?? '', /buscador/);
   assert.equal(kinoPermissionHost(m, 'https://otro.test/', 'reproducción'), null);
   assert.match(kinoModuleWarnings('export default {}; kino.cookies.clear()').join(' '), /cookies/);
+});
+
+test('Kino conserva el contrato base de 1 a 37 y solo aplica mejoras conocidas', () => {
+  for (let apiVersion = 1; apiVersion <= 37; apiVersion++) {
+    assert.equal(parsePluginManifest({ ...kino, apiVersion }, MANIFEST_URL).kinoVersion, apiVersion);
+  }
+  const manifest = parsePluginManifest({ ...kino, apiVersion: 9, enhancements: {
+    20: { consumes: { demo: {} } }, 31: { hosts: ['otro.test'] }, 38: { settings: [] },
+  } }, MANIFEST_URL);
+  assert.equal(manifest.apiVersion, 9);
+  assert.equal(manifest.kinoVersion, 20);
+  assert.deepEqual(manifest.hosts, kino.hosts);
+  assert.deepEqual(manifest.kinoProtocol?.consumes, { demo: {} });
+});
+
+test('Kino convierte opciones, valida listas e ignora valores que no declaró', () => {
+  const m = parsePluginManifest({ ...kino, apiVersion: 13, settings: [
+    { key: 'auto', type: 'toggle', default: true },
+    { key: 'mode', type: 'select', options: [{ value: 'a' }, { value: 'b' }], default: 'b' },
+    { key: 'rows', type: 'list' }, { key: 'name', type: 'text', required: true }
+  ] }, MANIFEST_URL);
+  assert.deepEqual(kinoConfig(m.settings, { other: 'x', rows: '[{"n":1}]' }), { auto: true, mode: 'b', rows: [{ n: 1 }] });
+  assert.throws(() => kinoConfig(m.settings, { name: 'x', rows: '[1]' }, true));
+  assert.throws(() => kinoConfig(m.settings, {}, true));
+  assert.deepEqual(kinoConfig(m.settings, { auto: 'false', mode: 'a', name: 'ok' }, true), { auto: false, mode: 'a', name: 'ok' });
 });

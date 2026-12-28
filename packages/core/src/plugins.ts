@@ -18,7 +18,10 @@ export class PluginError extends Error {
 export interface PluginSetting {
   key: string;
   label: string;
-  type: 'text' | 'url';
+  type: 'text' | 'url' | 'toggle' | 'select' | 'list' | 'password';
+  initial?: string;
+  required?: boolean;
+  options?: { value: string; label: string }[];
   hint: string | null;
 }
 
@@ -28,6 +31,9 @@ export interface PluginManifest {
   engine?: 'kino';
   apiVersion?: number;
   kinoCatalog?: boolean;
+  kinoVersion?: number;
+  kinoLarge?: boolean;
+  kinoProtocol?: { provides?: unknown; consumes?: unknown; adult: boolean };
   /** Las solicitudes abiertas requieren confirmación local, nunca se convierten en comodines. */
   kinoNetwork?: { fetch: boolean; stream: boolean };
   kinoWarnings?: string[];
@@ -108,7 +114,7 @@ export function resolveUrl(ref: string, base: string): string | null {
 // ---------------------------------------------------------------- manifiesto
 
 // Versiones con el contrato básico de catálogo, sin permisos adicionales implícitos.
-const KINO_CATALOG_APIS = [6, 8, 9, 13, 20, 31, 35, 37];
+const KINO_CATALOG_APIS = Array.from({ length: 37 }, (_, i) => i + 1);
 const ID_RE = /^[a-z0-9][a-z0-9._-]{1,63}$/;
 const HOST_RE = /^(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
 const KEY_RE = /^[a-zA-Z][a-zA-Z0-9_]{0,31}$/;
@@ -117,6 +123,53 @@ function str(v: unknown, max: number): string | null {
   if (typeof v !== 'string') return null;
   const t = v.replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
   return t ? t.slice(0, max) : null;
+}
+
+function kinoFields(raw: unknown): PluginSetting[] {
+  const result: PluginSetting[] = [];
+  if (!Array.isArray(raw)) return result;
+  for (const f of raw) {
+    if (!f || typeof f.key !== 'string' || !KEY_RE.test(f.key) || f.key in Object.prototype ||
+        !['text', 'url', 'select', 'toggle', 'list', 'password'].includes(f.type) || result.some(r => r.key === f.key)) continue;
+    const field: PluginSetting = { key: f.key, type: f.type, label: str(f.label, 80) ?? f.key, hint: str(f.hint, 160), required: f.required === true };
+    if (f.type === 'toggle') field.initial = String(f.default === true);
+    if (f.type === 'text' && typeof f.default === 'string') field.initial = f.default.slice(0, 500);
+    if (f.type === 'select') {
+      const options: { value: string; label: string }[] = [];
+      if (Array.isArray(f.options)) for (const o of f.options.slice(0, 60)) {
+        if (typeof o?.value === 'string') options.push({ value: o.value, label: str(o.label, 80) ?? o.value });
+      }
+      if (!options.length) continue;
+      field.options = options;
+      field.initial = options.find(o => o.value === f.default)?.value ?? options[0]!.value;
+    }
+    result.push(field);
+    if (result.length === 12) break;
+  }
+  return result;
+}
+
+export function kinoConfig(fields: PluginSetting[], values: Record<string, string>, validate = false): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const f of fields) {
+    if (f.key in Object.prototype) continue;
+    const v = values[f.key] ?? f.initial ?? '';
+    const invalid = () => new PluginError('Revisa el ajuste «' + f.label + '».');
+    if (f.type === 'toggle') out[f.key] = v === 'true';
+    else if (f.type === 'select') out[f.key] = f.options?.find(o => o.value === v)?.value ?? f.initial;
+    else if (f.type === 'list' && v) {
+      try {
+        const rows: unknown = JSON.parse(v);
+        if (!Array.isArray(rows) || rows.length > 50 || rows.some(r => !r || typeof r !== 'object' || Array.isArray(r))) throw invalid();
+        if (rows.length) out[f.key] = rows;
+      } catch { if (validate) throw invalid(); }
+    } else if (v) {
+      if (validate && f.type === 'url' && !parseHttpUrl(v)) throw invalid();
+      out[f.key] = v;
+    }
+    if (validate && f.required && out[f.key] === undefined) throw invalid();
+  }
+  return out;
 }
 
 /** Revisa un manifiesto ya leído como JSON. Lanza PluginError con un texto en español si algo falta. */
@@ -131,13 +184,15 @@ export function parsePluginManifest(raw: unknown, manifestUrl: string): PluginMa
       : m.apiVersion === 35 && m.streamHosts === 'any' && m.fetchHosts === 'any' && m.id === 'kino-podcast' ? 'podcast'
       : undefined;
     if (typeof m.apiVersion !== 'number' || (!access && !KINO_CATALOG_APIS.includes(m.apiVersion))) {
-      throw new PluginError(`Versión de API de Kino no admitida. Catálogos: ${KINO_CATALOG_APIS.join(', ')}. La 7 requiere Tu servidor.`);
+      throw new PluginError(`Versión de API de Kino no admitida. Catálogos: ${KINO_CATALOG_APIS.join(', ')}.`);
     }
     const api = 'Kino API ' + m.apiVersion + ' · ';
+    if (m.id === 'own-server' && access !== 'server') throw new PluginError(api + 'Tu servidor requiere un origen elegido por el usuario.');
     if (m.secrets !== undefined) throw new PluginError(api + 'El módulo declara secretos sellados. T-Max no puede abrirlos.');
     if (!Array.isArray(m.capabilities)) throw new PluginError(api + 'Falta la lista de funciones del plugin.');
     if (m.capabilities.includes('drm')) throw new PluginError(api + 'El módulo declara DRM. T-Max no admite esa protección en plugins.');
-    if (!m.capabilities.includes('resolve')) throw new PluginError(api + 'Falta la función de reproducción (resolve).');
+    const provider = m.apiVersion >= 20 && !!m.provides && typeof m.provides === 'object' && Object.keys(m.provides).length > 0;
+    if (!provider && !m.capabilities.includes('resolve')) throw new PluginError(api + 'Falta la función de reproducción (resolve).');
     if (!Array.isArray(m.hosts) || m.hosts.some(h => typeof h !== 'string')) throw new PluginError(api + 'Lista de dominios inválida.');
     const flexible = [6, 9, 13, 20, 31].includes(m.apiVersion);
     const askFetch = flexible && m.fetchHosts === 'any';
@@ -147,7 +202,7 @@ export function parsePluginManifest(raw: unknown, manifestUrl: string): PluginMa
     if (m.liveStreamHosts !== undefined && !(askStream && m.liveStreamHosts === 'any')) {
       throw new PluginError(api + 'Permiso de canales no admitido (liveStreamHosts).');
     }
-    if (!m.hosts.length && !askFetch && access !== 'server') throw new PluginError(api + 'No hay sitios declarados para el catálogo.');
+    if (!m.hosts.length && !provider && !askFetch && access !== 'server') throw new PluginError(api + 'No hay sitios declarados para el catálogo.');
     const hosts = [...new Set((m.hosts as string[]).map(h => h.trim().toLowerCase()))];
     const limit = flexible ? 128 : 20;
     if (hosts.length > limit) throw new PluginError(api + 'Declara ' + hosts.length + ' dominios. El límite es ' + limit + '.');
@@ -171,6 +226,35 @@ export function parsePluginManifest(raw: unknown, manifestUrl: string): PluginMa
         native.hosts.some(h => !HOST_RE.test(h) || !kinoAudioHost('https://' + h.replace(/^\*\./, '')))) {
       throw new PluginError(api + 'Se requieren HTTPS y dominios válidos. No se admiten IP ni nombres locales.');
     }
+    let fields = kinoFields(m.settings);
+    let effective = m.apiVersion;
+    let provides = m.apiVersion >= 20 ? m.provides : undefined;
+    let consumes = m.apiVersion >= 20 ? m.consumes : undefined;
+    // Solo se aplican bloques completos que el adaptador sabe representar.
+    if (m.enhancements && typeof m.enhancements === 'object') {
+      for (const [key, block] of Object.entries(m.enhancements)) {
+        const level = Number(key);
+        if (!Number.isInteger(level) || level <= m.apiVersion || level > 37 || !block || typeof block !== 'object') continue;
+        const extra = block as Record<string, unknown>;
+        const keys = Object.keys(extra);
+        if (!keys.length || keys.some(k => k !== 'settings' && !(level >= 20 && ['provides', 'consumes'].includes(k)))) {
+          warnings.push('Mejora opcional de API ' + key + ' sin aplicar.');
+          continue;
+        }
+        if (extra.settings !== undefined) {
+          const next = kinoFields(extra.settings);
+          if (!Array.isArray(extra.settings) || next.length !== extra.settings.length || fields.some(f => !next.some(n => n.key === f.key && n.type === f.type))) continue;
+          fields = next;
+        }
+        provides = extra.provides ?? provides;
+        consumes = extra.consumes ?? consumes;
+        effective = Math.max(level, effective);
+      }
+    }
+    native.kinoVersion = effective;
+    native.kinoLarge = m.apiVersion >= 13 && m.capabilities.includes('storageLarge');
+    if (provides || consumes) native.kinoProtocol = { provides, consumes, adult: m.adult === true };
+    if (warnings.length) native.kinoWarnings = warnings;
     if (access === 'server') {
       native.hosts = [];
       native.settings = [
@@ -178,12 +262,10 @@ export function parsePluginManifest(raw: unknown, manifestUrl: string): PluginMa
         { key: 'user', label: 'Usuario temporal', type: 'text', hint: null },
         { key: 'password', label: 'Contraseña temporal', type: 'text', hint: null },
       ];
-    } else if (native.kinoNetwork) {
-      // No convertir contraseñas ni controles especiales en texto que se guarde en respaldos.
-      const fields = Array.isArray(m.settings) ? m.settings : [];
-      native.settings = native.settings.filter(s => fields.some(f => f?.key === s.key && ['text', 'url'].includes(f.type)));
-    } else if (access) {
-      native.settings = [{ key: 'country', label: 'País (dos letras)', type: 'text', hint: 'MX' }];
+    } else {
+      native.settings = fields;
+      const country = fields.find(f => f.key === 'country');
+      if (access && country && country.type !== 'select') country.initial = 'MX';
     }
     return { ...native, kinoAccess: access, id: 'kino.' + native.id, engine: 'kino', apiVersion: m.apiVersion, kinoCatalog: m.capabilities.includes('catalog') };
   }
@@ -461,7 +543,7 @@ export function kinoModuleWarnings(code: string): string[] {
   const messages: string[] = [];
   if (/^\s*import\s/m.test(code)) messages.push('Importa módulos externos. Solo se admiten archivos autónomos.');
   if (/^\s*export\s+default\b/m.test(code)) messages.push('La exportación predeterminada no está implementada.');
-  const optional = ['cookies', 'identity', 'plugins', 'player', 'progress', 'notifications', 'schedule'];
+  const optional = ['cookies', 'identity', 'browser', 'player', 'progress', 'notifications', 'schedule'];
   const missing = optional.filter(name => code.includes('kino.' + name + '.'));
   if (missing.length) messages.push('Posibles funciones no disponibles: ' + missing.join(', ') + '.');
   return messages;

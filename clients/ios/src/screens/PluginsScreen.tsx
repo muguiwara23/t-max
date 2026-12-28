@@ -9,7 +9,7 @@ import { episodePlayItem, forgetPluginProgress, moviePlayItem, pluginContinue, p
 import { listPlugins, onPluginsChanged, type PluginInfo } from '../data/plugins';
 import { userVodFor, type UserVod, type VodPlayRequest } from '../data/vod';
 import { clock, humanDuration, resumeFrom } from '../data/vod-mapping';
-import { pluginBrowse, pluginDetails, pluginEpisodes, pluginErrorText, pluginHome, pluginSearch } from '../plugins/runtime';
+import { pluginBrowse, pluginDetails, pluginEpisodes, pluginErrorText, pluginHome, pluginSearchPage } from '../plugins/runtime';
 import { centerTab, tabOffset } from '../plugins/tab-scroll';
 import { colors, font, radius } from '../theme';
 import { useBack } from '../ui/back';
@@ -84,6 +84,7 @@ export default function PluginsScreen({ progressVersion, onPlay }: { progressVer
   const [view, setView] = useState<View_>({ kind: 'home' });
   const [q, setQ] = useState('');
   const [results, setResults] = useState<PluginItem[] | null>(null);
+  const [moreHits, setMoreHits] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
   const [searchErr, setSearchErr] = useState<string | null>(null);
 
@@ -111,6 +112,9 @@ export default function PluginsScreen({ progressVersion, onPlay }: { progressVer
     if (view.kind === 'detail') setView(view.from);
     else if (view.kind === 'more') setView({ kind: 'home' });
     else if (results) {
+      request.current++;
+      setSearching(false);
+      setMoreHits(null);
       setResults(null);
       setQ('');
     }
@@ -127,18 +131,22 @@ export default function PluginsScreen({ progressVersion, onPlay }: { progressVer
     setQ('');
   };
 
-  const search = async () => {
+  const search = async (cursor: string | null = null) => {
     if (!pid || !q.trim()) return;
+    if (!cursor) setMoreHits(null);
     const token = ++request.current;
     setSearching(true);
     setSearchErr(null);
     setView({ kind: 'home' });
     try {
-      const hits = await pluginSearch(pid, q);
-      if (token === request.current) setResults(hits);
+      const page = await pluginSearchPage(pid, q, cursor);
+      if (token === request.current) {
+        setMoreHits(page.next === cursor ? null : page.next);
+        setResults(previous => cursor && previous ? [...previous, ...page.items.filter(i => !previous.some(p => p.id === i.id))] : page.items);
+      }
     } catch (e) {
       if (token !== request.current) return;
-      setResults([]);
+      if (!cursor) setResults([]);
       setSearchErr(pluginErrorText(e));
     } finally {
       if (token === request.current) setSearching(false);
@@ -171,7 +179,7 @@ export default function PluginsScreen({ progressVersion, onPlay }: { progressVer
         )}
         <View style={[styles.search, phone ? { minWidth: '100%' } : plugins.length > 1 && { flex: 0.5, maxWidth: 420 }]}>
           <Icon name="search" size={18} color={colors.textSecondary} />
-          <TextInput value={q} onChangeText={setQ} onSubmitEditing={() => void search()} returnKeyType="search"
+          <TextInput value={q} onChangeText={v => { request.current++; setSearching(false); setMoreHits(null); setSearchErr(null); setResults(null); setQ(v); }} onSubmitEditing={() => void search()} returnKeyType="search"
             placeholder={`Buscar en ${plugin.manifest.name}`} placeholderTextColor={colors.textTertiary}
             autoCapitalize="none" autoCorrect={false} style={styles.searchInput} />
           {searching ? <ActivityIndicator color={colors.accent} /> : null}
@@ -187,6 +195,7 @@ export default function PluginsScreen({ progressVersion, onPlay }: { progressVer
           {searchErr ? <T color={colors.danger}>{searchErr}</T> : null}
           {!searchErr && results.length === 0 && !searching ? <T color={colors.textSecondary}>Sin resultados para “{q.trim()}”.</T> : null}
           <Grid items={results} onOpen={open} />
+          {moreHits && !searching && <Button label="Ver más resultados" onPress={() => void search(moreHits)} />}
         </View>
       ) : (
         <PluginHome key={pid} pid={plugin.id} progressVersion={progressVersion} onOpen={open} onMore={(row) => setView({ kind: 'more', row })} onPlay={onPlay} />

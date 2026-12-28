@@ -1,7 +1,7 @@
 // Plugins instalados: se guardan en la base de datos (manifiesto + código), así abren aunque no haya internet.
 // Se instalan desde la dirección de su manifiesto (Ajustes → Plugins). En T-MaxPro vienen puestos desde el
 // secreto TMAX_PRO_PLUGINS y no se pueden quitar. Una vez al día se busca si hay versión nueva.
-import { kinoModuleWarnings, kinoServerMatches, parsePluginManifest, isNewerVersion, PluginError, type PluginManifest } from '@tmax/core';
+import { kinoConfig, kinoModuleWarnings, kinoServerMatches, parsePluginManifest, isNewerVersion, PluginError, type PluginManifest } from '@tmax/core';
 
 import { PRO_PLUGINS } from '../edition-flag';
 import { fetchHttp } from '../platform/http';
@@ -44,6 +44,9 @@ function fromDb(r: PluginDb): PluginInfo | null {
       settings = JSON.parse(r.settings ?? '{}') as Record<string, string>;
     } catch {
       settings = {};
+    }
+    if (manifest.engine === 'kino') {
+      for (const field of manifest.settings) if (field.type === 'password') delete settings[field.key];
     }
     return { id: r.id, manifest, enabled: !!r.enabled, sort: r.sort, settings, pro: !!r.pro, installed: r.installed, updated: r.updated };
   } catch {
@@ -113,7 +116,7 @@ export async function previewPlugin(manifestUrl: string): Promise<PluginManifest
 export async function installPlugin(manifestUrl: string, opts: { pro?: boolean; manifest?: PluginManifest } = {}): Promise<PluginInfo> {
   const manifest = { ...(opts.manifest ?? (await previewPlugin(manifestUrl))) };
   const code = await download(manifest.entryUrl, MAX_CODE, 'el código del plugin');
-  if (manifest.kinoNetwork) {
+  if (manifest.engine === 'kino') {
     manifest.kinoWarnings = [...(manifest.kinoWarnings ?? []), ...kinoModuleWarnings(code)];
   }
   const db = await getDb();
@@ -154,6 +157,13 @@ export async function setPluginEnabled(id: string, on: boolean): Promise<void> {
 
 // Solo en memoria, fuera de PluginInfo, SQLite y los respaldos.
 const sessions = new Map<string, { server: string; user: string; password: string }>();
+const privateOptions = new Map<string, Record<string, string>>();
+export function pluginOptions(info: PluginInfo) {
+  return info.manifest.engine === 'kino'
+    ? kinoConfig(info.manifest.settings, { ...info.settings, ...privateOptions.get(info.id) })
+    : info.settings;
+}
+
 export function pluginSession(id: string) { return sessions.get(id); }
 
 export async function setPluginSettings(id: string, values: Record<string, string>): Promise<void> {
@@ -171,10 +181,23 @@ export async function setPluginSettings(id: string, values: Record<string, strin
     return;
   }
   const clean: Record<string, string> = {};
-  for (const [k, v] of Object.entries(values)) if (typeof v === 'string') clean[k] = v.slice(0, 2000);
+  const hidden: Record<string, string> = { ...privateOptions.get(id) };
+  if (info.manifest.engine === 'kino') {
+    for (const f of info.manifest.settings) {
+      const value = values[f.key];
+      if (typeof value !== 'string') continue;
+      if (value.length > (f.type === 'list' ? 32768 : 2000)) throw new PluginError('Ajuste demasiado largo.');
+      if (f.type === 'password') hidden[f.key] = value;
+      else clean[f.key] = value;
+    }
+    kinoConfig(info.manifest.settings, { ...clean, ...hidden }, true);
+  } else {
+    for (const [k, v] of Object.entries(values)) if (typeof v === 'string') clean[k] = v.slice(0, 2000);
+  }
   await db.runAsync('UPDATE plugins SET settings = ? WHERE id = ?', [JSON.stringify(clean), id]);
   // El plugin vuelve a arrancar con los ajustes nuevos.
   pluginCodeChanged(id);
+  if (Object.keys(hidden).length) privateOptions.set(id, hidden);
   changed();
 }
 
@@ -197,16 +220,30 @@ export async function getPluginStore(id: string): Promise<Record<string, string>
   return Object.fromEntries(rows.map((r) => [r.key, r.value]));
 }
 
-export async function setPluginStore(id: string, key: string, value: string | null): Promise<void> {
+const writes = new Map<string, Promise<void>>();
+export function setPluginStore(id: string, key: string, value: string | null, manifest?: PluginManifest): Promise<void> {
+  const pending = writes.get(id) ?? Promise.resolve();
+  const task = pending.catch(() => {}).then(() => writeStore(id, key, value, manifest));
+  writes.set(id, task);
+  return task.finally(() => { if (writes.get(id) === task) writes.delete(id); });
+}
+
+async function writeStore(id: string, key: string, value: string | null, manifest?: PluginManifest): Promise<void> {
   const db = await getDb();
   if (value == null) {
     await db.runAsync('DELETE FROM plugin_store WHERE plugin_id = ? AND key = ?', [id, key]);
     return;
   }
-  if (key.length > 200 || value.length > MAX_STORE_VALUE) return;
+  if (key.length > (manifest?.engine === 'kino' ? 256 : 200) || key in Object.prototype) return;
+  if (manifest?.engine === 'kino') {
+    const limit = manifest.kinoLarge ? 16 * 1024 * 1024 : 256 * 1024;
+    const used = await db.getFirstAsync<{ n: number }>(
+      'SELECT COALESCE(SUM(length(CAST(value AS BLOB))), 0) AS n FROM plugin_store WHERE plugin_id = ? AND key <> ?', [id, key]);
+    if (value.length > 2097152 || (used?.n ?? 0) + encodeURIComponent(value).replace(/%../g, '.').length > limit) return;
+  } else if (value.length > MAX_STORE_VALUE) return;
   const n = (await db.getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM plugin_store WHERE plugin_id = ?', [id]))?.n ?? 0;
   const exists = await db.getFirstAsync('SELECT 1 FROM plugin_store WHERE plugin_id = ? AND key = ?', [id, key]);
-  if (!exists && n >= MAX_STORE_KEYS) return;
+  if (!exists && n >= (manifest?.kinoLarge ? 1000 : MAX_STORE_KEYS)) return;
   await db.runAsync('INSERT OR REPLACE INTO plugin_store (plugin_id, key, value) VALUES (?, ?, ?)', [id, key, value]);
 }
 
@@ -224,6 +261,7 @@ export function onPluginCodeChanged(l: (id: string) => void): () => void {
 }
 function pluginCodeChanged(id: string): void {
   sessions.delete(id);
+  privateOptions.delete(id);
   for (const l of codeListeners) l(id);
 }
 
