@@ -3,6 +3,7 @@
 mod db;
 mod epg;
 mod files;
+mod session;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -12,6 +13,11 @@ pub fn run() {
         .plugin(tauri_plugin_libmpv::init())
         .manage(db::Dbs::default())
         .manage(epg::Epgs::default())
+        .manage(session::Session::default())
+        .setup(|app| {
+            session::start(app.handle());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             db::db_open,
             db::db_exec,
@@ -29,7 +35,15 @@ pub fn run() {
             files::fs_copy,
             files::copy_to_videos,
             files::open_external,
+            session::session_step,
+            session::session_crash,
+            session::session_test_video,
         ])
-        .run(tauri::generate_context!())
-        .expect("no se pudo abrir T-Max PC");
+        .build(tauri::generate_context!())
+        .expect("no se pudo abrir T-Max PC")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                session::end(app);
+            }
+        });
 }

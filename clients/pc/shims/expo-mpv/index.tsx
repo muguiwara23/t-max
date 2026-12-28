@@ -111,6 +111,11 @@ let ready: Promise<boolean> | null = null;
 let mpvOk = false;
 const st = { pause: false, cache: false, coreIdle: true, idle: true, loaded: false, time: 0, duration: 0, cacheDur: 0, lastState: 'idle' as PlaybackState };
 let lastUa = '';
+let mpvLogPath = '';
+/** Activa el registro detallado de mpv (lo pide bootstrap.ts si la sesión anterior se cerró de golpe). */
+export function setMpvLog(path: string): void {
+  mpvLogPath = path;
+}
 let lastProgress = 0;
 
 const current = () => owners[owners.length - 1];
@@ -133,6 +138,7 @@ function ensureMpv(): Promise<boolean> {
   if (ready) return ready;
   ready = (async () => {
     try {
+      step('mpv: arrancando');
       await init({
         initialOptions: {
           vo: 'gpu-next',
@@ -145,6 +151,8 @@ function ensureMpv(): Promise<boolean> {
           'input-vo-keyboard': 'no',
           osc: 'no',
           cache: 'yes',
+          // Registro detallado de mpv: solo en la sesión que sigue a un cierre inesperado.
+          ...(mpvLogPath ? { 'log-file': mpvLogPath } : {}),
           'demuxer-max-bytes': '64MiB',
           ...Object.fromEntries(pcMpvExtra()),
         },
@@ -195,6 +203,7 @@ function ensureMpv(): Promise<boolean> {
           emitState();
         } else if (e.event === 'file-loaded' || e.event === 'playback-restart') {
           st.loaded = true;
+          step('video abierto');
           if (e.event === 'file-loaded') o?.props().onLoad?.({ nativeEvent: { duration: st.duration, width: 0, height: 0 } });
           emitState();
         } else if (e.event === 'end-file') {
@@ -205,6 +214,7 @@ function ensureMpv(): Promise<boolean> {
         }
       });
       mpvOk = true;
+      step('mpv: listo');
       return true;
     } catch (err) {
       console.error('mpv no disponible', err);
@@ -213,6 +223,97 @@ function ensureMpv(): Promise<boolean> {
     }
   })();
   return ready;
+}
+
+/**
+ * Pistas del video. Se piden como TEXTO (JSON) y se leen aquí.
+ *
+ * NUNCA pedir una propiedad con formato 'node': libmpv-wrapper le da a mpv un espacio de 8 bytes para un dato de
+ * 16, rompe la memoria y se cierra todo el programa sin aviso (pasaba al entrar a pantalla completa y al abrir una
+ * película, 0.3.2). Revisado en github.com/nini22P/libmpv-wrapper, src/property.rs, get_property_node.
+ */
+async function trackList(): Promise<TrackInfo[]> {
+  if (!mpvOk) return [];
+  let list: Record<string, unknown>[] = [];
+  try {
+    const raw = await getProperty('track-list', 'string');
+    const v = JSON.parse(String(raw ?? '[]')) as unknown;
+    if (Array.isArray(v)) list = v as Record<string, unknown>[];
+  } catch {
+    return [];
+  }
+  return list.map((t) => ({
+    id: Number(t.id),
+    type: String(t.type),
+    title: String(t.title ?? ''),
+    lang: String(t.lang ?? ''),
+    codec: String(t.codec ?? ''),
+    selected: !!t.selected,
+    isDefault: !!t.default,
+    isExternal: !!t.external,
+    channelCount: t['demux-channel-count'] as number | undefined,
+    sampleRate: t['demux-samplerate'] as number | undefined,
+    width: t['demux-w'] as number | undefined,
+    height: t['demux-h'] as number | undefined,
+    fps: t['demux-fps'] as number | undefined,
+  }));
+}
+
+async function mediaInfo(): Promise<MediaInfo> {
+  const gp = getProperty as (n: string, t: string) => Promise<unknown>;
+  const s = async (n: string) => String((await gp(n, 'string').catch(() => '')) ?? '');
+  const d = async (n: string) => Number((await gp(n, 'double').catch(() => 0)) ?? 0);
+  const i = async (n: string) => Number((await gp(n, 'int64').catch(() => 0)) ?? 0);
+  const gamma = await s('video-params/gamma');
+  return {
+    hwdec: await s('hwdec'),
+    hwdecCurrent: await s('hwdec-current'),
+    videoCodec: await s('video-format'),
+    audioCodec: await s('audio-codec-name'),
+    width: await i('width'),
+    height: await i('height'),
+    fps: await d('container-fps'),
+    videoBitrate: await d('video-bitrate'),
+    audioBitrate: await d('audio-bitrate'),
+    pixelFormat: await s('video-params/pixelformat'),
+    colorspace: await s('video-params/colormatrix'),
+    isHdr: gamma === 'pq' || gamma === 'hlg',
+    hdrFormat: gamma === 'pq' ? 'HDR10' : gamma === 'hlg' ? 'HLG' : '',
+  };
+}
+
+/** Paso importante, escrito al disco en el momento (ver src-tauri/src/session.rs). Sin direcciones ni nombres. */
+let lastStep = '';
+function step(text: string) {
+  if (text === lastStep) return;
+  lastStep = text;
+  void invoke('session_step', { text: `${new Date().toLocaleTimeString('es-MX', { hour12: false })} ${text}` }).catch(() => {});
+}
+
+/** Prueba automática (scripts/smoke.py): reproduce, cambia de tamaño y lee pistas. Lanza un error si algo falla. */
+export async function selfTest(url: string, setFullscreen: (on: boolean) => Promise<void>): Promise<string> {
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  if (!(await ensureMpv())) throw new Error('mpv no arrancó');
+  // Las máquinas de prueba no tienen tarjeta gráfica.
+  await setProperty('gpu-sw', 'yes').catch(() => {});
+  await setVideoMarginRatio({ left: 0.6, right: 0.05, top: 0.1, bottom: 0.5 });
+  await command('loadfile', [url, 'replace']);
+  for (let i = 0; i < 100 && !(st.loaded && st.time > 0); i++) await wait(200);
+  if (!st.loaded || st.time <= 0) throw new Error(`el video no avanzó (cargado: ${st.loaded}, tiempo: ${st.time})`);
+  for (let i = 0; i < 3; i++) {
+    await setVideoMarginRatio({ left: 0, right: 0, top: 0, bottom: 0 });
+    await setFullscreen(true);
+    for (let k = 0; k < 5; k++) if ((await trackList()).length === 0) throw new Error('sin pistas');
+    await mediaInfo();
+    await wait(1000);
+    await setFullscreen(false);
+    await setVideoMarginRatio({ left: 0.6, right: 0.05, top: 0.1, bottom: 0.5 });
+    await wait(700);
+  }
+  const m = await mediaInfo();
+  const at = st.time;
+  await command('stop', []);
+  return `video ${m.width}x${m.height} ${m.videoCodec}, ${at.toFixed(1)} s reproducidos`;
 }
 
 // ---------------- hueco en la página y lugar del video ----------------
@@ -237,6 +338,7 @@ function place() {
   const w = Math.min(W - x, r.width);
   const h = Math.min(H - y, r.height);
   const clip = `path(evenodd, "M0 0 H${W} V${H} H0 Z M${x} ${y} h${w} v${h} h${-w} Z")`;
+  if (clip !== lastClip) step(w >= W - 2 && h >= H - 2 ? 'video a pantalla completa' : `video en cuadro ${Math.round(w)}x${Math.round(h)}`);
   if (main && clip !== lastClip) {
     main.style.clipPath = clip;
     lastClip = clip;
@@ -278,6 +380,7 @@ async function load(o: Owner) {
     p.onError?.({ nativeEvent: { error: 'No se encontró mpv en esta computadora. En Ajustes → Computadora puedes usar VLC.' } });
     return;
   }
+  step('abriendo video');
   const opts: string[] = [];
   if (p.startPosition && p.startPosition > 0) opts.push(`start=${p.startPosition}`);
   st.loaded = false;
@@ -384,52 +487,13 @@ export const ExpoMpvView = forwardRef<ExpoMpvViewRef, ExpoMpvViewProps>(function
       if (mpvOk) await setProperty(name, value).catch(() => {});
     },
     getPlaybackInfo: async () => ({ position: st.time, duration: st.duration, isPlaying: st.lastState === 'playing', speed: 1, volume: 100, muted: !!props.muted }),
-    getTrackList: async () => {
-      if (!mpvOk) return [];
-      const list = ((await (getProperty as (n: string, t: string) => Promise<unknown>)('track-list', 'node').catch(() => null)) ?? []) as Record<string, unknown>[];
-      return list.map((t) => ({
-        id: Number(t.id),
-        type: String(t.type),
-        title: String(t.title ?? ''),
-        lang: String(t.lang ?? ''),
-        codec: String(t.codec ?? ''),
-        selected: !!t.selected,
-        isDefault: !!t.default,
-        isExternal: !!t.external,
-        channelCount: t['demux-channel-count'] as number | undefined,
-        sampleRate: t['demux-samplerate'] as number | undefined,
-        width: t['demux-w'] as number | undefined,
-        height: t['demux-h'] as number | undefined,
-        fps: t['demux-fps'] as number | undefined,
-      }));
-    },
+    getTrackList: trackList,
     getCurrentTrackIds: async () => {
       const gp = getProperty as (n: string, t: string) => Promise<unknown>;
       const g = async (n: string) => Number((await gp(n, 'int64').catch(() => -1)) ?? -1);
       return mpvOk ? { vid: await g('vid'), aid: await g('aid'), sid: await g('sid') } : { vid: -1, aid: -1, sid: -1 };
     },
-    getMediaInfo: async () => {
-      const gp = getProperty as (n: string, t: string) => Promise<unknown>;
-      const s = async (n: string) => String((await gp(n, 'string').catch(() => '')) ?? '');
-      const d = async (n: string) => Number((await gp(n, 'double').catch(() => 0)) ?? 0);
-      const i = async (n: string) => Number((await gp(n, 'int64').catch(() => 0)) ?? 0);
-      const gamma = await s('video-params/gamma');
-      return {
-        hwdec: await s('hwdec'),
-        hwdecCurrent: await s('hwdec-current'),
-        videoCodec: await s('video-format'),
-        audioCodec: await s('audio-codec-name'),
-        width: await i('width'),
-        height: await i('height'),
-        fps: await d('container-fps'),
-        videoBitrate: await d('video-bitrate'),
-        audioBitrate: await d('audio-bitrate'),
-        pixelFormat: await s('video-params/pixelformat'),
-        colorspace: await s('video-params/colormatrix'),
-        isHdr: gamma === 'pq' || gamma === 'hlg',
-        hdrFormat: gamma === 'pq' ? 'HDR10' : gamma === 'hlg' ? 'HLG' : '',
-      };
-    },
+    getMediaInfo: mediaInfo,
   }));
 
   return <View ref={el} style={[{ backgroundColor: 'transparent' }, props.style]} pointerEvents="none" />;

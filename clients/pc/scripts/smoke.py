@@ -1,6 +1,7 @@
 # Prueba de arranque: abre T-Max PC ya compilada y revisa que de verdad funcione, no solo que compile.
 #  - la base de datos se crea completa (la página pudo hablar con Rust);
 #  - la memoria no se dispara;
+#  - reproduce un video inventado, entra y sale de pantalla completa y lee sus pistas (lo hace `selfTest` en la app);
 #  - deja una captura de pantalla (captura-arranque.png).
 # Uso: python scripts/smoke.py <ruta del programa>
 import os, sqlite3, subprocess, sys, time
@@ -12,6 +13,18 @@ MIN_DB = 10          # migraciones que debe tener la base
 MAX_MB = 1500        # sin listas usa unos 300 MB
 base = Path(os.environ['APPDATA']) if WIN else Path.home() / '.local/share'
 db = base / ID / 'tmax.db'
+cache = (Path(os.environ['LOCALAPPDATA']) if WIN else Path.home() / '.cache') / ID
+result = cache / 'prueba.txt'
+video = Path.cwd() / 'prueba.y4m'
+
+
+def make_video():
+    # 160x90 a 30 cuadros, 60 s, sin comprimir (no hace falta ffmpeg): un gris que va cambiando.
+    size = 160 * 90
+    with open(video, 'wb') as f:
+        f.write(b'YUV4MPEG2 W160 H90 F30:1 Ip A1:1 C420jpeg\n')
+        for i in range(1800):
+            f.write(b'FRAME\n' + bytes([i % 256]) * size + b'\x80' * (size // 2))
 
 
 def out(cmd):
@@ -50,9 +63,10 @@ def screenshot():
         subprocess.run(['import', '-window', 'root', 'captura-arranque.png'])
 
 
-p = subprocess.Popen([sys.argv[1]])
-problem, v, peak = None, -1, 0.0
-ready_at = None
+make_video()
+result.unlink(missing_ok=True)
+p = subprocess.Popen([sys.argv[1]], env={**os.environ, 'TMAX_PRUEBA_VIDEO': str(video)})
+problem, v, peak, played = None, -1, 0.0, ''
 start = time.time()
 while time.time() - start < 120:
     time.sleep(3)
@@ -66,19 +80,26 @@ while time.time() - start < 120:
     if m > MAX_MB:
         problem = f'la memoria se disparó ({m:.0f} MB)'
         break
-    if v >= MIN_DB:
-        ready_at = ready_at or time.time()
-        if time.time() - ready_at > 15:  # se deja un rato abierta para ver si aguanta
-            break
+    if result.exists():
+        played = result.read_text(encoding='utf-8')
+        if v < MIN_DB:
+            problem = f'la base quedó incompleta (v{v})'
+        elif not played.startswith('OK'):
+            problem = f'el video falló: {played}'
+        break
 else:
-    problem = f'la app no terminó de arrancar (base v{v})'
+    problem = f'no terminó la prueba (base v{v}); si la base está completa, se trabó el video'
+steps = cache / 'pasos.log'
+if steps.exists():
+    print('--- pasos'); print(steps.read_text(encoding='utf-8', errors='replace')[-1500:])
 try:
     screenshot()
 except Exception as e:  # la captura es solo ayuda
     print('sin captura:', e)
 if p.poll() is None:
     p.kill()
+video.unlink(missing_ok=True)
 if problem:
     print(f'::error::T-Max PC no abre bien: {problem}')
     sys.exit(1)
-print(f'T-Max PC abre bien · memoria máxima {peak:.0f} MB')
+print(f'T-Max PC abre y reproduce bien · memoria máxima {peak:.0f} MB · {played}')

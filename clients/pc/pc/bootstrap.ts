@@ -10,14 +10,15 @@ import { Alert, type AlertButton } from 'react-native';
 import { setProperty } from 'tauri-plugin-libmpv-api';
 
 import { buildBackup } from '@shared/data/backup';
+import { logEvent } from '@shared/data/diag';
 import { setPcBridge } from '@shared/platform/pc';
-import { pcMpvExtra } from '../shims/expo-mpv';
 import { setAppDirs } from '../shims/expo-file-system';
 import { exportTv, importBackup } from '../src/model';
+import { pcMpvExtra, selfTest, setMpvLog } from '../shims/expo-mpv';
 import { installPcEpgReader } from './epgReader';
 import { goesThroughRust } from './net';
 
-export const PC_VERSION = '0.3.2';
+export const PC_VERSION = '0.3.3';
 
 const nativeFetch = globalThis.fetch.bind(globalThis);
 (globalThis as { __tmaxNativeFetch?: typeof fetch }).__tmaxNativeFetch = nativeFetch;
@@ -64,10 +65,36 @@ async function applyMpvSettings(): Promise<void> {
 // La guía se lee por pedazos desde un archivo (nunca entera en la memoria).
 installPcEpgReader();
 
+/** Si la vez pasada el programa se cerró de golpe, sus últimos pasos salen en Ajustes → Diagnóstico. */
+async function reportCrash(cache: string): Promise<void> {
+  const c = await invoke<{ steps: string[]; mpv: string[] } | null>('session_crash');
+  if (!c) return;
+  for (const l of c.mpv) logEvent({ kind: 'info', msg: `mpv: ${l}` });
+  for (const l of c.steps) logEvent({ kind: 'info', msg: `· ${l}` });
+  logEvent({ kind: 'error', msg: `La vez pasada T-Max no se cerró normalmente. Último paso: ${c.steps[c.steps.length - 1] ?? 'ninguno'}` });
+  // Solo en esta sesión, mpv lleva un registro detallado por si vuelve a pasar.
+  setMpvLog(`${cache}/mpv.log`);
+}
+
+/** Prueba automática de GitHub (scripts/smoke.py): reproduce un video y deja el resultado en prueba.txt. */
+async function runSelfTest(cache: string, setFullscreen: (on: boolean) => Promise<void>): Promise<void> {
+  const url = await invoke<string | null>('session_test_video');
+  if (!url) return;
+  let text: string;
+  try {
+    text = `OK ${await selfTest(url, setFullscreen)}`;
+  } catch (e) {
+    text = `ERROR ${e instanceof Error ? e.message : String(e)}`;
+  }
+  await invoke('fs_write_text', { path: `${cache}/prueba.txt`, text });
+}
+
 export const ready: Promise<void> = (async () => {
+  let cache = '';
   try {
     const d = await invoke<{ data: string; cache: string; videos: string }>('app_dirs');
     setAppDirs(d.data, d.cache);
+    cache = d.cache;
   } catch (e) {
     console.error('Sin carpetas de la app', e);
   }
@@ -98,4 +125,8 @@ export const ready: Promise<void> = (async () => {
       return path;
     },
   });
+  if (cache) {
+    await reportCrash(cache).catch(() => {});
+    setTimeout(() => void runSelfTest(cache, (on) => win.setFullscreen(on)), 4000);
+  }
 })();

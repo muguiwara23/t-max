@@ -74,8 +74,8 @@ jobs:
       - name: Compilar
         id: compilar
         run: npx tauri build ${{ matrix.args }}
-      # Abrirla en un Windows de verdad: que arranque, cree su base y no se dispare la memoria.
-      - name: Probar que abre (Windows)
+      # En un Windows de verdad: que arranque, reproduzca un video y aguante la pantalla completa.
+      - name: Probar que abre y reproduce (Windows)
         if: ${{ matrix.name == 'Windows' }}
         run: python scripts/smoke.py src-tauri/target/release/tmax-pc.exe
       - name: Captura de la prueba

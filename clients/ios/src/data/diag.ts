@@ -16,15 +16,19 @@ const MAX = 200;
 let buf: DiagEvent[] | null = null;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
-async function load(): Promise<DiagEvent[]> {
-  if (!buf) {
+let loading: Promise<DiagEvent[]> | null = null;
+
+function load(): Promise<DiagEvent[]> {
+  // Una sola lectura: si llegan varios avisos juntos al abrir, todos usan la misma lista (antes se perdían).
+  loading ??= (async () => {
     try {
-      buf = JSON.parse((await getSetting('diagLog')) ?? '[]') as DiagEvent[];
+      buf ??= JSON.parse((await getSetting('diagLog')) ?? '[]') as DiagEvent[];
     } catch {
-      buf = [];
+      buf ??= [];
     }
-  }
-  return buf;
+    return buf;
+  })();
+  return loading.then((b) => buf ?? b);
 }
 
 export function logEvent(e: Omit<DiagEvent, 'at'>): void {

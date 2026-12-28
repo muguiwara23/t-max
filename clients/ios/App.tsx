@@ -262,7 +262,7 @@ export default function App() {
                 <PluginsScreen progressVersion={progressVersion} onPlay={setVodPlayer} />
               </View>
             )}
-            {section === 'settings' && <SettingsScreen key={profileId} onDataChanged={bump} startWithAdd={firstRun} onPickProfile={() => openPicker('settings')} />}
+            {section === 'settings' && <SettingsScreen key={profileId} onDataChanged={() => { setFirstRun(false); bump(); }} startWithAdd={firstRun} onPickProfile={() => openPicker('settings')} />}
             {section === 'my' && <MyProgramsScreen dataVersion={dataVersion + dvrVersion} onWatch={(c) => setPlayer({ list: [c], index: 0 })} />}
             {section === 'dvr' && <DvrScreen dataVersion={dataVersion + dvrVersion} onPlay={setVodPlayer} />}
           </View>

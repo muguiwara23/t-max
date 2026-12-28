@@ -408,7 +408,7 @@ export default function SettingsScreen({ onDataChanged, startWithAdd, onPickProf
                 {Platform.OS === 'ios' ? `${(Platform.constants as { interfaceIdiom?: string }).interfaceIdiom === 'pad' ? 'iPad' : 'iPhone'} · iOS ${Platform.Version}` : Platform.OS} · T-Max {APP_VERSION}
               </T>
               <View style={{ flexDirection: 'row', gap: 10 }}>
-                <Button icon="expand" label="Compartir registro" onPress={() => Share.share({ message: `T-Max ${APP_VERSION} · iOS ${Platform.Version}\n\n${logAsText(log)}` }).catch(() => {})} />
+                <Button icon="expand" label={IS_PC ? 'Guardar registro' : 'Compartir registro'} onPress={() => IS_PC ? void pc()?.saveText('T-Max-registro.txt', `T-Max PC ${pc()?.version}\n\n${logAsText(log)}`).catch(() => {}) : void Share.share({ message: `T-Max ${APP_VERSION} · iOS ${Platform.Version}\n\n${logAsText(log)}` }).catch(() => {})} />
                 <Button icon="refresh" label="Actualizar" onPress={() => readLog().then(setLog)} />
                 <Button icon="trash" variant="danger" label="Borrar" onPress={() => clearLog().then(() => setLog([]))} />
               </View>

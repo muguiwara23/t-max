@@ -23,6 +23,12 @@ que se haga para el iPad le llega también a la PC.
 - **Ojo en Windows (`pc/net.ts`):** ahí la página habla con Rust por `http://ipc.localhost`. Esas direcciones nunca se
   desvían; de 0.2.0 a 0.3.1 sí, se llamaban a sí mismas sin fin y la app no abría ("Out of Memory"). Arreglado en 0.3.2.
   El Action abre la app en un Windows real antes de terminar (`scripts/smoke.py`).
+- **Nunca leer propiedades de mpv con formato `node`:** `libmpv-wrapper` rompe la memoria y se cierra el programa
+  (pasaba al entrar a pantalla completa, hasta 0.3.2). Las pistas se leen como texto JSON (`trackList` en el shim).
+- **Cierres inesperados (0.3.3):** cada paso del video se escribe al disco (`src-tauri/src/session.rs`). Si T-Max se cierra
+  de golpe, al volver a abrir sus últimos pasos salen en Ajustes → Diagnóstico, y en esa sesión mpv lleva un registro
+  detallado (`mpv.log`, en la carpeta de caché de la app; puede traer direcciones de tu lista: no lo publiques).
+- **Prueba del Action:** reproduce un video y entra y sale de pantalla completa en un Windows real.
 - **Guía (EPG), desde 0.3.1:** Rust la baja a un archivo temporal y la app la lee por pedazos (`src-tauri/src/epg.rs`,
   `pc/epgReader.ts`), como en la TV. Antes se cargaba entera: con guías
   grandes gastaba mucha memoria o la guía se perdía sin aviso. También abre `.gz` y `.xz`.
