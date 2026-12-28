@@ -1,7 +1,7 @@
 // Plugins instalados: se guardan en la base de datos (manifiesto + código), así abren aunque no haya internet.
 // Se instalan desde la dirección de su manifiesto (Ajustes → Plugins). En T-MaxPro vienen puestos desde el
 // secreto TMAX_PRO_PLUGINS y no se pueden quitar. Una vez al día se busca si hay versión nueva.
-import { kinoServerMatches, parsePluginManifest, isNewerVersion, PluginError, type PluginManifest } from '@tmax/core';
+import { kinoModuleWarnings, kinoServerMatches, parsePluginManifest, isNewerVersion, PluginError, type PluginManifest } from '@tmax/core';
 
 import { PRO_PLUGINS } from '../edition-flag';
 import { fetchHttp } from '../platform/http';
@@ -111,8 +111,11 @@ export async function previewPlugin(manifestUrl: string): Promise<PluginManifest
 
 /** Instala (o actualiza) un plugin desde su manifiesto. Conserva sus ajustes y su lugar si ya estaba. */
 export async function installPlugin(manifestUrl: string, opts: { pro?: boolean; manifest?: PluginManifest } = {}): Promise<PluginInfo> {
-  const manifest = opts.manifest ?? (await previewPlugin(manifestUrl));
+  const manifest = { ...(opts.manifest ?? (await previewPlugin(manifestUrl))) };
   const code = await download(manifest.entryUrl, MAX_CODE, 'el código del plugin');
+  if (manifest.kinoNetwork) {
+    manifest.kinoWarnings = [...(manifest.kinoWarnings ?? []), ...kinoModuleWarnings(code)];
+  }
   const db = await getDb();
   const prev = await db.getFirstAsync<{ pro: number }>('SELECT pro FROM plugins WHERE id = ?', [manifest.id]);
   if (prev?.pro && !opts.pro) throw new PluginError('Ese plugin ya viene integrado en esta app.');

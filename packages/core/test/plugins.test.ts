@@ -5,6 +5,8 @@ import { test } from 'node:test';
 import {
   hostAllowed,
   kinoAudioHost,
+  kinoPermissionHost,
+  kinoModuleWarnings,
   kinoServerMatches,
   isNewerVersion,
   normalizeEpisodes,
@@ -111,13 +113,13 @@ test('Kino conserva la versión y separa los identificadores del formato nativo'
   assert.equal(native.engine, undefined);
 });
 
-test('Kino rechaza versiones desconocidas, permisos abiertos y código sin HTTPS', () => {
+test('Kino rechaza versiones desconocidas, permisos inválidos y código sin HTTPS', () => {
   for (const apiVersion of [5, 7, 10, 38, '8', null]) {
     assert.throws(() => parsePluginManifest({ ...kino, apiVersion }, MANIFEST_URL), /API de Kino/);
   }
   for (const apiVersion of [6, 8, 9, 13, 20, 31, 35, 37]) {
     for (const extra of [{ hosts: [] }, { hosts: ['localhost'] }, { capabilities: [] },
-      { fetchHosts: 'any' }, { streamHosts: 'any' }, { liveStreamHosts: 'any' }, { entry: 'http://medio.test/a.js' }]) {
+      { fetchHosts: true }, { streamHosts: '*' }, { liveStreamHosts: 'any' }, { entry: 'http://medio.test/a.js' }]) {
       assert.throws(() => parsePluginManifest({ ...kino, apiVersion, ...extra }, MANIFEST_URL));
     }
   }
@@ -167,4 +169,36 @@ test('Las versiones de catálogo no habilitan secretos ni DRM', () => {
     assert.throws(() => parsePluginManifest({ ...kino, apiVersion, secrets: {} }, MANIFEST_URL), /secretos/);
     assert.throws(() => parsePluginManifest({ ...kino, apiVersion, capabilities: ['resolve', 'drm'] }, MANIFEST_URL), /DRM/);
   }
+});
+
+test('Permisos Kino por operación, sin conceder comodines ni ampliar el formato nativo', () => {
+  for (const apiVersion of [6, 9, 13, 20, 31]) {
+    for (const fetch of [false, true]) for (const stream of [false, true]) {
+      const m = parsePluginManifest({ ...kino, apiVersion, fetchHosts: fetch ? 'any' : undefined, streamHosts: stream ? 'any' : undefined }, MANIFEST_URL);
+      const outside = 'https://otro.test/ruta';
+      assert.equal(hostAllowed(outside, m.hosts), false);
+      assert.equal(kinoPermissionHost(m, outside, 'consulta'), fetch ? 'otro.test' : null);
+      assert.equal(kinoPermissionHost(m, outside, 'reproducción'), stream ? 'otro.test' : null);
+      assert.equal(kinoPermissionHost(m, 'http://medio.test/', 'consulta'), null);
+      assert.equal(kinoPermissionHost(m, 'https://127.0.0.1/', 'reproducción'), null);
+    }
+  }
+  for (const apiVersion of [8, 35, 37]) {
+    assert.throws(() => parsePluginManifest({ ...kino, apiVersion, fetchHosts: 'any' }, MANIFEST_URL));
+    assert.throws(() => parsePluginManifest({ ...kino, apiVersion, streamHosts: 'any' }, MANIFEST_URL));
+  }
+  const hosts = Array.from({ length: 122 }, (_, i) => 'sitio' + i + '.test');
+  const m = parsePluginManifest({ ...kino, apiVersion: 6, hosts }, MANIFEST_URL);
+  assert.equal(m.hosts.length, 122);
+  assert.equal(kinoPermissionHost(m, 'https://sitio121.test/', 'consulta'), 'sitio121.test');
+  assert.throws(() => parsePluginManifest({ ...kino, tmaxPlugin: 1, hosts }, MANIFEST_URL), /20/);
+  assert.throws(() => parsePluginManifest({ ...kino, apiVersion: 6, hosts: [...hosts, 'localhost'] }, MANIFEST_URL));
+});
+
+test('Kino sin portada ni sitios fijos exige permiso de consulta y avisa de funciones ausentes', () => {
+  const m = parsePluginManifest({ ...kino, apiVersion: 20, hosts: [], fetchHosts: 'any', capabilities: ['resolve', 'search'] }, MANIFEST_URL);
+  assert.deepEqual(m.hosts, []);
+  assert.match(m.kinoWarnings?.join(' ') ?? '', /buscador/);
+  assert.equal(kinoPermissionHost(m, 'https://otro.test/', 'reproducción'), null);
+  assert.match(kinoModuleWarnings('export default {}; kino.cookies.clear()').join(' '), /cookies/);
 });

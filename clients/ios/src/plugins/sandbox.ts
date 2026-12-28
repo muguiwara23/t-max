@@ -256,6 +256,7 @@ const RUNTIME = `(function () {
       return Object.assign({}, r, { durationSec: r.durationMs > 0 ? Math.round(r.durationMs / 1000) : r.durationSec });
     };
     if (!adapter.resolve) throw new Error('El módulo Kino no exporta resolve.');
+    if (!adapter.home && adapter.search) adapter.home = function () { return []; };
     // La caja caduca por inactividad. También se puede reanudar sin visitar la portada.
     if (useCatalog && typeof exports.ensureCatalog === 'function') {
       var pending;

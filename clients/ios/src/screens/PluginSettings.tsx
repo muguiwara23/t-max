@@ -6,12 +6,56 @@ import { Alert, Image, Keyboard, StyleSheet, TextInput, View } from 'react-nativ
 
 import { IS_PRO } from '../edition';
 import { installPlugin, listPlugins, movePlugin, onPluginsChanged, previewPlugin, removePlugin, setPluginEnabled, setPluginSettings, updatePlugins, type PluginInfo } from '../data/plugins';
-import { pluginErrorText } from '../plugins/runtime';
+import { forgetPermission, onPermissionsChanged, pluginErrorText, pluginPermissions } from '../plugins/runtime';
 import { colors, font, radius } from '../theme';
 import { Button, Switch, T } from '../ui/kit';
 import Pressable from '../ui/Press';
 import Icon from '../ui/Icon';
 import { useIsPhone } from '../ui/layout';
+
+function PluginAccess({ manifest: m, installed = false }: { manifest: PluginManifest; installed?: boolean }) {
+  const [showHosts, setShowHosts] = useState(false);
+  const [decisions, setDecisions] = useState(() => installed ? pluginPermissions(m.id) : []);
+  useEffect(() => {
+    if (!installed) return;
+    const refresh = () => setDecisions(pluginPermissions(m.id));
+    refresh();
+    return onPermissionsChanged(refresh);
+  }, [installed, m.id]);
+  const net = m.kinoNetwork;
+  const temporary = net || m.kinoAccess === 'radio' || m.kinoAccess === 'podcast';
+  return (
+    <View style={{ gap: 6 }}>
+      {m.engine === 'kino' && <T kind="caption" weight="bold">Kino · API {m.apiVersion}</T>}
+      {m.kinoAccess === 'server' ? (
+        <T kind="caption">Solo el servidor HTTPS configurado. La sesión termina al cerrar la app.</T>
+      ) : (
+        <>
+          {m.hosts.length > 4 && <Button compact label={showHosts ? 'Ocultar dominios' : `Ver ${m.hosts.length} dominios declarados`}
+            style={{ alignSelf: 'flex-start' }} onPress={() => setShowHosts(!showHosts)} />}
+          {m.hosts.length > 0 && (showHosts || m.hosts.length <= 4) && (
+            <T kind="caption" color={colors.textSecondary}>{m.hosts.join(', ')}</T>
+          )}
+        </>
+      )}
+      {net && <T kind="caption" color={colors.textSecondary}>
+        Consultas {net.fetch ? 'también fuera de la lista' : 'solo en sitios declarados'} · Reproducción {net.stream ? 'también fuera de la lista' : 'solo en sitios declarados'}.
+        Solo consultas GET y enlaces directos HTTPS. Se pide permiso por dominio y tipo de uso.
+      </T>}
+      {temporary && <T kind="caption" color={colors.textSecondary}>
+        Los permisos y rechazos se borran al apagar el plugin o al cerrar su sesión.
+      </T>}
+      {m.kinoWarnings?.map((warning) => <T key={warning} kind="caption" color={colors.textSecondary}>{warning}</T>)}
+      {decisions.map((d) => (
+        <View key={d.key} style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+          <T kind="caption" style={{ flex: 1 }}>{d.host} · {d.kind} · {d.allowed ? 'Permitido' : 'Denegado'}</T>
+          <Button compact label={d.allowed ? 'Revocar' : 'Volver a preguntar'} onPress={() => forgetPermission(m.id, d.key)} />
+        </View>
+      ))}
+      {decisions.length > 0 && <T kind="caption" color={colors.textSecondary}>Los cambios aplican a la próxima solicitud. Una reproducción en curso continuará.</T>}
+    </View>
+  );
+}
 
 export default function PluginSettings() {
   const phone = useIsPhone();
@@ -32,6 +76,7 @@ export default function PluginSettings() {
     Keyboard.dismiss();
     setMsg(null);
     setPreview(null);
+    setPreview(null);
     setBusy('check');
     try {
       setPreview(await previewPlugin(url));
@@ -47,7 +92,8 @@ export default function PluginSettings() {
     setBusy('install');
     try {
       const p = await installPlugin(preview.manifestUrl, { manifest: preview });
-      setMsg({ text: `Listo: ${p.manifest.name} ${p.manifest.version}. Ya aparece la pestaña Plugins.` });
+      setExpanded(p.id);
+      setMsg({ text: `${p.manifest.name} instalado. Revisa sus permisos y avisos antes de abrirlo.` });
       setPreview(null);
       setUrl('');
     } catch (e) {
@@ -96,8 +142,7 @@ export default function PluginSettings() {
             <View style={{ gap: 6 }}>
               <T weight="bold">{preview.name} <T color={colors.textSecondary}>{preview.version}{preview.author ? ` · ${preview.author}` : ''}</T></T>
               {preview.description ? <T color={colors.textSecondary}>{preview.description}</T> : null}
-              <T kind="caption" color={colors.textSecondary}>{preview.kinoAccess === 'server' ? 'Solo el servidor HTTPS que configures.' : 'Directorio: ' + preview.hosts.join(', ')}
-                {preview.kinoAccess && preview.kinoAccess !== 'server' ? ' Se pedirá permiso para dominios externos de audio o RSS.' : ''}</T>
+              <PluginAccess key={preview.manifestUrl} manifest={preview} />
               <View style={{ flexDirection: 'row', gap: 10, marginTop: 4 }}>
                 <Button variant="primary" icon="plus" label="Instalar" busy={busy === 'install'} onPress={() => void install()} />
                 <Button label="Cancelar" onPress={() => setPreview(null)} />
@@ -146,7 +191,7 @@ function PluginCard({ p, first, last, onRemove, open, toggle }: { open: boolean;
         <View style={{ gap: 8 }}>
           <T kind="caption" color={colors.textSecondary}>Versión {m.version}{m.author ? ` · ${m.author}` : ''}</T>
           {m.description ? <T kind="caption" color={colors.textSecondary}>{m.description}</T> : null}
-          <T kind="caption" color={colors.textTertiary}>{m.kinoAccess === 'server' ? 'Sesión temporal. Usa solo una cuenta de prueba de confianza. Al cerrar la app, vuelve a ingresar tus datos.' : 'Se conecta a: ' + m.hosts.join(', ')}</T>
+          <PluginAccess manifest={m} installed />
           {!locked && <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
             {!first && <Button compact label="Subir" onPress={() => void movePlugin(p.id, -1)} />}
             {!last && <Button compact label="Bajar" onPress={() => void movePlugin(p.id, 1)} />}

@@ -28,6 +28,9 @@ export interface PluginManifest {
   engine?: 'kino';
   apiVersion?: number;
   kinoCatalog?: boolean;
+  /** Las solicitudes abiertas requieren confirmación local, nunca se convierten en comodines. */
+  kinoNetwork?: { fetch: boolean; stream: boolean };
+  kinoWarnings?: string[];
   kinoAccess?: 'radio' | 'podcast' | 'server';
   /** Identificador estable (minúsculas, números, punto, guion). */
   id: string;
@@ -130,22 +133,43 @@ export function parsePluginManifest(raw: unknown, manifestUrl: string): PluginMa
     if (typeof m.apiVersion !== 'number' || (!access && !KINO_CATALOG_APIS.includes(m.apiVersion))) {
       throw new PluginError(`Versión de API de Kino no admitida. Catálogos: ${KINO_CATALOG_APIS.join(', ')}. La 7 requiere Tu servidor.`);
     }
-    if (m.secrets !== undefined || (Array.isArray(m.capabilities) && m.capabilities.includes('drm'))) {
-      throw new PluginError('Este plugin requiere secretos o DRM que T-Max no admite.');
+    const api = 'Kino API ' + m.apiVersion + ' · ';
+    if (m.secrets !== undefined) throw new PluginError(api + 'El módulo declara secretos sellados. T-Max no puede abrirlos.');
+    if (!Array.isArray(m.capabilities)) throw new PluginError(api + 'Falta la lista de funciones del plugin.');
+    if (m.capabilities.includes('drm')) throw new PluginError(api + 'El módulo declara DRM. T-Max no admite esa protección en plugins.');
+    if (!m.capabilities.includes('resolve')) throw new PluginError(api + 'Falta la función de reproducción (resolve).');
+    if (!Array.isArray(m.hosts) || m.hosts.some(h => typeof h !== 'string')) throw new PluginError(api + 'Lista de dominios inválida.');
+    const flexible = [6, 9, 13, 20, 31].includes(m.apiVersion);
+    const askFetch = flexible && m.fetchHosts === 'any';
+    const askStream = flexible && m.streamHosts === 'any';
+    if (m.fetchHosts !== undefined && !askFetch && access !== 'podcast') throw new PluginError(api + 'Permiso de consulta no admitido (fetchHosts).');
+    if (m.streamHosts !== undefined && !askStream && access !== 'radio' && access !== 'podcast') throw new PluginError(api + 'Permiso de reproducción no admitido (streamHosts).');
+    if (m.liveStreamHosts !== undefined && !(askStream && m.liveStreamHosts === 'any')) {
+      throw new PluginError(api + 'Permiso de canales no admitido (liveStreamHosts).');
     }
-    if (!Array.isArray(m.capabilities) || !m.capabilities.includes('resolve') ||
-        !Array.isArray(m.hosts) || m.hosts.some(h => typeof h !== 'string') ||
-        (m.fetchHosts !== undefined && access !== 'podcast') ||
-        (m.streamHosts !== undefined && access !== 'radio' && access !== 'podcast') || m.liveStreamHosts !== undefined) {
-      throw new PluginError('El plugin debe declarar sus sitios y resolver enlaces sin permisos de red abiertos.');
+    if (!m.hosts.length && !askFetch && access !== 'server') throw new PluginError(api + 'No hay sitios declarados para el catálogo.');
+    const hosts = [...new Set((m.hosts as string[]).map(h => h.trim().toLowerCase()))];
+    const limit = flexible ? 128 : 20;
+    if (hosts.length > limit) throw new PluginError(api + 'Declara ' + hosts.length + ' dominios. El límite es ' + limit + '.');
+    // La validación común del formato nativo conserva su límite original de 20.
+    const native = parsePluginManifest({ ...m, tmaxPlugin: 1, hosts: ['pending.invalid'] }, manifestUrl);
+    native.hosts = hosts;
+    const warnings: string[] = [];
+    if (!m.capabilities.includes('home') && !m.capabilities.includes('channels')) {
+      warnings.push(m.capabilities.includes('search') ? 'Sin portada declarada. Prueba el buscador.' : 'Sin portada ni búsqueda declaradas.');
     }
-    const native = parsePluginManifest({ ...m, tmaxPlugin: 1, hosts: access === 'server' ? ['pending.invalid'] : m.hosts }, manifestUrl);
+    if (askFetch && !hosts.length && !askStream) warnings.push('Este módulo puede consultar sitios con permiso, pero no declara destinos para reproducir directamente.');
+    if (m.capabilities.includes('screen')) warnings.push('Se usará la interfaz de T-Max en lugar de la pantalla personalizada.');
+    if (askFetch || askStream || hosts.length > 20) {
+      native.kinoNetwork = { fetch: askFetch, stream: askStream };
+    }
+    if (warnings.length) native.kinoWarnings = warnings;
     if (native.id.length > 58 || !/^[a-z0-9][a-z0-9._-]{1,57}$/.test(native.id)) {
       throw new PluginError('Identificador Kino no compatible.');
     }
     if (!native.entryUrl.startsWith('https://') || !manifestUrl.startsWith('https://') ||
-        native.hosts.some(h => h === 'localhost' || !/^(\*\.)?[a-z][a-z0-9.-]+\.[a-z]{2,}$/.test(h))) {
-      throw new PluginError('Kino experimental requiere HTTPS y dominios explícitos.');
+        native.hosts.some(h => !HOST_RE.test(h) || !kinoAudioHost('https://' + h.replace(/^\*\./, '')))) {
+      throw new PluginError(api + 'Se requieren HTTPS y dominios válidos. No se admiten IP ni nombres locales.');
     }
     if (access === 'server') {
       native.hosts = [];
@@ -154,6 +178,10 @@ export function parsePluginManifest(raw: unknown, manifestUrl: string): PluginMa
         { key: 'user', label: 'Usuario temporal', type: 'text', hint: null },
         { key: 'password', label: 'Contraseña temporal', type: 'text', hint: null },
       ];
+    } else if (native.kinoNetwork) {
+      // No convertir contraseñas ni controles especiales en texto que se guarde en respaldos.
+      const fields = Array.isArray(m.settings) ? m.settings : [];
+      native.settings = native.settings.filter(s => fields.some(f => f?.key === s.key && ['text', 'url'].includes(f.type)));
     } else if (access) {
       native.settings = [{ key: 'country', label: 'País (dos letras)', type: 'text', hint: 'MX' }];
     }
@@ -416,4 +444,25 @@ export function kinoServerMatches(server: string, url: string): boolean {
   return !!base && !!dest && base.scheme === 'https' && dest.scheme === 'https' &&
     base.host === dest.host && (base.port || '443') === (dest.port || '443') &&
     base.path === '/' && !/[\\\s]/.test(server + url);
+}
+
+
+export type KinoUse = 'consulta' | 'reproducción';
+
+/** Solo se comparte el dominio con la interfaz de permisos, nunca la ruta ni la consulta. */
+export function kinoPermissionHost(m: PluginManifest, url: string, use: KinoUse): string | null {
+  if (m.engine !== 'kino' || !m.kinoNetwork) return null;
+  if (!hostAllowed(url, m.hosts) && !(use === 'consulta' ? m.kinoNetwork.fetch : m.kinoNetwork.stream)) return null;
+  return kinoAudioHost(url);
+}
+
+/** Avisos orientativos, sin ejecutar el código descargado ni registrar fragmentos. */
+export function kinoModuleWarnings(code: string): string[] {
+  const messages: string[] = [];
+  if (/^\s*import\s/m.test(code)) messages.push('Importa módulos externos. Solo se admiten archivos autónomos.');
+  if (/^\s*export\s+default\b/m.test(code)) messages.push('La exportación predeterminada no está implementada.');
+  const optional = ['cookies', 'identity', 'plugins', 'player', 'progress', 'notifications', 'schedule'];
+  const missing = optional.filter(name => code.includes('kino.' + name + '.'));
+  if (missing.length) messages.push('Posibles funciones no disponibles: ' + missing.join(', ') + '.');
+  return messages;
 }

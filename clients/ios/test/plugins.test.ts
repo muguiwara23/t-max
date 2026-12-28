@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import vm from 'node:vm';
 
+import { DomainPermissions } from '../src/plugins/permissions.ts';
 import { centerTab, tabOffset } from '../src/plugins/tab-scroll.ts';
 import { hostAllowed, normalizeEpisodes, normalizeItems, normalizePage, normalizeRows, normalizeStream, parsePluginManifest } from '../../../packages/core/src/plugins.ts';
 import { SANDBOX_HTML, SANDBOX_RUNTIME } from '../src/plugins/sandbox.ts';
@@ -335,4 +336,26 @@ test('Kino: canales paginados y búsqueda sin portada propia', async () => {
   const page = normalizePage(await box.call('browse', row.id, 'dos'));
   assert.equal(page.items[0].id, 'dos');
   assert.equal(normalizeItems(await box.call('search', 'Canal'))[0].title, 'Canal');
+});
+
+test('Dominios: permitir, denegar, revocar y separar por operación y sesión', async () => {
+  const a = new DomainPermissions(), b = new DomainPermissions();
+  let prompts = 0;
+  const yes = async () => { prompts++; return true; };
+  const no = async () => { prompts++; return false; };
+  const request = () => a.request('consulta', 'medio.test', yes);
+  assert.deepEqual(await Promise.all([request(), request()]), [true, true]);
+  assert.equal(prompts, 1);
+  assert.equal(await a.request('reproducción', 'medio.test', no), false);
+  assert.equal(await a.request('reproducción', 'medio.test', yes), false);
+  assert.equal(await b.request('consulta', 'medio.test', no), false);
+  assert.equal(prompts, 3);
+  for (const d of a.list()) a.forget(d.key);
+  assert.equal(await a.request('consulta', 'medio.test', no), false);
+  assert.equal(await a.request('reproducción', 'medio.test', yes), true);
+  assert.equal(prompts, 5);
+  const pending = a.request('consulta', 'segundo.test', yes);
+  a.close();
+  assert.equal(await pending, false);
+  assert.deepEqual(a.list(), []);
 });
