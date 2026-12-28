@@ -1,4 +1,6 @@
 // Reproductor de películas y episodios: barra de tiempo, saltos, pistas, siguiente episodio y avance guardado en el iPad.
+import { logEvent } from '../data/diag';
+import { PluginPlaybackMeter } from '../plugins/playback-meter';
 import { ExpoMpvView, type ExpoMpvViewRef, type PlaybackState, type TrackInfo } from 'expo-mpv';
 import { useKeepAwake } from 'expo-keep-awake';
 import { StatusBar } from 'expo-status-bar';
@@ -60,6 +62,7 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
   useKeepAwake();
   const compact = useIsCompact();
   const mpv = useRef<ExpoMpvViewRef>(null);
+  const meter = useRef<PluginPlaybackMeter | null>(null);
   const [index, setIndex] = useState(request.index);
   const [url, setUrl] = useState<string | undefined>(undefined);
   const [start, setStart] = useState<number | undefined>(request.startAt ?? undefined);
@@ -207,11 +210,16 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
       if (hua) await m?.setPropertyString('user-agent', hua).catch(() => {});
       // mpv separa las cabeceras con comas: las comas dentro de un valor se escapan.
       await m?.setPropertyString('http-header-fields', extra.map(([k, v]) => `${k}: ${v.replace(/,/g, '\\,')}`).join(',')).catch(() => {});
+      if (alive && item.plugin && Platform.OS === 'web') {
+        meter.current = new PluginPlaybackMeter(msg => logEvent({ kind: 'info', source: 'Video de plugin', msg }));
+      }
       setStart(from);
       setUrl(u);
     })().catch((e) => alive && setError(redact(e instanceof Error ? e.message : String(e))));
     return () => {
       alive = false;
+      meter.current?.close();
+      meter.current = null;
     };
   }, [item.key, attempt]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -251,6 +259,7 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
       return;
     }
     const to = x.end ?? Math.max(0, (dur || item.durationSec || 0) - 2);
+    if (to > 0) meter.current?.seek();
     if (to > 0) mpv.current?.seekTo(to).catch(() => {});
   };
   // "Saltar solo": una vez por parte (si se regresa, ya no vuelve a saltar).
@@ -296,6 +305,7 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
   const seekTo = (sec: number) => {
     const d = live.current.dur;
     const t = Math.max(0, d > 0 ? Math.min(d - 2, sec) : sec);
+    meter.current?.seek();
     mpv.current?.seekTo(t).catch(() => {});
     setPos(t);
     live.current.pos = t;
@@ -384,6 +394,7 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
         pictureInPictureEnabled={Platform.OS === 'android'}
         metadata={{ title: item.subtitle ? `${item.title} · ${item.subtitle}` : item.title, artwork: item.poster ?? undefined }}
         onPlaybackStateChange={({ nativeEvent }) => {
+          meter.current?.state(nativeEvent.state);
           setState(nativeEvent.state);
           if (nativeEvent.state === 'playing' && !extSubs.current.done && extSubs.current.key === item.key) {
             extSubs.current.done = true;
@@ -395,6 +406,7 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
           if (nativeEvent.state === 'paused' || nativeEvent.state === 'ended') setOverlay(true);
         }}
         onProgress={({ nativeEvent }) => {
+          meter.current?.progress(nativeEvent.bufferedPosition - nativeEvent.position);
           factsProgress(nativeEvent);
           live.current.pos = nativeEvent.position;
           if (nativeEvent.duration > 0) live.current.dur = nativeEvent.duration;
