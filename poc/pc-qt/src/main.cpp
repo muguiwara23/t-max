@@ -1,10 +1,16 @@
+#include "avance.h"
 #include "cerebro.h"
 #include "control.h"
 #include "mpvitem.h"
+#include "registro.h"
 #include <QFile>
 #include <QFontDatabase>
 #include <QGuiApplication>
 #include <QLoggingCategory>
+#include <QNetworkAccessManager>
+#include <QNetworkDiskCache>
+#include <QQmlNetworkAccessManagerFactory>
+#include <QStandardPaths>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickWindow>
@@ -53,6 +59,20 @@ public:
     }
 };
 
+/** Logos y carteles guardados en disco (máximo 150 MB), para no bajarlos cada vez. */
+class RedDeImagenes : public QQmlNetworkAccessManagerFactory {
+public:
+    QNetworkAccessManager *create(QObject *parent) override {
+        auto *n = new QNetworkAccessManager(parent);
+        auto *c = new QNetworkDiskCache(n);
+        c->setCacheDirectory(QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/imagenes"));
+        c->setMaximumCacheSize(150LL << 20);
+        n->setCache(c);
+        n->setTransferTimeout(20000);
+        return n;
+    }
+};
+
 int main(int argc, char **argv) {
 #ifdef Q_OS_LINUX
     // Con EGL, mpv puede usar la tarjeta de video (VA-API) sin copiar cada cuadro.
@@ -72,14 +92,24 @@ int main(int argc, char **argv) {
 
     qRegisterMetaType<QVector<QStringList>>();
     qRegisterMetaType<GuiaP>();
+    qRegisterMetaType<VodP>();
     qmlRegisterType<MpvItem>("TMax", 1, 0, "Video");
     qmlRegisterUncreatableType<ListaGrupos>("TMax", 1, 0, "ListaGrupos", QString());
+    qmlRegisterUncreatableType<Catalogo>("TMax", 1, 0, "Catalogo", QString());
     qmlRegisterUncreatableType<ListaCanales>("TMax", 1, 0, "ListaCanales", QString());
 
+    Registro registro;
+    // Windows avisa así que se va a apagar o a cerrar la sesión.
+    QObject::connect(&app, &QGuiApplication::commitDataRequest, &registro, [&registro] { registro.limpio(); });
+    Avance avance;
     Cerebro cerebro;
     Control control;
     Prueba prueba;
+    RedDeImagenes red;
     QQmlApplicationEngine motor;
+    motor.setNetworkAccessManagerFactory(&red);
+    motor.rootContext()->setContextProperty(QStringLiteral("registro"), &registro);
+    motor.rootContext()->setContextProperty(QStringLiteral("avance"), &avance);
     motor.rootContext()->setContextProperty(QStringLiteral("cerebro"), &cerebro);
     motor.rootContext()->setContextProperty(QStringLiteral("control"), &control);
     motor.rootContext()->setContextProperty(QStringLiteral("prueba"), &prueba);

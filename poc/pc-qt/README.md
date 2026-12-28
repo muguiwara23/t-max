@@ -12,6 +12,7 @@ GitHub → Actions → **App PC propia con Qt (prueba)** → la última ejecuci�
 | Botón | Qué hace |
 |---|---|
 | Flechas, OK, Atrás (Esc) | Moverse, elegir, regresar. En pantalla completa: ↑ ↓ cambian de canal, ← abre la lista, OK muestra los botones |
+| En una película o episodio | ← → adelantan o regresan 10 segundos (apretado, más rápido); OK pausa y muestra los botones; Atrás los esconde y otra vez Atrás sale |
 | E | Guía: ↑ ↓ canales, ← → horas, OK para ver lo que está al aire (el video sigue en la esquina) |
 | G | 4 canales a la vez (el sonido sigue al cuadro marcado) |
 | P | Ventana flotante (se arrastra; doble clic u OK para regresar) |
@@ -24,6 +25,13 @@ GitHub → Actions → **App PC propia con Qt (prueba)** → la última ejecuci�
 - `src/guia.cpp`: la guía (XMLTV, también .gz) se lee en C++ mientras baja, porque el motor de JavaScript de Qt tardaba
   minutos con una grande. Mismas reglas que el núcleo: `prueba-guia` la compara con `contracts/fixtures/xmltv`. El
   emparejado con los canales sí es el del núcleo. Se guarda en disco y se renueva cada 6 horas (de 3 h atrás a 48 h adelante).
+- `src/catalogo.cpp`: películas y series. Se piden la primera vez que se entra a esas secciones y se guardan 12 horas. Los
+  carteles se guardan en disco (hasta 150 MB).
+- `src/avance.cpp`: por dónde iba cada película o episodio, lo visto y «Mi lista» (`avance.json`, sin direcciones de video ni
+  contraseñas). Desde dónde continuar, cuándo cuenta como vista y qué episodio toca son las reglas de iPad y TV
+  (`clients/ios/src/data/vod-mapping.ts`, sin cambios).
+- `src/registro.cpp`: si la app se cierra sola, al volver a abrir lo avisa y deja `cierre-anterior.txt` con los últimos
+  pasos. Sin direcciones ni contraseñas; no se manda a ningún lado.
 - `js/mapa.js`: un `Map`/`Set` rápido; el de Qt busca uno por uno.
 - `src/mpvitem.cpp`: cada video es una pieza de la pantalla con su propio mpv. Cambiar de tamaño no reconecta.
 - `src/control.cpp`: todo botón se vuelve una acción; las pantallas (`qml/`) solo conocen acciones.
@@ -32,7 +40,9 @@ GitHub → Actions → **App PC propia con Qt (prueba)** → la última ejecuci�
 - `TMAX_REGISTRO=<carpeta>` guarda el registro de mpv (trae direcciones: no publicarlo). `TMAX_MPV="nombre=valor;…"` prueba ajustes.
 
 ## Límites conocidos
-- Solo TV en vivo con Xtream o M3U. Sin películas, series, Stalker, plugins, perfiles ni grabación.
+- Solo Xtream o M3U. Sin Stalker, favoritos de canales, plugins, perfiles ni grabación.
+- Las películas de una lista M3U no traen sinopsis ni reparto: se ve lo que trae la lista.
+- El avance no se comparte con iPad, TV ni con la otra T-Max PC.
 - Guía: sin recordatorios ni programas pasados; no lee guías `.xz`; si la lista M3U trae varias, usa la primera.
 - La lista y su contraseña se guardan sin cifrar en esta computadora, igual que en T-Max PC.
 - HDR se ve convertido a color normal. HDR real necesita otra forma de dibujar.

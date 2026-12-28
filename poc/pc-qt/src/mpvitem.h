@@ -27,7 +27,10 @@ public:
     int conexiones() const { return m_conexiones; }
     void setSilencio(bool s);
 
+    /** Un canal en vivo: si se corta, se vuelve a conectar solo. */
     Q_INVOKABLE void ver(const QString &url);
+    /** Una película o un episodio, desde ese segundo. Al llegar al final avisa con termino(). */
+    Q_INVOKABLE void verArchivo(const QString &url, double desde);
     Q_INVOKABLE void parar();
     Q_INVOKABLE void pausar();
     Q_INVOKABLE void volumen(int cambio);
@@ -37,10 +40,15 @@ public:
     Q_INVOKABLE QVariantMap datos() const;
     /** Segundos reproducidos (−1 si no hay). */
     Q_INVOKABLE double posicion() const;
+    Q_INVOKABLE double duracion() const;
+    /** Salta a ese segundo. */
+    Q_INVOKABLE void irA(double segundo);
+    Q_INVOKABLE void velocidad(double v);
 
 signals:
     void cambioEstado();
     void cambioSilencio();
+    void termino();
 
 private slots:
     void escaladoSimple();
@@ -49,11 +57,17 @@ private:
     void eventos();
     void poner(const QString &estado, const QString &mensaje = {});
     void abrir();
+    void empezar(const QString &url);
     void falla(const QString &por);
     bool preparar();
     std::shared_ptr<MpvNucleo> m;
     QString m_url, m_estado = QStringLiteral("quieto"), m_mensaje;
     bool m_silencio = false, m_abierto = false, m_pausa = false, m_espera = false;
+    bool m_enVivo = true;
+    double m_desde = 0;
+    mutable double m_ultima = 0;
+    mutable double m_dura = 0;
+    double m_corte = -1; // dónde fue el último corte de una película
     int m_conexiones = 0, m_intentos = 0;
     QTimer m_reintento;
 };

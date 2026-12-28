@@ -51,9 +51,13 @@ void Trabajador::cargar(const QString &json) {
         if (r.isError()) return emit termino(QStringLiteral("El núcleo no arrancó: ") + r.toString());
     }
     m_fuente = QCryptographicHash::hash(json.toUtf8(), QCryptographicHash::Sha256);
+    m_esM3u = QJsonDocument::fromJson(json.toUtf8()).object()[QStringLiteral("tipo")].toString() == QLatin1String("m3u");
     m_urlGuia.clear();
     m_cuando = 0;
     m_lista.clear();
+    m_vod.reset();
+    m_cuandoVod = 0;
+    m_pidiendoVod = false;
     const QJSValue r = m_js->globalObject().property(QStringLiteral("cargar")).call({json});
     if (r.isError()) emit termino(r.toString());
 }
@@ -159,6 +163,58 @@ void Trabajador::bajarGuia() {
     });
 }
 
+// ---------- Películas y series ----------
+static QString archivoVod() { return QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/vod.dat"); }
+
+void Trabajador::categorias(const QString &tipo, const QString &json) {
+    if (!m_vod) m_vod = QSharedPointer<DatosVod>::create();
+    auto &c = tipo == QLatin1String("m") ? m_vod->peliculas : m_vod->series;
+    for (const auto &v : QJsonDocument::fromJson(json.toUtf8()).array()) c.categorias << v.toString();
+}
+
+void Trabajador::titulos(const QString &tipo, const QString &json) {
+    if (!m_vod) return;
+    auto &c = tipo == QLatin1String("m") ? m_vod->peliculas : m_vod->series;
+    for (const auto &v : QJsonDocument::fromJson(json.toUtf8()).array()) {
+        const auto a = v.toArray(); // [id, título, póster, ext, categoría, año, calificación, agregado]
+        c.titulos.append({a[0].toString(), a[1].toString(), a[2].toString(), a[3].toString(), a[4].toInt(-1), a[5].toInt(), float(a[6].toDouble()), qint64(a[7].toDouble())});
+    }
+}
+
+void Trabajador::vodListo(const QString &error) {
+    m_pidiendoVod = false;
+    auto v = std::exchange(m_vod, {});
+    if (m_fuenteVod != m_fuente) return;
+    if (!v || (v->peliculas.titulos.isEmpty() && v->series.titulos.isEmpty())) return emit vodLista({}, error.isEmpty() ? QStringLiteral("Esta lista no trae películas ni series.") : error);
+    m_cuandoVod = v->cuando = QDateTime::currentMSecsSinceEpoch();
+    if (!m_esM3u && error.isEmpty()) guardarVod(archivoVod(), m_fuente, *v);
+    emit vodLista(v, error);
+}
+
+void Trabajador::cargarVod(bool forzar) {
+    if (!m_js || m_pidiendoVod) return;
+    const qint64 ahora = QDateTime::currentMSecsSinceEpoch();
+    if (!forzar && !m_esM3u && m_cuandoVod == 0) {
+        auto v = QSharedPointer<DatosVod>::create();
+        if (abrirVod(archivoVod(), m_fuente, v.data())) {
+            m_cuandoVod = v->cuando;
+            emit vodLista(v, {});
+        }
+    }
+    if (!forzar && ahora - m_cuandoVod < 12 * HORA) return emit vodLista({}, {});
+    m_pidiendoVod = true;
+    m_fuenteVod = m_fuente;
+    m_vod = QSharedPointer<DatosVod>::create();
+    const QJSValue r = m_js->globalObject().property(QStringLiteral("cargarVod")).call();
+    if (r.isError()) vodListo(r.toString());
+}
+
+void Trabajador::pedirFicha(const QString &tipo, const QString &id, const QString &ext) {
+    if (!m_js) return;
+    const QJSValue r = m_js->globalObject().property(QStringLiteral("ficha")).call({tipo, id, ext});
+    if (r.isError()) qWarning("ficha: %s", qPrintable(r.toString()));
+}
+
 void Trabajador::canales(const QString &json) {
     m_lista = QCryptographicHash::hash(m_lista + json.toUtf8(), QCryptographicHash::Sha1);
     QVector<QStringList> f;
@@ -192,6 +248,7 @@ Cerebro::Cerebro(QObject *parent) : QObject(parent) {
     connect(t, &Trabajador::termino, this, [this](const QString &error) {
         m_cargando = false;
         if (error.isEmpty() && !m_nuevos.isEmpty()) {
+            vaciarVod();
             m_guia.reset();
             m_version++;
             emit cambioGuia();
@@ -217,6 +274,18 @@ Cerebro::Cerebro(QObject *parent) : QObject(parent) {
         m_mensajeGuia = g ? QStringLiteral("Guía en %L1 de %L2 canales").arg(g->conGuia).arg(g->deCanal.size()) : mensaje;
         emit cambioGuia();
     });
+    connect(this, &Cerebro::pedirVod, t, &Trabajador::cargarVod);
+    connect(this, &Cerebro::fichaPedida, t, &Trabajador::pedirFicha);
+    connect(t, &Trabajador::vodLista, this, [this](const VodP &v, const QString &mensaje) {
+        if (v) {
+            m_peliculas.poner(v, &v->peliculas);
+            m_series.poner(v, &v->series);
+        }
+        m_cargandoVod = false;
+        m_mensajeVod = mensaje;
+        emit cambioVod();
+    });
+    connect(t, &Trabajador::fichaLista, this, [this](const QString &json) { emit fichaLista(QJsonDocument::fromJson(json.toUtf8()).object().toVariantMap()); });
     m_cadaHora.setInterval(60 * 60 * 1000); // el hilo del cerebro decide si ya toca bajarla otra vez
     connect(&m_cadaHora, &QTimer::timeout, this, [this] { if (!m_canales.todos.isEmpty()) emit pedirGuia(false); });
     m_cadaHora.start();
@@ -239,6 +308,29 @@ void Cerebro::cargar(const QVariantMap &f, bool guardar) {
     if (guardar) QSettings().setValue(QStringLiteral("fuente"), f);
     emit cambio();
     emit pedirCarga(QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(f)).toJson(QJsonDocument::Compact)));
+}
+
+void Cerebro::vaciarVod() {
+    m_peliculas.poner({}, nullptr);
+    m_series.poner({}, nullptr);
+    m_mensajeVod.clear();
+    m_cargandoVod = false;
+    emit cambioVod();
+}
+
+QString Cerebro::claveFuente() const {
+    QString url = m_fuente.value(QStringLiteral("url")).toString().trimmed().toLower();
+    while (url.endsWith(QLatin1Char('/'))) url.chop(1);
+    const QString de = m_fuente.value(QStringLiteral("tipo")).toString() + QLatin1Char('|') + url + QLatin1Char('|') + m_fuente.value(QStringLiteral("usuario")).toString();
+    return QString::fromLatin1(QCryptographicHash::hash(de.toUtf8(), QCryptographicHash::Sha256).toHex().left(12));
+}
+
+void Cerebro::cargarVod(bool forzar) {
+    if (m_cargandoVod || m_canales.todos.isEmpty()) return;
+    m_cargandoVod = true;
+    m_mensajeVod = QStringLiteral("Leyendo películas y series…");
+    emit cambioVod();
+    emit pedirVod(forzar);
 }
 
 void Cerebro::actualizarGuia() { if (!m_canales.todos.isEmpty()) emit pedirGuia(true); }
@@ -284,6 +376,8 @@ void Cerebro::olvidar() {
     m_version++;
     m_mensajeGuia.clear();
     QFile::remove(archivoGuia());
+    QFile::remove(archivoVod());
+    vaciarVod();
     emit cambioGuia();
     emit listaNueva();
     QSettings().remove(QStringLiteral("fuente"));

@@ -105,6 +105,10 @@ void Control::apretar(int tecla) {
     QCoreApplication::postEvent(m_ventana, new QKeyEvent(QEvent::KeyRelease, tecla, Qt::NoModifier, t));
 }
 
+void Control::escribir(const QString &texto) {
+    for (const QChar c : texto) QCoreApplication::postEvent(m_ventana, new QKeyEvent(QEvent::KeyPress, c.toUpper().unicode(), Qt::NoModifier, QString(c)));
+}
+
 bool Control::eventFilter(QObject *o, QEvent *e) {
     if (e->type() != QEvent::KeyPress) return QObject::eventFilter(o, e);
     auto *k = static_cast<QKeyEvent *>(e);

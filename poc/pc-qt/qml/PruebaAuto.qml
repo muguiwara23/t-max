@@ -14,6 +14,12 @@ Item {
     function viendo(i) { return vid(i).estado === "viendo" && vid(i).posicion() > 0.3; }
     function vid(i) { for (let k = 0, n = 0; k < lista.length; k++) if (lista[k].conexiones !== undefined && n++ === i) return lista[k]; }
     property string porque
+    property bool xt: false
+    property bool fin: false
+    function pieza(prop) { for (let k = 0; k < lista.length; k++) if (lista[k][prop] !== undefined) return lista[k]; }
+    function vod() { return pieza("cuantosAqui"); }
+    function ficha() { return pieza("deTemporada"); }
+    function cv() { return pieza("sinSiguiente"); }
     function guia() { for (let k = 0; k < lista.length; k++) if (lista[k].celdas !== undefined) return lista[k]; }
     /** La imagen del video i se ve bien en su lugar. */
     function seVe(i) {
@@ -67,7 +73,43 @@ Item {
         ["foto", "cuatro"],
         ["Atrás deja el elegido", Qt.Key_Escape, () => r.modo === "completa" && r.actual === 2 && viendo(2) && vid(0).estado === "quieto"],
         ["Atrás a la lista", Qt.Key_Escape, () => r.modo === "casa" && r.visibility === Window.Windowed && viendo(2)],
-        ["al riel", Qt.Key_M, () => r.zona === "riel"], ["baja", Qt.Key_Down, () => r.riel === 1], ["baja", Qt.Key_Down, () => r.riel === 2], ["baja", Qt.Key_Down, () => r.riel === 3],
+        ["al riel", Qt.Key_M, () => r.zona === "riel"], ["a Películas", Qt.Key_Down, () => r.riel === 1],
+        ["Películas de la lista M3U", Qt.Key_Return, () => r.seccion === "peliculas" && cerebro.peliculas.total === 25 && vid(r.actual).estado === "quieto"],
+        ["las películas no salen como canales", null, () => cerebro.grupos.cuantos === 3],
+        ["a Buscar", Qt.Key_Down, () => vod().categoria === 1], ["entra a escribir", Qt.Key_Return, () => vod().zona === "texto"],
+        ["escribe", null, () => { control.escribir("pelicula 7"); return true; }], ["encuentra sin acentos", null, () => cerebro.peliculas.cuantos === 2 && cerebro.peliculas.en(0).titulo.startsWith("Película 7")],
+        ["regresa a categorías", Qt.Key_Escape, () => vod().zona === "categorias"],
+        ["baja", Qt.Key_Down, () => vod().categoria === 2], ["categoría Comedia", Qt.Key_Down, () => vod().categoria === 3 && cerebro.peliculas.cuantos === 20],
+        ["a los carteles", Qt.Key_Return, () => vod().zona === "contenido"], ["derecha", Qt.Key_Right, () => true], ["foto", "peliculas"],
+        ["abre la ficha", Qt.Key_Return, () => r.enFicha && !!ficha().f.direccion && ficha().t.titulo === "Película 2 (2002)"],
+        ["Ver", Qt.Key_Return, () => r.modo === "completa" && viendo(r.actual)],
+        ["película: imagen bien", null, () => seVe(r.actual)], ["película: sabe cuánto dura", null, () => cv().dur > 230],
+        ["esperar a que se escondan los botones", null, () => !cv().visibles],
+        ["adelantar", Qt.Key_Right, () => cv().destino >= 10 || cv().pos >= 10], ["adelantar", Qt.Key_Right, () => true], ["adelantar", Qt.Key_Right, () => true], ["adelantar", Qt.Key_Right, () => cv().fila === "barra" && cv().pos >= 40 && cv().destino < 0 && viendo(r.actual)],
+        ["pausa", Qt.Key_Space, () => vid(r.actual).estado === "pausa"], ["foto", "pelicula"],
+        ["Atrás sale a la ficha", Qt.Key_Escape, () => r.modo === "casa" && r.enFicha && !r.peli],
+        ["ofrece continuar", null, () => ficha().botones[0].texto.startsWith("Continuar en 0:")],
+        ["continúa donde iba", Qt.Key_Return, () => viendo(r.actual) && vid(r.actual).posicion() > 30 && vid(r.actual).posicion() < 60],
+        ["esconder", Qt.Key_Escape, () => !cv().visibles], ["salir", Qt.Key_Escape, () => !r.peli],
+        ["a Mi lista", Qt.Key_Right, () => ficha().boton === 1], ["y otro", Qt.Key_Right, () => ficha().boton === 2], ["y otro", Qt.Key_Right, () => ficha().boton === 3], ["la agrega", Qt.Key_Return, () => ficha().enLista],
+        ["cierra la ficha", Qt.Key_Escape, () => !r.enFicha], ["a categorías", Qt.Key_Escape, () => vod().zona === "categorias"],
+        ["sube", Qt.Key_Up, () => vod().categoria === 2 && vod().cuantosAqui === 1], ["sube", Qt.Key_Up, () => true], ["Inicio: continuar viendo y mi lista", Qt.Key_Up, () => vod().categoria === 0 && vod().filas.length === 2 && vod().filas[0].titulo === "Continuar viendo"],
+        ["lista Xtream", null, () => { if (!xt) { xt = true; cerebro.cargar({ tipo: "xtream", url: prueba.lista.replace("/l.m3u", ""), usuario: "u", clave: "p" }, false); } return !cerebro.cargando && cerebro.grupos.cuantos === 1 && r.seccion === "vivo"; }],
+        ["al riel", Qt.Key_M, () => r.zona === "riel"], ["a Series", Qt.Key_Down, () => r.riel === 2],
+        ["Series de Xtream", Qt.Key_Return, () => r.seccion === "series" && cerebro.series.total === 1 && cerebro.peliculas.total === 40],
+        ["entra a lo más nuevo", Qt.Key_Return, () => vod().zona === "contenido"],
+        ["ficha de la serie", Qt.Key_Return, () => ficha().episodios.length === 3 && ficha().temporadas.length === 2 && ficha().botones[0].texto === "Ver T1 · E1"],
+        ["foto", "serie"],
+        ["ver el primero", Qt.Key_Return, () => viendo(r.actual) && r.peli.sub === "T1 · E1 · Capítulo 1"],
+        ["casi al final sale el aviso", null, () => { if (!fin) { fin = true; vid(r.actual).irA(cv().dur - 14); } return cv().avisa; }], ["foto", "siguiente"],
+        ["pasa solo al siguiente", null, () => r.peli.sub === "T1 · E2 · Capítulo 2" && viendo(r.actual)],
+        ["esconder", null, () => !cv().visibles], ["salir", Qt.Key_Escape, () => !r.peli],
+        ["el primero quedó visto y sigue el segundo", null, () => ficha().botones[0].texto.endsWith("T1 · E2") && !!avance.de(ficha().fuente + ":e:101").visto],
+        ["a temporadas", Qt.Key_Down, () => ficha().zona === "temporadas"], ["temporada 2", Qt.Key_Right, () => ficha().deTemporada.length === 1], ["a episodios", Qt.Key_Down, () => ficha().zona === "episodios"],
+        ["ver T2 E1", Qt.Key_Return, () => viendo(r.actual) && r.peli.id === "201"],
+        ["flotante con la serie", Qt.Key_P, () => r.modo === "flotante" && viendo(r.actual) && vid(r.actual).conexiones === 1], ["regresa", Qt.Key_Escape, () => r.modo === "completa"],
+        ["esconder", null, () => !cv().visibles], ["salir", Qt.Key_Escape, () => !r.peli], ["cierra la ficha", Qt.Key_Escape, () => !r.enFicha], ["a categorías", Qt.Key_Escape, () => vod().zona === "categorias"], ["foto", "inicio-series"], ["al riel", Qt.Key_Escape, () => r.zona === "riel"],
+        ["baja", Qt.Key_Down, () => r.riel === 3], ["baja", Qt.Key_Down, () => r.riel === 4], ["baja", Qt.Key_Down, () => r.riel === 5],
         ["pantalla del control", Qt.Key_Return, () => r.capa === "control"],
         ["asignar «Arriba»", Qt.Key_Return, () => control.asignando === "arriba"],
         ["botón raro asignado", Qt.Key_HomePage, () => control.asignando === "" && control.acciones[0].propia],

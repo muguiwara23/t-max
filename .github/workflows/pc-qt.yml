@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
   push:
     branches: ['prueba/qt']
-    paths: ['poc/pc-qt/**', 'packages/core/**', 'contracts/fixtures/xmltv/**', '.github/workflows/pc-qt.yml']
+    paths: ['poc/pc-qt/**', 'packages/core/**', 'clients/ios/src/data/vod-mapping.ts', 'contracts/fixtures/xmltv/**', '.github/workflows/pc-qt.yml']
 
 concurrency:
   group: pc-qt-${{ github.ref }}

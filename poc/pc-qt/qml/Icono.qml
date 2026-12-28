@@ -16,6 +16,12 @@ Image {
         multi: '<rect x="3" y="5" width="8" height="6" rx="1"/><rect x="13" y="5" width="8" height="6" rx="1"/><rect x="3" y="13" width="8" height="6" rx="1"/><rect x="13" y="13" width="8" height="6" rx="1"/>',
         flotante: '<rect x="3" y="4" width="18" height="15" rx="2"/><rect x="12" y="11" width="7" height="6" rx="1"/>',
         control: '<rect x="7" y="2" width="10" height="20" rx="4"/><circle cx="12" cy="8" r="2.4"/><path d="M10.5 14h.01M13.5 14h.01M10.5 17h.01M13.5 17h.01"/>',
+        movies: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/>',
+        series: '<rect x="3" y="8" width="18" height="12" rx="2"/><path d="M6 4.5h12"/><path d="m10 11.5 5 2.5-5 2.5z"/>',
+        search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
+        star: '<path d="m12 3 2.8 5.8 6.2.8-4.5 4.4 1.1 6.3L12 17.3 6.4 20.3l1.1-6.3L3 9.6l6.2-.8z"/>', check: '<path d="m5 12 5 5L20 7"/>',
+        restart: '<path d="M4 12a8 8 0 1 0 2.6-5.9L4 8.5"/><path d="M4 3.5v5h5"/>', atras10: '<path d="M12 6 6 12l6 6M19 6l-6 6 6 6"/>', adelante10: '<path d="m12 6 6 6-6 6M5 6l6 6-6 6"/>',
+        speed: '<path d="M4 17a8.5 8.5 0 1 1 16 0"/><path d="m12 15 4-5"/>',
         guia: '<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 10h18M9 4v17"/>',
         info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>'
     })

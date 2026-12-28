@@ -1,6 +1,6 @@
 # Prueba de T-Max PC propia con Qt (ADR-0012). Antes de compilar: npm ci && npm run preparar
 cmake_minimum_required(VERSION 3.21)
-project(tmax-qt VERSION 0.1.0 LANGUAGES CXX)
+project(tmax-qt VERSION 0.2.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -19,9 +19,10 @@ else()
 endif()
 
 qt_add_executable(tmax-qt WIN32 src/main.cpp src/mpvlib.cpp src/mpvitem.cpp src/cerebro.cpp src/control.cpp src/guia.cpp
+  src/catalogo.cpp src/avance.cpp src/registro.cpp src/catalogo.h src/avance.h src/registro.h src/cerebro_listas.h
   src/mpvitem.h src/cerebro.h src/control.h)
 file(GLOB QMLS RELATIVE ${CMAKE_SOURCE_DIR} CONFIGURE_DEPENDS qml/*.qml)
-qt_add_resources(tmax-qt recursos PREFIX / FILES ${QMLS} gen/cerebro.js gen/Manrope-Regular.ttf gen/Manrope-SemiBold.ttf gen/Manrope-Bold.ttf gen/icono.png)
+qt_add_resources(tmax-qt recursos PREFIX / FILES ${QMLS} gen/cerebro.js gen/vod.js gen/Manrope-Regular.ttf gen/Manrope-SemiBold.ttf gen/Manrope-Bold.ttf gen/icono.png)
 target_include_directories(tmax-qt PRIVATE terceros/mpv)
 target_compile_definitions(tmax-qt PRIVATE VERSION_APP="${PROJECT_VERSION}")
 target_link_libraries(tmax-qt PRIVATE Qt6::Quick Qt6::Qml Qt6::Network Qt6::OpenGL ${ZLIB_LISTO})

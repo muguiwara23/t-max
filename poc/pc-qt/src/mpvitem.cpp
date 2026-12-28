@@ -150,12 +150,30 @@ void MpvItem::poner(const QString &e, const QString &msj) {
 }
 
 void MpvItem::ver(const QString &url) {
+    m_enVivo = true;
+    m_desde = 0;
+    empezar(url);
+}
+
+void MpvItem::verArchivo(const QString &url, double desde) {
+    m_enVivo = false;
+    m_desde = desde;
+    empezar(url);
+}
+
+void MpvItem::empezar(const QString &url) {
     if (!m) return;
     m_url = url;
+    m_ultima = m_dura = 0;
+    m_corte = -1;
     m_intentos = 0;
     m_conexiones = 0;
     m_pausa = false;
     Mpv::lib().set_property_string(m->mpv, "pause", "no");
+    Mpv::lib().set_property_string(m->mpv, "speed", "1");
+    // En vivo los subtítulos (los del propio canal) salen solo si se piden; en películas mpv elige los marcados.
+    Mpv::lib().set_property_string(m->mpv, "sid", m_enVivo ? "no" : "auto");
+    Mpv::lib().set_property_string(m->mpv, "aid", "auto");
     abrir();
 }
 
@@ -165,6 +183,7 @@ void MpvItem::abrir() {
     m_abierto = false;
     m_conexiones++;
     poner(QStringLiteral("cargando"), m_intentos ? QStringLiteral("Se cortó la señal · reconectando…") : QStringLiteral("Cargando…"));
+    Mpv::lib().set_property_string(m->mpv, "start", m_desde > 0 ? QByteArray::number(m_desde, 'f', 2).constData() : "none");
     const QByteArray u = m_url.toUtf8();
     const char *c[] = {"loadfile", u.constData(), nullptr};
     Mpv::lib().command_async(m->mpv, 0, c);
@@ -182,6 +201,7 @@ void MpvItem::parar() {
 
 void MpvItem::falla(const QString &por) {
     if (m_url.isEmpty()) return;
+    if (!m_enVivo && m_ultima > 0) m_desde = m_ultima; // una película cortada sigue donde iba
     if (m_intentos >= 5) return poner(QStringLiteral("error"), por);
     poner(QStringLiteral("cargando"), QStringLiteral("Se cortó la señal · reconectando…"));
     m_reintento.start(1000 << qMin(m_intentos, 3));
@@ -200,8 +220,18 @@ void MpvItem::eventos() {
             if (p->format == MPV_FORMAT_FLAG) (e->reply_userdata == 1 ? m_pausa : m_espera) = *static_cast<int *>(p->data);
         } else if (e->event_id == MPV_EVENT_END_FILE) {
             const auto *f = static_cast<const mpv_event_end_file *>(e->data);
-            if (f->reason == MPV_END_FILE_REASON_ERROR) falla(QStringLiteral("Este canal no abre (%1).").arg(QString::fromUtf8(Mpv::lib().error_string(f->error))));
-            else if (f->reason == MPV_END_FILE_REASON_EOF) falla(QStringLiteral("La señal terminó."));
+            if (qEnvironmentVariableIsSet("TMAX_PRUEBA")) qInfo("fin de archivo: razón %d error %d, iba en %.1f de %.1f", f->reason, f->error, m_ultima, m_dura);
+            // Sin tarjeta de sonido mpv dice "error" también al acabar bien: si ya iba en el final, se acabó y punto.
+            const bool acabo = !m_enVivo && m_dura > 0 && m_dura - m_ultima < 5 && f->reason != MPV_END_FILE_REASON_STOP;
+            if (acabo) { m_abierto = false; poner(QStringLiteral("quieto")); emit termino(); continue; }
+            if (f->reason == MPV_END_FILE_REASON_ERROR) falla((m_enVivo ? QStringLiteral("Este canal no abre (%1).") : QStringLiteral("Este video no abre (%1).")).arg(QString::fromUtf8(Mpv::lib().error_string(f->error))));
+            else if (f->reason == MPV_END_FILE_REASON_EOF) {
+                if (m_enVivo) falla(QStringLiteral("La señal terminó."));
+                else if (m_dura > 0 && m_ultima > 0 && m_dura - m_ultima > 30 && qAbs(m_ultima - m_corte) > 5) {
+                    m_corte = m_ultima; // el servidor cortó a media película: sigue donde iba (si vuelve a cortar ahí mismo, así termina)
+                    falla(QStringLiteral("El servidor cortó el video."));
+                } else { m_abierto = false; poner(QStringLiteral("quieto")); emit termino(); continue; }
+            }
             m_abierto = false;
             continue;
         } else continue;
@@ -241,7 +271,24 @@ static QString leer(mpv_handle *h, const char *n) {
 double MpvItem::posicion() const {
     double t = -1;
     if (!m || !m_abierto || Mpv::lib().get_property(m->mpv, "time-pos", MPV_FORMAT_DOUBLE, &t) < 0) return -1;
-    return t;
+    return m_ultima = t;
+}
+
+double MpvItem::duracion() const {
+    double t = 0;
+    if (!m || !m_abierto || Mpv::lib().get_property(m->mpv, "duration", MPV_FORMAT_DOUBLE, &t) < 0) return 0;
+    return m_dura = t;
+}
+
+void MpvItem::irA(double s) {
+    if (!m || !m_abierto) return;
+    const QByteArray v = QByteArray::number(qMax(0.0, s), 'f', 2);
+    const char *c[] = {"seek", v.constData(), "absolute", nullptr};
+    Mpv::lib().command_async(m->mpv, 0, c);
+}
+
+void MpvItem::velocidad(double v) {
+    if (m) Mpv::lib().set_property_string(m->mpv, "speed", QByteArray::number(v).constData());
 }
 
 QString MpvItem::siguientePista(const QString &tipo) {

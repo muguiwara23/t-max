@@ -24,6 +24,7 @@ public:
     Q_INVOKABLE void restablecer();
     /** Aprieta un botón de mentira (lo usa la prueba automática). */
     Q_INVOKABLE void apretar(int tecla);
+    Q_INVOKABLE void escribir(const QString &texto);
     bool eventFilter(QObject *o, QEvent *e) override;
 signals:
     void accion(const QString &nombre, bool repetida);
