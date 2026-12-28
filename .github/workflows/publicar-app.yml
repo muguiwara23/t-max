@@ -1,0 +1,55 @@
+name: (interno) Publicar una app
+
+# Lo llama "Publicar versión" cuando una app ya compiló: crea su Release. No tiene botón propio.
+on:
+  workflow_call:
+    inputs:
+      app:
+        type: string
+        required: true
+      notes:
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Crear su Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      APP: ${{ inputs.app }}
+      NOTES: ${{ inputs.notes }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          path: art
+          pattern: ${{ fromJSON('{"ios":"T-Max-ipa-sin-firmar","android":"T-Max-apk","tv":"T-Max-TV-apk","pc":"T-Max-PC-*","roku":"T-Max-Roku"}')[inputs.app] }}
+      - name: Juntar los archivos con su nombre fijo
+        run: |
+          set -eu
+          mkdir -p out
+          case "$APP" in
+            ios)     cp art/T-Max-ipa-sin-firmar/*.ipa out/T-Max-ios.ipa ;;
+            android) cp art/T-Max-apk/T-Max-android.apk out/ ;;
+            tv)      cp art/T-Max-TV-apk/T-Max-TV.apk out/ ;;
+            roku)    cp art/T-Max-Roku/T-Max-Roku.zip out/ ;;
+            pc)
+              for ext in exe msi dmg AppImage deb; do
+                case $ext in exe|msi) os=Windows ;; dmg) os=Mac ;; *) os=Linux ;; esac
+                f=$(find "art/T-Max-PC-$os" -name "*.$ext" | head -1)
+                [ -n "$f" ] || { echo "::error::Falta el instalador .$ext"; exit 1; }
+                cp "$f" "out/T-Max-PC-$os.$ext"
+              done ;;
+          esac
+          ls -la out
+          node scripts/publicar.mjs datos "$APP"
+      - name: Crear el Release
+        run: gh release create "$TAG" out/* --title "$TITLE" --notes-file cuerpo.md --latest=false --target "$GITHUB_SHA"

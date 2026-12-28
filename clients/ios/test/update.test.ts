@@ -22,6 +22,21 @@ test('aviso publicado: solo enlaces del repositorio', () => {
   assert.equal(isNewer(info, '0.7.0'), false);
 });
 
+test('cada app lee su propia versión; sin esa parte, la común', () => {
+  const base = 'https://github.com/muguiwara23/t-max/releases';
+  const raw = {
+    app: '1.3.0', roku: '0.3.0', notes: '', page: `${base}/tag/v1.3.0`, ios: `${base}/download/v1.3.0/T-Max-ios.ipa`, android: `${base}/download/v1.3.0/T-Max-android.apk`,
+    apps: { ios: { version: '1.3.1', date: '2026-12-28', notes: 'Arreglos', page: `${base}/tag/ios-v1.3.1`, url: `${base}/download/ios-v1.3.1/T-Max-ios.ipa` }, android: { version: '1.3.0', url: 'https://malo.test/x.apk' } },
+  };
+  const ios = parseUpdateInfo(raw, 'ios')!;
+  assert.deepEqual([ios.app, ios.notes, ios.page, ios.ios], ['1.3.1', 'Arreglos', `${base}/tag/ios-v1.3.1`, `${base}/download/ios-v1.3.1/T-Max-ios.ipa`]);
+  const android = parseUpdateInfo(raw, 'android')!;
+  assert.equal(isNewer(android, '1.3.0'), false);
+  assert.equal(android.android, ''); // enlace de otro sitio: se ignora
+  assert.equal(parseUpdateInfo(JSON.parse(JSON.stringify(ios)))!.app, '1.3.1'); // lo guardado se vuelve a leer igual
+  assert.equal(parseUpdateInfo({ ...raw, apps: undefined }, 'ios')!.app, '1.3.0');
+});
+
 test('revisar una vez al día', () => {
   const now = 1_000_000_000_000;
   assert.equal(shouldCheck(null, now), true);

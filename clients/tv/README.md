@@ -7,15 +7,12 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - Compilar: Actions → **App Android TV (T-Max TV)** → artefacto `T-Max-TV-apk`.
 - Local: `npm install`, `npm run typecheck`, `EXPO_TV=1 npx expo export --platform android`.
 
-## Publicación (nota del 2026-12-14)
+## Publicación
 
-- La TV publica su APK en el Release `tv-v<versión>` y el aviso en `tv-latest`. Si ya existen, ahora solo se
-  reemplazan sus archivos (`gh release upload --clobber`), sin borrar ni crear etiquetas: un intento fallido ya no deja
-  a la TV sin archivo. Crear una etiqueta nueva con el token de Actions puede fallar con «403 Resource not accessible
-  by integration» cuando el último commit cambia archivos de `.github/workflows`; por eso, después de cambiar un
-  workflow conviene que el siguiente commit sea de otra cosa antes de publicar.
-- `Publicar versión (todas las apps)` compila también la TV; los workflows de Android reintentan una vez si Gradle
-  falla por la red.
+- Se publica con **Publicar versión** (casilla Android TV), solo desde `main`: el APK sale en el Release `tv-v<versión>` y
+  el aviso en `tv-latest`, que es lo que lee la TV. Antes hay que subir el número de versión.
+- El botón **App Android TV (T-Max TV)** solo compila para probar; ya no le avisa a la TV.
+- Los flujos de Android reintentan una vez si Gradle falla por la red.
 
 ## Estado (1.13.0)
 

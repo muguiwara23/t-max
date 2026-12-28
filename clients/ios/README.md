@@ -6,8 +6,8 @@ App React Native (Expo SDK 57) con reproducción por **libmpv** (`expo-mpv` / MP
 
 ## Instalar y actualizar desde FlareStore o AltStore
 
-`Publicar versión (todas las apps)` deja en el Release una fuente con formato AltStore (la leen FlareStore,
-AltStore, SideStore, Feather…). Dirección fija, siempre apunta a la última versión publicada:
+`Publicar versión` (casilla iPhone y iPad) actualiza una fuente con formato AltStore (la leen FlareStore, AltStore,
+SideStore, Feather…). Dirección fija, siempre apunta a la última versión publicada para iPhone y iPad:
 
     https://github.com/muguiwara23/t-max/releases/latest/download/altstore.json
 
