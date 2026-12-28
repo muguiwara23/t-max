@@ -1,6 +1,7 @@
 // T-Max PC: cascarón en Rust. La app es la misma del iPad (react-native-web); aquí solo van las piezas que el
 // navegador no tiene: base de datos SQLite, archivos, abrir VLC/mpv externos y el video con mpv (plugin libmpv).
 mod db;
+mod epg;
 mod files;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -10,11 +11,15 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_libmpv::init())
         .manage(db::Dbs::default())
+        .manage(epg::Epgs::default())
         .invoke_handler(tauri::generate_handler![
             db::db_open,
             db::db_exec,
             db::db_run,
             db::db_all,
+            epg::epg_open,
+            epg::epg_read,
+            epg::epg_close,
             files::app_dirs,
             files::fs_stat,
             files::fs_remove,

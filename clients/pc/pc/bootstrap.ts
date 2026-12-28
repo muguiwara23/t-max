@@ -14,8 +14,9 @@ import { setPcBridge } from '@shared/platform/pc';
 import { pcMpvExtra } from '../shims/expo-mpv';
 import { setAppDirs } from '../shims/expo-file-system';
 import { exportTv, importBackup } from '../src/model';
+import { installPcEpgReader } from './epgReader';
 
-export const PC_VERSION = '0.3.0';
+export const PC_VERSION = '0.3.1';
 
 const nativeFetch = globalThis.fetch.bind(globalThis);
 (globalThis as { __tmaxNativeFetch?: typeof fetch }).__tmaxNativeFetch = nativeFetch;
@@ -58,6 +59,9 @@ async function applyMpvSettings(): Promise<void> {
   props.push(...pcMpvExtra());
   for (const [k, v] of props) await setProperty(k, v).catch(() => {});
 }
+
+// La guía se lee por pedazos desde un archivo (nunca entera en la memoria).
+installPcEpgReader();
 
 export const ready: Promise<void> = (async () => {
   try {

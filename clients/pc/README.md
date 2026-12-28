@@ -20,6 +20,9 @@ que se haga para el iPad le llega también a la PC.
   | react-native-webview (caja de los plugins) | iframe con `sandbox="allow-scripts"` |
 - **Red:** todo lo que va a otros servidores sale por Rust (sin las reglas del navegador; con el User-Agent/cookie que
   Stalker necesita). Directo de la PC a tus servidores: no hay servidores de T-Max.
+- **Guía (EPG), desde 0.3.1:** Rust la baja a un archivo temporal y la app la lee por pedazos (`src-tauri/src/epg.rs`,
+  `pc/epgReader.ts`), como en la TV. Antes se cargaba entera y con guías grandes Windows cerraba la ventana ("Out of
+  Memory") o la guía se perdía sin aviso. También abre `.gz` y `.xz`.
 - **Lo exclusivo de PC** va detrás de un puente (`clients/ios/src/platform/pc.ts`), para que el código compartido no
   dependa de Tauri.
 

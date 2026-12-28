@@ -129,3 +129,9 @@ specific language governing permissions and limitations under the License.
 - **Para qué:** la "caja" invisible donde corre el código de cada plugin, sin red propia (`clients/ios/src/ui/PluginHost.tsx`).
 - **Dónde:** dependencia de `clients/ios` y `clients/tv`, sin cambios. En T-Max PC se cambia por un iframe
   (`clients/pc/shims/react-native-webview.tsx`).
+
+## flate2 y liblzma (crates de Rust) — MIT / Apache-2.0
+
+- **Origen:** paquetes `flate2` y `liblzma` de crates.io; `liblzma` incluye liblzma de XZ Utils (0BSD).
+- **Para qué:** abrir guías XMLTV comprimidas (`.gz` y `.xz`) en T-Max PC, sin cargarlas enteras en la memoria.
+- **Dónde:** dependencias de `clients/pc/src-tauri/Cargo.toml`, sin cambios.

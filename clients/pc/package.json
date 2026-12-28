@@ -1,6 +1,6 @@
 {
   "name": "tmax-pc",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "license": "GPL-3.0-only",
   "description": "T-Max PC: la app del iPad/TV para Windows, Mac y Linux (react-native-web dentro de Tauri, video con mpv).",

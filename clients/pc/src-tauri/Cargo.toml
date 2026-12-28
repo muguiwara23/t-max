@@ -1,6 +1,6 @@
 [package]
 name = "tmax-pc"
-version = "0.3.0"
+version = "0.3.1"
 description = "T-Max PC"
 edition = "2021"
 license = "GPL-3.0-only"
@@ -21,6 +21,9 @@ tauri-plugin-dialog = "2"
 tauri-plugin-libmpv = "0.3.2"
 # Base de datos local (la misma que usa la app en iPad/Android, pero desde Rust).
 rusqlite = { version = "0.44", features = ["bundled"] }
+# Guías comprimidas (.gz y .xz), descomprimidas al leer.
+flate2 = "1"
+liblzma = { version = "0.4", features = ["static"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

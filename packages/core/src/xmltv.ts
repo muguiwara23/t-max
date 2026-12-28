@@ -41,6 +41,14 @@ function decode(s: string): string {
   });
 }
 
+/**
+ * Copia un pedazo de texto. En los motores web (V8), `slice` no copia: el pedacito mantiene vivo en memoria el
+ * trozo completo de guía del que salió, y con miles de programas se quedaba la guía entera.
+ */
+function own(s: string): string {
+  return s.length < 13 ? s : (' ' + s).slice(1);
+}
+
 /** "YYYYMMDDhhmmss ±hhmm" → ms UTC. Sin zona = UTC. */
 export function parseXmltvTime(value: string, offsetMinutes = 0): number | null {
   const m = /^\s*(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})?\s*([+-]\d{4})?/.exec(value);
@@ -77,6 +85,7 @@ export class XmltvParser {
   private dropProg = false;
   private textTarget: string | null = null;
   private text = '';
+  private readonly ids = new Map<string, string>();
   private epBest = -1;
   private epCandidate = 0;
 
@@ -124,6 +133,16 @@ export class XmltvParser {
     if (this.buf.trim()) this.onText(this.buf);
     this.buf = '';
     return this.finish();
+  }
+
+  /** Un solo texto por canal, compartido por todos sus programas. */
+  private channelId(id: string): string {
+    let v = this.ids.get(id);
+    if (v === undefined) {
+      v = own(id);
+      this.ids.set(v, v);
+    }
+    return v;
   }
 
   private onText(t: string): void {
@@ -206,6 +225,14 @@ export class XmltvParser {
       const { windowStartMs, windowEndMs } = this.opts;
       if (windowEndMs !== undefined && p.startMs >= windowEndMs + MARGIN_MS) return;
       if (windowStartMs !== undefined && p.endMs !== null && p.endMs <= windowStartMs - MARGIN_MS) return;
+      // Solo lo que se conserva se copia a un texto propio (ver `own`).
+      p.title = own(p.title);
+      if (p.subTitle) p.subTitle = own(p.subTitle);
+      if (p.description) p.description = own(p.description);
+      if (p.episodeNum) p.episodeNum = own(p.episodeNum);
+      if (p.icon) p.icon = own(p.icon);
+      p.channel = this.channelId(p.channel);
+      p.categories = p.categories.map(own);
       this.progs.push(p);
     }
   }
