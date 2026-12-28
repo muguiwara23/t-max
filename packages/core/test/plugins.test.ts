@@ -4,6 +4,8 @@ import { test } from 'node:test';
 
 import {
   hostAllowed,
+  kinoAudioHost,
+  kinoServerMatches,
   isNewerVersion,
   normalizeEpisodes,
   normalizeItems,
@@ -125,4 +127,37 @@ test('Kino solo activa el catálogo local si se declara', () => {
   const m = { ...kino, apiVersion: 37 };
   assert.equal(parsePluginManifest(m, MANIFEST_URL).kinoCatalog, false);
   assert.equal(parsePluginManifest({ ...m, capabilities: ['resolve', 'catalog'] }, MANIFEST_URL).kinoCatalog, true);
+});
+
+test('Kino limita los permisos de audio a perfiles conocidos y conserva los sitios del directorio', () => {
+  const radio = { ...kino, id: 'kino-radio', apiVersion: 35, streamHosts: 'any' };
+  const podcast = { ...radio, id: 'kino-podcast', fetchHosts: 'any' };
+  assert.equal(parsePluginManifest(radio, MANIFEST_URL).kinoAccess, 'radio');
+  const m = parsePluginManifest(podcast, MANIFEST_URL);
+  assert.equal(m.kinoAccess, 'podcast');
+  assert.equal(hostAllowed('https://audio.test/video', m.hosts), false);
+  for (const invalid of [{ ...radio, fetchHosts: 'any' }, { ...podcast, id: 'otro' }, { ...radio, apiVersion: 37 }]) {
+    assert.throws(() => parsePluginManifest(invalid, MANIFEST_URL));
+  }
+});
+
+test('Kino exige dominios HTTPS para el audio externo', () => {
+  assert.equal(kinoAudioHost('https://cdn.audio.test:443/a.mp3'), 'cdn.audio.test');
+  for (const url of ['http://audio.test/a', 'https://localhost/', 'https://127.0.0.1/', 'https://[::1]/',
+    'https://audio.test:8181/x', 'https://red.local/', 'https://audio.test@otro.test/', 'https://audio.test/x\\y']) {
+    assert.equal(kinoAudioHost(url), null);
+  }
+});
+
+test('Tu servidor solo usa el origen elegido y no hereda hosts del manifiesto', () => {
+  const data = { ...kino, apiVersion: 7, id: 'own-server', hosts: [] };
+  const m = parsePluginManifest(data, MANIFEST_URL);
+  assert.equal(m.kinoAccess, 'server');
+  assert.deepEqual(m.hosts, []);
+  assert.throws(() => parsePluginManifest({ ...data, hosts: ['otro.test'] }, MANIFEST_URL));
+  const server = 'https://casa.test:8443';
+  assert.ok(kinoServerMatches(server, server + '/items'));
+  for (const url of ['https://casa.test/', 'http://casa.test:8443/', 'https://casa.test.otro.test:8443/']) {
+    assert.equal(kinoServerMatches(server, url), false);
+  }
 });

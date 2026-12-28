@@ -1,7 +1,7 @@
 // Plugins instalados: se guardan en la base de datos (manifiesto + código), así abren aunque no haya internet.
 // Se instalan desde la dirección de su manifiesto (Ajustes → Plugins). En T-MaxPro vienen puestos desde el
 // secreto TMAX_PRO_PLUGINS y no se pueden quitar. Una vez al día se busca si hay versión nueva.
-import { parsePluginManifest, isNewerVersion, PluginError, type PluginManifest } from '@tmax/core';
+import { kinoServerMatches, parsePluginManifest, isNewerVersion, PluginError, type PluginManifest } from '@tmax/core';
 
 import { PRO_PLUGINS } from '../edition-flag';
 import { fetchHttp } from '../platform/http';
@@ -149,8 +149,24 @@ export async function setPluginEnabled(id: string, on: boolean): Promise<void> {
   changed();
 }
 
+// Solo en memoria, fuera de PluginInfo, SQLite y los respaldos.
+const sessions = new Map<string, { server: string; user: string; password: string }>();
+export function pluginSession(id: string) { return sessions.get(id); }
+
 export async function setPluginSettings(id: string, values: Record<string, string>): Promise<void> {
   const db = await getDb();
+  const info = await getPlugin(id);
+  if (!info) throw new PluginError('Ese plugin ya no está instalado.');
+  if (info.manifest.kinoAccess === 'server') {
+    const server = (values.server || '').trim().replace(/\/+$/, '');
+    if (!kinoServerMatches(server, server) || !values.user || !values.password) {
+      throw new PluginError('Escribe el origen HTTPS sin ruta, el usuario y la contraseña.');
+    }
+    pluginCodeChanged(id);
+    sessions.set(id, { server, user: values.user, password: values.password });
+    changed();
+    return;
+  }
   const clean: Record<string, string> = {};
   for (const [k, v] of Object.entries(values)) if (typeof v === 'string') clean[k] = v.slice(0, 2000);
   await db.runAsync('UPDATE plugins SET settings = ? WHERE id = ?', [JSON.stringify(clean), id]);
@@ -204,6 +220,7 @@ export function onPluginCodeChanged(l: (id: string) => void): () => void {
   return () => codeListeners.delete(l);
 }
 function pluginCodeChanged(id: string): void {
+  sessions.delete(id);
   for (const l of codeListeners) l(id);
 }
 
@@ -274,7 +291,7 @@ export async function restorePlugins(raw: unknown): Promise<number> {
     if (typeof r.url !== 'string' || !/^https?:\/\//i.test(r.url)) continue;
     try {
       const p = await installPlugin(r.url);
-      if (r.settings && typeof r.settings === 'object') await setPluginSettings(p.id, r.settings as Record<string, string>);
+      if (p.manifest.kinoAccess !== 'server' && r.settings && typeof r.settings === 'object') await setPluginSettings(p.id, r.settings as Record<string, string>);
       if (r.enabled === false) await setPluginEnabled(p.id, false);
       n++;
     } catch {

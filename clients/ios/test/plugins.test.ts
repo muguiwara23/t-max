@@ -14,7 +14,7 @@ const PLUGIN_DIR = new URL('../../../plugins/internet-archive/', import.meta.url
 type Reply = { status: number; body: string };
 
 /** Arranca la caja en un contexto aislado y hace de "app": revisa sitios y contesta las peticiones. */
-function boot(code: string, hosts: string[], net: (url: string) => Reply, settings: Record<string, string> = {}, engine?: 'kino', catalog = false) {
+function boot(code: string, hosts: string[], net: (url: string) => Reply, settings: Record<string, string> = {}, engine?: 'kino', catalog = false, apiVersion = 37) {
   const handlers: ((e: { data: string }) => void)[] = [];
   const asked: string[] = [];
   const waits = new Map<number, (v: { ok: boolean; value?: unknown; error?: string }) => void>();
@@ -23,7 +23,7 @@ function boot(code: string, hosts: string[], net: (url: string) => Reply, settin
   const toBox = (m: unknown) => setTimeout(() => handlers.forEach((h) => h({ data: JSON.stringify(m) })), 0);
   const fromBox = (s: string) => {
     const m = JSON.parse(s) as Record<string, unknown>;
-    if (m.t === 'ready') toBox({ t: 'load', code, engine, catalog, settings, store: {} });
+    if (m.t === 'ready') toBox({ t: 'load', code, engine, catalog, apiVersion, settings, store: {} });
     else if (m.t === 'loaded' || m.t === 'loadError') loaded(m);
     else if (m.t === 'fetch') {
       const url = String(m.url);
@@ -256,4 +256,35 @@ test('Kino: importa gzip verificado, aísla los índices y rechaza archivos alte
   assert.equal(normalizePage(await first.call('search', 'animacion')).items[0].id, 'uno');
   assert.equal(normalizePage(await other.call('search', 'animacion')).items.length, 0);
   await assert.rejects(other.call('home'), /SHA-256/);
+});
+
+test('Radio abre una estación directamente y acepta varios bloques de exportación', async () => {
+  const code = `
+    function label() { return 'Estación'; }
+    export { label };
+    export function home() {
+      return [{ id: 'top', title: label(), items: [{ ref: 'st:uno', title: label(), kind: 'music' }] }];
+    }
+    function episodes() { return []; }
+    function resolve() { return { url: 'https://medio.test/audio' }; }
+    export { episodes, resolve };
+  `;
+  const box = boot(code, [], () => assert.fail(), {}, 'kino', false, 35);
+  assert.equal((await box.ready).t, 'loaded');
+  assert.equal(normalizeRows(await box.call('home'))[0].items[0].type, 'movie');
+});
+
+test('Tu servidor mantiene su sesión en memoria y admite una petición JSON', async () => {
+  const code = `
+    export async function resolve() {
+      kino.storage.set('id', kino.crypto.uuid());
+      const r = await kino.fetch('https://casa.test/auth', { method: 'POST', body: { json: {} } });
+      return { url: r.json().url, id: kino.storage.get('id') };
+    }
+  `;
+  const box = boot(code, ['casa.test'], () => ({ status: 200, body: '{"url":"https://casa.test/video"}' }), {}, 'kino', false, 7);
+  assert.equal((await box.ready).t, 'loaded');
+  const result = await box.call('resolve') as { id: string; url: string };
+  assert.equal(result.id.length, 36);
+  assert.equal(result.url, 'https://casa.test/video');
 });

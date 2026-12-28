@@ -28,6 +28,7 @@ export interface PluginManifest {
   engine?: 'kino';
   apiVersion?: number;
   kinoCatalog?: boolean;
+  kinoAccess?: 'radio' | 'podcast' | 'server';
   /** Identificador estable (minúsculas, números, punto, guion). */
   id: string;
   name: string;
@@ -120,15 +121,20 @@ export function parsePluginManifest(raw: unknown, manifestUrl: string): PluginMa
   const m = raw as Record<string, unknown>;
   // Solo versiones ensayadas con el adaptador de catálogo y permisos explícitos.
   if (m.tmaxPlugin === undefined && m.apiVersion !== undefined) {
-    if (m.apiVersion !== 8 && m.apiVersion !== 35 && m.apiVersion !== 37) {
-      throw new PluginError('Versión de API de Kino no admitida. Esta prueba acepta las versiones 8, 35 y 37.');
+    const access = m.apiVersion === 7 && m.id === 'own-server' && Array.isArray(m.hosts) && !m.hosts.length ? 'server'
+      : m.apiVersion === 35 && m.streamHosts === 'any' && m.id === 'kino-radio' ? 'radio'
+      : m.apiVersion === 35 && m.streamHosts === 'any' && m.fetchHosts === 'any' && m.id === 'kino-podcast' ? 'podcast'
+      : undefined;
+    if (!access && m.apiVersion !== 8 && m.apiVersion !== 35 && m.apiVersion !== 37) {
+      throw new PluginError('Versión de API de Kino no admitida. Esta prueba acepta las versiones 8, 35 y 37 y la 7 solo para Tu servidor.');
     }
     if (!Array.isArray(m.capabilities) || !m.capabilities.includes('resolve') ||
         !Array.isArray(m.hosts) || m.hosts.some(h => typeof h !== 'string') ||
-        m.fetchHosts !== undefined || m.streamHosts !== undefined || m.liveStreamHosts !== undefined) {
+        (m.fetchHosts !== undefined && access !== 'podcast') ||
+        (m.streamHosts !== undefined && access !== 'radio' && access !== 'podcast') || m.liveStreamHosts !== undefined) {
       throw new PluginError('Este manifiesto Kino pide permisos todavía no compatibles.');
     }
-    const native = parsePluginManifest({ ...m, tmaxPlugin: 1 }, manifestUrl);
+    const native = parsePluginManifest({ ...m, tmaxPlugin: 1, hosts: access === 'server' ? ['pending.invalid'] : m.hosts }, manifestUrl);
     if (native.id.length > 58 || !/^[a-z0-9][a-z0-9._-]{1,57}$/.test(native.id)) {
       throw new PluginError('Identificador Kino no compatible.');
     }
@@ -136,7 +142,17 @@ export function parsePluginManifest(raw: unknown, manifestUrl: string): PluginMa
         native.hosts.some(h => h === 'localhost' || !/^(\*\.)?[a-z][a-z0-9.-]+\.[a-z]{2,}$/.test(h))) {
       throw new PluginError('Kino experimental requiere HTTPS y dominios explícitos.');
     }
-    return { ...native, id: 'kino.' + native.id, engine: 'kino', apiVersion: m.apiVersion, kinoCatalog: m.capabilities.includes('catalog') };
+    if (access === 'server') {
+      native.hosts = [];
+      native.settings = [
+        { key: 'server', label: 'Servidor HTTPS', type: 'url', hint: 'Dirección de la API de Tu servidor' },
+        { key: 'user', label: 'Usuario temporal', type: 'text', hint: null },
+        { key: 'password', label: 'Contraseña temporal', type: 'text', hint: null },
+      ];
+    } else if (access) {
+      native.settings = [{ key: 'country', label: 'País (dos letras)', type: 'text', hint: 'MX' }];
+    }
+    return { ...native, kinoAccess: access, id: 'kino.' + native.id, engine: 'kino', apiVersion: m.apiVersion, kinoCatalog: m.capabilities.includes('catalog') };
   }
   const format = typeof m.tmaxPlugin === 'number' ? m.tmaxPlugin : NaN;
   if (!Number.isInteger(format)) throw new PluginError('Este archivo no es un manifiesto de plugin de T-Max (falta "tmaxPlugin").');
@@ -379,4 +395,20 @@ export function normalizeStream(raw: unknown, hosts: readonly string[]): PluginS
     }
   }
   return { url, headers, subtitles, durationSec: num(o.durationSec, 1, 86400 * 2) };
+}
+
+// Un permiso de audio nunca equivale a un comodín para peticiones del plugin.
+export function kinoAudioHost(url: string): string | null {
+  const u = parseHttpUrl(url);
+  if (!u || u.scheme !== 'https' || (u.port && u.port !== '443') || /[\\\s]/.test(url)) return null;
+  if (!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(u.host)) return null;
+  if (/(^|\.)(localhost|local|internal|lan|home|arpa|onion)$/.test(u.host)) return null;
+  return u.host;
+}
+
+export function kinoServerMatches(server: string, url: string): boolean {
+  const base = parseHttpUrl(server), dest = parseHttpUrl(url);
+  return !!base && !!dest && base.scheme === 'https' && dest.scheme === 'https' &&
+    base.host === dest.host && (base.port || '443') === (dest.port || '443') &&
+    base.path === '/' && !/[\\\s]/.test(server + url);
 }

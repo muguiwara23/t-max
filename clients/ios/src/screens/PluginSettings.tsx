@@ -93,7 +93,8 @@ export default function PluginSettings() {
             <View style={{ gap: 6 }}>
               <T weight="bold">{preview.name} <T color={colors.textSecondary}>{preview.version}{preview.author ? ` · ${preview.author}` : ''}</T></T>
               {preview.description ? <T color={colors.textSecondary}>{preview.description}</T> : null}
-              <T kind="caption" color={colors.textSecondary}>Solo podrá conectarse a: {preview.hosts.join(', ')}</T>
+              <T kind="caption" color={colors.textSecondary}>{preview.kinoAccess === 'server' ? 'Solo el servidor HTTPS que configures.' : 'Directorio: ' + preview.hosts.join(', ')}
+                {preview.kinoAccess && preview.kinoAccess !== 'server' ? ' Se pedirá permiso para dominios externos de audio o RSS.' : ''}</T>
               <View style={{ flexDirection: 'row', gap: 10, marginTop: 4 }}>
                 <Button variant="primary" icon="plus" label="Instalar" busy={busy === 'install'} onPress={() => void install()} />
                 <Button label="Cancelar" onPress={() => setPreview(null)} />
@@ -101,8 +102,7 @@ export default function PluginSettings() {
             </View>
           )}
           <T kind="caption" color={colors.textTertiary}>
-            Instala solo plugins de quien confíes. T-Max los encierra: no ven tus listas ni contraseñas y solo pueden conectarse
-            a los sitios que declaran. Lo que cada plugin muestre es responsabilidad de quien lo hizo.
+            Instala solo plugins de confianza. Revisa los sitios declarados y los permisos adicionales antes de autorizarlos.
           </T>
         </View>
       )}
@@ -132,7 +132,7 @@ function PluginCard({ p, first, last, onRemove }: { p: PluginInfo; first: boolea
         <View style={{ flex: 1, gap: 2, minWidth: 160 }}>
           <T weight="bold" color={p.enabled ? colors.text : colors.textSecondary}>{m.name} <T kind="caption" color={colors.textSecondary}>{m.version}</T></T>
           {m.description ? <T kind="caption" color={colors.textSecondary}>{m.description}</T> : null}
-          <T kind="caption" color={colors.textTertiary}>Se conecta a: {m.hosts.join(', ')}{m.author ? ` · de ${m.author}` : ''}</T>
+          <T kind="caption" color={colors.textTertiary}>{m.kinoAccess === 'server' ? 'Sesión temporal. Usa solo una cuenta de prueba de confianza. Al cerrar la app, vuelve a ingresar tus datos.' : 'Se conecta a: ' + m.hosts.join(', ')}{m.author ? ` · de ${m.author}` : ''}</T>
         </View>
         {!locked && (
           <>
@@ -148,13 +148,16 @@ function PluginCard({ p, first, last, onRemove }: { p: PluginInfo; first: boolea
           {m.settings.map((s) => (
             <View key={s.key} style={{ gap: 4 }}>
               <T kind="label" color={colors.textSecondary}>{s.label}</T>
-              <TextInput value={vals[s.key] ?? ''} onChangeText={(v) => { setVals((x) => ({ ...x, [s.key]: v })); setSaved(false); }}
+              <TextInput secureTextEntry={m.kinoAccess === 'server' && s.key === 'password'} value={vals[s.key] ?? ''} onChangeText={(v) => { setVals((x) => ({ ...x, [s.key]: v })); setSaved(false); }}
                 placeholder={s.hint ?? ''} placeholderTextColor={colors.textTertiary} autoCapitalize="none" autoCorrect={false}
                 keyboardType={s.type === 'url' ? 'url' : 'default'} style={styles.input} />
             </View>
           ))}
           <Button label={saved ? 'Guardado' : 'Guardar opciones'} style={{ alignSelf: 'flex-start' }}
-            onPress={() => void setPluginSettings(p.id, vals).then(() => setSaved(true))} />
+            onPress={() => void setPluginSettings(p.id, vals).then(() => {
+              if (m.kinoAccess === 'server') setVals({});
+              setSaved(true);
+            }).catch((e) => Alert.alert('Opciones', pluginErrorText(e)))} />
         </View>
       )}
     </View>

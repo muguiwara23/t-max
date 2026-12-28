@@ -1,8 +1,11 @@
 // Administrador de las cajas de los plugins. Cada plugin activo tiene su propia caja (WebView invisible que dibuja
 // <PluginHost/>); se arranca la primera vez que se le pide algo y se apaga sola tras unos minutos sin uso.
-// Todo lo que el plugin pide a internet pasa por aquí y SOLO va a los sitios de su manifiesto.
+// Todo lo que el plugin pide a internet pasa por aquí y se revisa contra el manifiesto o un permiso explícito.
 import {
   hostAllowed,
+  kinoAudioHost,
+  kinoServerMatches,
+  parseHttpUrl,
   normalizeEpisodes,
   normalizePage,
   normalizeRows,
@@ -17,8 +20,9 @@ import {
   type PluginStream,
 } from '@tmax/core';
 
+import { Alert } from 'react-native';
 import { logEvent } from '../data/diag';
-import { getPlugin, getPluginCode, getPluginStore, onPluginCodeChanged, setPluginStore } from '../data/plugins';
+import { pluginSession, getPlugin, getPluginCode, getPluginStore, onPluginCodeChanged, setPluginStore } from '../data/plugins';
 
 const CALL_TIMEOUT = 60000;
 const START_TIMEOUT = 20000;
@@ -44,6 +48,8 @@ interface Box {
   calls: Map<number, Pending>;
   idle: ReturnType<typeof setTimeout> | null;
   logs: number;
+  grants: Map<string, Promise<boolean>>;
+  session?: ReturnType<typeof pluginSession>;
 }
 
 const boxes = new Map<string, Box>();
@@ -106,7 +112,9 @@ async function boxFor(id: string): Promise<Box> {
       fail = rej;
     });
     started.catch(() => {});
-    b = { id, key: `${id}#${++seq}`, manifest: info.manifest, send: null, started, startOk: ok, startFail: fail, calls: new Map(), idle: null, logs: 0 };
+    const session = info.manifest.kinoAccess === 'server' ? pluginSession(id) : undefined;
+    if (info.manifest.kinoAccess === 'server' && !session) throw new PluginError('Abre Ajustes → Plugins e inicia sesión en tu servidor.');
+    b = { id, session, grants: new Map(), key: `${id}#${++seq}`, manifest: info.manifest, send: null, started, startOk: ok, startFail: fail, calls: new Map(), idle: null, logs: 0 };
     const box = b;
     const t = setTimeout(() => box.startFail(new PluginError('El plugin tardó demasiado en arrancar.')), START_TIMEOUT);
     started.then(() => clearTimeout(t), () => clearTimeout(t));
@@ -135,14 +143,14 @@ export function handleBoxMessage(key: string, data: string, send: (s: string) =>
       void (async () => {
         const [code, info, store] = await Promise.all([getPluginCode(b.id), getPlugin(b.id), getPluginStore(b.id)]);
         if (!code || !info) return b.startFail(new PluginError('Ese plugin ya no está instalado.'));
-        send(JSON.stringify({ t: 'load', code, engine: info.manifest.engine, catalog: info.manifest.kinoCatalog, apiVersion: info.manifest.apiVersion, settings: info.settings, store }));
+        send(JSON.stringify({ t: 'load', code, engine: info.manifest.engine, catalog: info.manifest.kinoCatalog, apiVersion: info.manifest.apiVersion, settings: b.session ? { server: b.session.server, user: b.session.user } : info.settings, store: b.session ? {} : store }));
       })().catch((e: unknown) => b.startFail(new PluginError(String(e))));
       break;
     case 'loaded':
       b.startOk();
       break;
     case 'loadError':
-      log(b, `no arrancó: ${String(m.error)}`);
+      if (!b.session) log(b, `no arrancó: ${String(m.error)}`);
       b.startFail(new PluginError(`El plugin tiene un error: ${String(m.error)}`));
       break;
     case 'result': {
@@ -158,10 +166,10 @@ export function handleBoxMessage(key: string, data: string, send: (s: string) =>
       void doFetch(b, m).then((r) => send(JSON.stringify(r)));
       break;
     case 'store':
-      if (typeof m.key === 'string') void setPluginStore(b.id, m.key, typeof m.value === 'string' ? m.value : null).catch(() => {});
+      if (!b.session && typeof m.key === 'string') void setPluginStore(b.id, m.key, typeof m.value === 'string' ? m.value : null).catch(() => {});
       break;
     case 'log':
-      log(b, String(m.text ?? ''));
+      if (!b.session) log(b, String(m.text ?? ''));
       break;
   }
 }
@@ -174,16 +182,42 @@ function log(b: Box, text: string): void {
 
 const BAD_HEADER = /^(host|content-length|connection|transfer-encoding|upgrade|te|trailer|cookie|proxy-.*|sec-.*)$/i;
 
+// Los permisos terminan con la caja y se separan entre lectura de RSS y reproducción.
+async function allowAudio(b: Box, host: string, kind: 'RSS' | 'audio'): Promise<boolean> {
+  const key = kind + ':' + host;
+  if (boxes.get(b.id) !== b) return false;
+  let answer = b.grants.get(key);
+  if (!answer) {
+    if (b.grants.size >= 40) return false;
+    answer = new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => resolve(false), 45000);
+      const finish = (ok: boolean) => { clearTimeout(timer); resolve(ok); };
+      Alert.alert('Permiso temporal de ' + kind,
+        b.manifest.name + '\n¿Permites conectar con ' + host + ' mientras este plugin esté abierto?',
+        [{ text: 'Cancelar', style: 'cancel', onPress: () => finish(false) },
+         { text: 'Permitir', onPress: () => finish(true) }], { cancelable: true, onDismiss: () => finish(false) });
+    });
+    b.grants.set(key, answer);
+  }
+  const allowed = await answer;
+  if (!allowed) b.grants.delete(key);
+  return allowed && boxes.get(b.id) === b;
+}
+
 async function doFetch(b: Box, m: Record<string, unknown>): Promise<Record<string, unknown>> {
   const id = m.id;
   const url = typeof m.url === 'string' ? m.url : '';
-  if (!hostAllowed(url, b.manifest.hosts) || (b.manifest.engine === 'kino' && !url.startsWith('https://'))) {
+  const external = !b.session && !hostAllowed(url, b.manifest.hosts);
+  const feed = external && b.manifest.kinoAccess === 'podcast' && m.method === 'GET' && b.calls.size ? kinoAudioHost(url) : null;
+  if ((b.session && !kinoServerMatches(b.session.server, url)) ||
+      (external && (!feed || !await allowAudio(b, feed, 'RSS') || !b.calls.size)) ||
+      (b.manifest.engine === 'kino' && !url.startsWith('https://'))) {
     log(b, `bloqueado: quiso conectarse a un sitio que no declaró`);
     return { t: 'fetched', id, ok: false, error: 'T-Max bloqueó esa conexión: el sitio no está en el manifiesto del plugin.' };
   }
   const method = m.method === 'POST' || m.method === 'HEAD' ? m.method : 'GET';
   const headers: Record<string, string> = {};
-  if (m.headers && typeof m.headers === 'object') {
+  if (!external && m.headers && typeof m.headers === 'object') {
     for (const [k, v] of Object.entries(m.headers as Record<string, unknown>).slice(0, 30)) {
       if (typeof v === 'string' && /^[A-Za-z0-9-]{1,64}$/.test(k) && !BAD_HEADER.test(k) && !/[\r\n]/.test(v)) headers[k] = v;
     }
@@ -191,7 +225,17 @@ async function doFetch(b: Box, m: Record<string, unknown>): Promise<Record<strin
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT);
   try {
-    const res = await fetch(url, { method, headers, body: method === 'POST' && typeof m.body === 'string' ? m.body : undefined, signal: ctrl.signal });
+    let payload = method === 'POST' && typeof m.body === 'string' ? m.body : undefined;
+    // La contraseña solo sale hacia la ruta de autenticación del origen elegido.
+    if (b.session && method === 'POST') {
+      if (url !== b.session.server + '/auth') throw new Error('Ruta no permitida');
+      payload = JSON.stringify({ user: b.session.user, password: b.session.password });
+      headers['Content-Type'] = 'application/json';
+    }
+    const res = await fetch(url, { method, headers, body: payload, signal: ctrl.signal,
+      ...(external || b.session ? { credentials: 'omit' as const, redirect: 'error' as const } : {}) });
+    if (res.url && ((b.session && !kinoServerMatches(b.session.server, res.url)) ||
+        (external && kinoAudioHost(res.url) !== feed))) throw new Error('Redirección no permitida');
     let body = '';
     if (m.catalog === true && b.manifest.engine === 'kino' && b.manifest.kinoCatalog) {
       // Un carácter por byte para transportar gzip sin perder datos al decodificar UTF-8.
@@ -218,7 +262,7 @@ async function doFetch(b: Box, m: Record<string, unknown>): Promise<Record<strin
 
 // ---- pedirle algo al plugin ----
 
-async function call(id: string, method: string, args: unknown[]): Promise<{ value: unknown; manifest: PluginManifest }> {
+async function call(id: string, method: string, args: unknown[]): Promise<{ value: unknown; manifest: PluginManifest; box: Box }> {
   const b = await boxFor(id);
   try {
     await b.started;
@@ -238,7 +282,7 @@ async function call(id: string, method: string, args: unknown[]): Promise<{ valu
     b.send!(JSON.stringify({ t: 'call', id: n, method, args }));
   });
   touch(b);
-  return { value, manifest: b.manifest };
+  return { value, manifest: b.manifest, box: b };
 }
 
 /** Filas del inicio del plugin. */
@@ -272,9 +316,24 @@ export async function pluginEpisodes(id: string, itemId: string): Promise<Plugin
   return normalizeEpisodes((await call(id, 'episodes', [itemId])).value);
 }
 
-/** El enlace a reproducir: solo se acepta si es de un sitio declarado en el manifiesto. */
+/** El enlace a reproducir: se verifica contra el manifiesto o el permiso explícito de esta caja. */
 export async function pluginResolve(id: string, itemId: string): Promise<PluginStream> {
   const r = await call(id, 'resolve', [itemId]);
+  const url = String((r.value as { url?: unknown } | null)?.url ?? '');
+  const mode = r.manifest.kinoAccess;
+  if (mode === 'server') {
+    const server = r.box.session?.server;
+    if (!server || !kinoServerMatches(server, url)) throw new PluginError('El video salió de tu servidor.');
+    const stream = normalizeStream(r.value, [parseHttpUrl(server)!.host]);
+    stream.subtitles = stream.subtitles.filter(s => kinoServerMatches(server, s.url));
+    return stream;
+  }
+  if (mode === 'radio' || mode === 'podcast') {
+    const host = kinoAudioHost(url);
+    if (!host) throw new PluginError('Esta prueba solo reproduce audio HTTPS en el puerto 443.');
+    if (!await allowAudio(r.box, host, 'audio')) throw new PluginError('Reproducción cancelada.');
+    return normalizeStream({ url, durationSec: (r.value as PluginStream).durationSec }, [host]);
+  }
   return normalizeStream(r.value, r.manifest.hosts);
 }
 
