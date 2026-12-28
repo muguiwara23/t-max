@@ -117,8 +117,11 @@ export function parsePluginManifest(raw: unknown, manifestUrl: string): PluginMa
   if (!parseHttpUrl(manifestUrl)) throw new PluginError('La dirección del manifiesto debe empezar con http:// o https://.');
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new PluginError('El manifiesto no es un objeto JSON.');
   const m = raw as Record<string, unknown>;
-  // Primera compatibilidad: módulos Kino API 37 con hosts explícitos.
-  if (m.tmaxPlugin === undefined && m.apiVersion === 37) {
+  // Solo versiones ensayadas con el adaptador de catálogo y permisos explícitos.
+  if (m.tmaxPlugin === undefined && m.apiVersion !== undefined) {
+    if (m.apiVersion !== 8 && m.apiVersion !== 37) {
+      throw new PluginError('Versión de API de Kino no admitida. Esta prueba acepta las versiones 8 y 37.');
+    }
     if (!Array.isArray(m.capabilities) || !m.capabilities.includes('resolve') ||
         !Array.isArray(m.hosts) || m.hosts.some(h => typeof h !== 'string') ||
         m.fetchHosts !== undefined || m.streamHosts !== undefined || m.liveStreamHosts !== undefined) {
@@ -132,7 +135,7 @@ export function parsePluginManifest(raw: unknown, manifestUrl: string): PluginMa
         native.hosts.some(h => h === 'localhost' || !/^(\*\.)?[a-z][a-z0-9.-]+\.[a-z]{2,}$/.test(h))) {
       throw new PluginError('Kino experimental requiere HTTPS y dominios explícitos.');
     }
-    return { ...native, id: 'kino.' + native.id, engine: 'kino', apiVersion: 37 };
+    return { ...native, id: 'kino.' + native.id, engine: 'kino', apiVersion: m.apiVersion };
   }
   const format = typeof m.tmaxPlugin === 'number' ? m.tmaxPlugin : NaN;
   if (!Number.isInteger(format)) throw new PluginError('Este archivo no es un manifiesto de plugin de T-Max (falta "tmaxPlugin").');

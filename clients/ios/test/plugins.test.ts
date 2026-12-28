@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import vm from 'node:vm';
 
-import { hostAllowed, normalizeEpisodes, normalizeRows, normalizeStream, parsePluginManifest } from '../../../packages/core/src/plugins.ts';
+import { hostAllowed, normalizeEpisodes, normalizeItems, normalizeRows, normalizeStream, parsePluginManifest } from '../../../packages/core/src/plugins.ts';
 import { SANDBOX_HTML, SANDBOX_RUNTIME } from '../src/plugins/sandbox.ts';
 
 const PLUGIN_DIR = new URL('../../../plugins/internet-archive/', import.meta.url);
@@ -12,7 +12,7 @@ const PLUGIN_DIR = new URL('../../../plugins/internet-archive/', import.meta.url
 type Reply = { status: number; body: string };
 
 /** Arranca la caja en un contexto aislado y hace de "app": revisa sitios y contesta las peticiones. */
-function boot(code: string, hosts: string[], net: (url: string) => Reply, settings: Record<string, string> = {}) {
+function boot(code: string, hosts: string[], net: (url: string) => Reply, settings: Record<string, string> = {}, engine?: 'kino') {
   const handlers: ((e: { data: string }) => void)[] = [];
   const asked: string[] = [];
   const waits = new Map<number, (v: { ok: boolean; value?: unknown; error?: string }) => void>();
@@ -21,7 +21,7 @@ function boot(code: string, hosts: string[], net: (url: string) => Reply, settin
   const toBox = (m: unknown) => setTimeout(() => handlers.forEach((h) => h({ data: JSON.stringify(m) })), 0);
   const fromBox = (s: string) => {
     const m = JSON.parse(s) as Record<string, unknown>;
-    if (m.t === 'ready') toBox({ t: 'load', code, settings, store: {} });
+    if (m.t === 'ready') toBox({ t: 'load', code, engine, settings, store: {} });
     else if (m.t === 'loaded' || m.t === 'loadError') loaded(m);
     else if (m.t === 'fetch') {
       const url = String(m.url);
@@ -171,4 +171,41 @@ test('Internet Archive: la misma película en varias calidades → la mejor, no 
   assert.equal(await pick(files.slice(0, -1).map((f) => ({ ...f, height: undefined }))), 'X_256k.mp4');
   // Si solo existe la chiquita, se usa.
   assert.equal(await pick(files.slice(0, 1)), 'X_64k.mp4');
+});
+
+test('Kino: referencias de catálogo, búsqueda, capítulos y reproducción', async () => {
+  const code = `
+    const book = { kind: 'podcast', id: 'local', ref: 'libro:1', title: 'Cuentos' };
+    export async function home() {
+      return [{ id: 'fila', title: 'Audio', items: [book, { ...book, ref: 'disco', kind: 'music' }] }];
+    }
+    export async function search({ q }) { return q === book.title ? [book] : []; }
+    export async function episodes(ref) {
+      return { episodes: [{ ref: ref + ':2', season: 1, number: 2, title: 'Dos', durationMs: 64000 }] };
+    }
+    export async function resolve(ref) { return { url: 'https://medio.test/' + ref }; }
+  `;
+  const box = boot(code, ['medio.test'], () => assert.fail('Red inesperada'), {}, 'kino');
+  assert.equal((await box.ready).t, 'loaded');
+  const [row] = normalizeRows(await box.call('home'));
+  assert.deepEqual(row.items.map(i => i.type), ['series', 'series']);
+  assert.deepEqual(normalizeItems(await box.call('search', 'Cuentos')), [row.items[0]]);
+  const [chapter] = normalizeEpisodes(await box.call('episodes', row.items[0].id));
+  assert.equal(chapter.episode, 2);
+  assert.equal(chapter.durationSec, 64);
+  assert.equal(normalizeStream(await box.call('resolve', chapter.id), ['medio.test']).url, 'https://medio.test/libro:1:2');
+});
+
+test('Kino: película, permiso de red y rechazo de fuentes DRM', async () => {
+  const box = boot(`
+    export async function resolve(ref) {
+      if (ref === 'protegido') return { drm: {} };
+      const r = await kino.fetch('https://' + ref + '/video');
+      return { url: r.url, durationMs: 90500 };
+    }
+  `, ['medio.test'], () => ({ status: 200, body: '' }), {}, 'kino');
+  assert.equal((await box.ready).t, 'loaded');
+  assert.equal(normalizeStream(await box.call('resolve', 'medio.test'), ['medio.test']).durationSec, 91);
+  await assert.rejects(box.call('resolve', 'otro.test'), /bloqueado/);
+  await assert.rejects(box.call('resolve', 'protegido'), /no compatible/);
 });

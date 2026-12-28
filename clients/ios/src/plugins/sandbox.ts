@@ -99,7 +99,9 @@ const RUNTIME = `(function () {
     });
     var exports = new Function('kino', '"use strict";\\n' + body + '\\nreturn {' + names.map(function (n) { return JSON.stringify(n) + ':' + n; }).join(',') + '};')(kino);
     function item(i) {
-      return Object.assign({}, i, { id: i.ref || i.id, type: i.kind === 'series' ? 'series' : 'movie', description: i.overview || i.description });
+      // La vista de series permite elegir disco y pista sin cambiar el reproductor.
+      var tracks = !!exports.episodes && (i.kind === 'music' || i.kind === 'podcast');
+      return Object.assign({}, i, { id: i.ref || i.id, type: i.kind === 'series' || tracks ? 'series' : 'movie', description: i.overview || i.description });
     }
     function items(list) { return Array.isArray(list) ? list.filter(function (i) { return i && typeof i === 'object'; }).map(item) : []; }
     function page(p) { return Array.isArray(p) ? items(p) : { items: items(p && p.items), next: p && p.next }; }

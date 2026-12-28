@@ -94,3 +94,29 @@ test('enlace a reproducir: solo de sitios declarados, cabeceras limpias', () => 
   assert.throws(() => normalizeStream({ url: 'https://otro.test/a.mp4' }, hosts), /no declaró/);
   assert.throws(() => normalizeStream({}, hosts), /enlace/);
 });
+
+const kino = { id: 'demo', name: 'Demo', entry: 'plugin.js', hosts: ['medio.test'], capabilities: ['home', 'resolve'] };
+
+test('Kino conserva la versión y separa los identificadores del formato nativo', () => {
+  for (const apiVersion of [8, 37]) {
+    const m = parsePluginManifest({ ...kino, apiVersion }, MANIFEST_URL);
+    assert.equal(m.apiVersion, apiVersion);
+    assert.equal(m.engine, 'kino');
+    assert.equal(m.id, 'kino.demo');
+  }
+  const native = parsePluginManifest({ ...kino, tmaxPlugin: 1, apiVersion: 8 }, MANIFEST_URL);
+  assert.equal(native.id, 'demo');
+  assert.equal(native.engine, undefined);
+});
+
+test('Kino rechaza versiones desconocidas, permisos abiertos y código sin HTTPS', () => {
+  for (const apiVersion of [7, 9, 38, '8', null]) {
+    assert.throws(() => parsePluginManifest({ ...kino, apiVersion }, MANIFEST_URL), /API de Kino/);
+  }
+  for (const apiVersion of [8, 37]) {
+    for (const extra of [{ hosts: [] }, { hosts: ['localhost'] }, { capabilities: [] },
+      { fetchHosts: 'any' }, { streamHosts: 'any' }, { liveStreamHosts: 'any' }, { entry: 'http://medio.test/a.js' }]) {
+      assert.throws(() => parsePluginManifest({ ...kino, apiVersion, ...extra }, MANIFEST_URL));
+    }
+  }
+});
