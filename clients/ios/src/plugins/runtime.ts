@@ -135,7 +135,7 @@ export function handleBoxMessage(key: string, data: string, send: (s: string) =>
       void (async () => {
         const [code, info, store] = await Promise.all([getPluginCode(b.id), getPlugin(b.id), getPluginStore(b.id)]);
         if (!code || !info) return b.startFail(new PluginError('Ese plugin ya no está instalado.'));
-        send(JSON.stringify({ t: 'load', code, settings: info.settings, store }));
+        send(JSON.stringify({ t: 'load', code, engine: info.manifest.engine, settings: info.settings, store }));
       })().catch((e: unknown) => b.startFail(new PluginError(String(e))));
       break;
     case 'loaded':
@@ -177,7 +177,7 @@ const BAD_HEADER = /^(host|content-length|connection|transfer-encoding|upgrade|t
 async function doFetch(b: Box, m: Record<string, unknown>): Promise<Record<string, unknown>> {
   const id = m.id;
   const url = typeof m.url === 'string' ? m.url : '';
-  if (!hostAllowed(url, b.manifest.hosts)) {
+  if (!hostAllowed(url, b.manifest.hosts) || (b.manifest.engine === 'kino' && !url.startsWith('https://'))) {
     log(b, `bloqueado: quiso conectarse a un sitio que no declaró`);
     return { t: 'fetched', id, ok: false, error: 'T-Max bloqueó esa conexión: el sitio no está en el manifiesto del plugin.' };
   }
