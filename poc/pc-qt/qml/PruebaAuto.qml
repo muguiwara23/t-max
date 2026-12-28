@@ -214,7 +214,7 @@ Item {
             const s = p.pasos[p.paso];
             if (!s) { control.restablecer(); running = false; prueba.terminar("OK\n" + p.notas.join("\n"), true); return; }
             if (s[0] === "foto") { prueba.foto(p.r, s[1]); p.paso++; p.con = 0; p.t0 = now; return; }
-            if (p.con === 0) { if (typeof s[1] === "function") s[1](); else if (s[1] !== null) control.apretar(s[1]); p.con = 1; p.t0 = now; return; }
+            if (p.con === 0) { registro.paso("prueba: " + s[0]); if (typeof s[1] === "function") s[1](); else if (s[1] !== null) control.apretar(s[1]); p.con = 1; p.t0 = now; return; }
             if (now - p.t0 < 400) return;
             if (s[2]()) { p.notas.push("✓ " + s[0] + " (" + (now - p.t0) + " ms)"); p.paso = p.paso === 0 && prueba.desde ? p.pasos.findIndex((x) => x[0] === prueba.desde) : p.paso + 1; p.con = 0; p.t0 = now; }
             else if (now - p.t0 > prueba.limite) { running = false; prueba.foto(p.r, "falla"); prueba.terminar("FALLA en: " + s[0] + " · modo " + p.r.modo + " capa " + p.r.capa + " video " + p.r.video.estado + " " + p.r.video.mensaje + " mensajes " + JSON.stringify([p.r.progreso, p.r.listas.map((l) => l.nombre + ":" + l.error), p.r.grupos.cuantos, p.r.canales.cuantos]) + " ventana " + p.r.width + "x" + p.r.height + " " + p.porque + "\n" + p.notas.join("\n"), false); }

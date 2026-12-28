@@ -142,5 +142,10 @@ except subprocess.TimeoutExpired:
     code = 'se quedó trabada'
 print(r.read_text(encoding='utf-8') if r.exists() else 'La app no dejó resultado.')
 print('código de salida:', code)
+# Si la app se cayó, su registro sigue ahí: dice en qué paso iba y qué pieza falló.
+datos = pathlib.Path(os.environ['APPDATA']) if os.name == 'nt' else pathlib.Path(os.environ.get('XDG_DATA_HOME') or pathlib.Path.home() / '.local/share')
+pasos = datos / 'T-Max' / 'T-Max Qt (prueba automatica)' / 'pasos.txt'
+if code != 0 and pasos.exists():
+    print('--- últimos pasos ---', *pasos.read_text(encoding='utf-8', errors='replace').splitlines()[-25:], sep='\n')
 if falta: print('el portal rechazó:', falta[:5])
 sys.exit(0 if code == 0 and r.exists() and r.read_text(encoding='utf-8').startswith('OK') else 1)
