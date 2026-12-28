@@ -37,6 +37,7 @@ const FETCH_TIMEOUT = 30000;
 const MAX_BODY = 8 * 1024 * 1024;
 
 interface Pending {
+  hints?: Set<string>;
   res: (v: unknown) => void;
   rej: (e: Error) => void;
   timer: ReturnType<typeof setTimeout>;
@@ -175,12 +176,26 @@ export function handleBoxMessage(key: string, data: string, send: (s: string) =>
       b.calls.delete(Number(m.id));
       clearTimeout(p.timer);
       if (m.ok) p.res(m.value);
-      else p.rej(new PluginError(String(m.error ?? 'Error del plugin')));
+      else {
+        const detail = String(m.error ?? 'Error del plugin');
+        const hints = [...(p.hints ?? [])].filter(h => !detail.includes(h));
+        p.rej(new PluginError([detail, ...hints].join(' · ')));
+      }
       break;
     }
     case 'service':
     case 'fetch': {
-      const reply = (r: unknown) => { if (boxes.get(b.id) === b) send(JSON.stringify(r)); };
+      // Solo asociar un fallo si hay una única operación candidata en esta caja.
+      const pending = b.calls.size === 1 ? [...b.calls.values()][0] : undefined;
+      const reply = (r: Record<string, unknown>) => {
+        if (boxes.get(b.id) !== b) return;
+        if (pending && b.manifest.engine === 'kino' && !r.ok && typeof r.error === 'string') {
+          const source = m.t === 'fetch' ? 'Red' : m.service === 'call' ? 'Proveedor' : 'TMDB';
+          pending.hints ??= new Set();
+          if (pending.hints.size < 3) pending.hints.add(source + ' · ' + r.error);
+        }
+        send(JSON.stringify(r));
+      };
       if (b.manifest.engine === 'kino' && (b.busy >= 12 || !b.budget.take('total', 600, 600000))) {
         reply({ t: 'fetched', id: m.id, ok: false, code: 'rate_limited', error: 'Demasiadas solicitudes. Espera un momento.' });
         break;
@@ -294,7 +309,7 @@ async function service(b: Box, m: Record<string, unknown>) {
       not_declared: 'Función no declarada.', provider_missing: 'Falta un proveedor compatible y activo.',
       provider_busy: 'Proveedor ocupado.', provider_failed: 'Falló el proveedor.',
       bad_input: 'Datos de entrada inválidos.', bad_output: 'Respuesta del proveedor inválida.',
-      unavailable: 'Servicio no disponible.',
+      invalid_key: 'Revisa la clave configurada en Ajustes.', unavailable: 'Servicio no disponible.',
     };
     const code = e instanceof Error && Object.prototype.hasOwnProperty.call(errors, e.message) ? e.message : 'unavailable';
     return { ...base, ok: false, code, error: errors[code] };

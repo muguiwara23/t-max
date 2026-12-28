@@ -292,6 +292,7 @@ export async function pluginMetadata(path: string, params?: unknown): Promise<Re
     const res = await fetch(TMDB + query.replace('?', '?' + auth.query), {
       headers: auth.headers, signal: ctrl.signal, redirect: 'error', credentials: 'omit',
     });
+    if (res.status === 401 || res.status === 403) throw Error('invalid_key');
     if (res.status === 404) throw Error('not_found');
     if (res.status === 429) throw Error('rate_limited');
     if (!res.ok) throw Error('unavailable');

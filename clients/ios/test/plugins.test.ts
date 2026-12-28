@@ -410,3 +410,27 @@ test('Kino solo publica las funciones de protocolo del proveedor', async () => {
   assert.equal(await box.call('proto_movies_one', { id: 7 }), 7);
   await assert.rejects(box.call('internal'), /no sabe hacer/);
 });
+
+test('Kino admite alias en el bloque de exportaciones y conserva el nombre público', async () => {
+  const box = boot(`
+    function search2({q}) { return [{ ref: 'uno', title: q }]; }
+    function play() { return {url: 'https://medio.test/demo'}; }
+    export {
+      search2 as search,
+      play as resolve,
+    }
+  `, [], () => assert.fail(), {}, 'kino');
+  assert.equal((await box.ready).t, 'loaded');
+  assert.deepEqual(await box.call('search', 'Demo'), [{ id: 'uno', ref: 'uno', title: 'Demo', type: 'movie' }]);
+  await assert.rejects(box.call('search2'), /no sabe hacer/);
+});
+
+test('Kino muestra el mensaje para la persona y evita exponer la dirección interna', async () => {
+  const box = boot(`
+    export function resolve() {
+      throw kino.error('not_found', 'https://medio.test/video', { userMessage: 'Sin fuentes' });
+    }
+  `, [], () => assert.fail(), {}, 'kino');
+  await box.ready;
+  await assert.rejects(box.call('resolve', 'uno'), { message: 'Sin fuentes' });
+});

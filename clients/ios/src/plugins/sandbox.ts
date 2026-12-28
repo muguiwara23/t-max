@@ -69,19 +69,24 @@ const RUNTIME = `(function () {
   // Compatibilidad de catálogo Kino: las llamadas siguen pasando por el puente tmax.
   function loadKino(code, useCatalog, apiVersion, env) {
     var names = [];
+    function addName(local, exported) {
+      if (exported === '__proto__' || names.some(function (x) { return x.key === exported; })) throw new Error('Exportación duplicada o reservada.');
+      names.push({ local: local, key: exported });
+    }
     // Subconjunto explícito: un módulo autónomo con funciones exportadas, sin imports.
     var body = code.replace(/^\\s*export\\s+(async\\s+)?function\\s+([A-Za-z_$][\\w$]*)\\s*\\(/gm, function (_, asyncPart, name) {
-      names.push(name);
+      addName(name, name);
       return (asyncPart || '') + 'function ' + name + '(';
     });
     body = body.replace(/^\\s*export\\s+const\\s+([A-Za-z_$][\\w$]*)\\s*=/gm, function (_, name) {
-      names.push(name);
+      addName(name, name);
       return 'const ' + name + ' =';
     });
     body = body.replace(/^\\s*export\\s*\\{([\\w$,\\s]+)\\}[ \\t]*;?[ \\t]*$/gm, function (_, list) {
       list.split(',').map(function (n) { return n.trim(); }).filter(Boolean).forEach(function (n) {
-        if (!/^[A-Za-z_$][\\w$]*$/.test(n)) throw new Error('Exportación no admitida.');
-        names.push(n);
+        var pair = /^([A-Za-z_$][\\w$]*)(?:\\s+as\\s+([A-Za-z_$][\\w$]*))?$/.exec(n);
+        if (!pair) throw new Error('Exportación no admitida.');
+        addName(pair[1], pair[2] || pair[1]);
       });
       return '';
     });
@@ -257,14 +262,19 @@ const RUNTIME = `(function () {
         return Object.assign({}, r, { text: function () { return text; }, json: function () { return JSON.parse(text); } });
       },
       config: Object.freeze({ get: configValue, all: function () { return JSON.parse(JSON.stringify(settings)); } }), storage: storage, log: Object.freeze(log),
-      error: function (code, message) { var e = new Error(message || code); e.code = code; e.userMessage = message || code; return e; },
+      error: function (code, message, options) {
+        var e = new Error(message || code);
+        e.code = code;
+        e.userMessage = options && typeof options.userMessage === 'string' && options.userMessage.trim() || message || code;
+        return e;
+      },
       rank: Object.freeze({
         shortQuery: function (q) { var full = typeof q === 'string' ? q.trim() : '', head = full.split(/[:,|–—]/)[0].trim(); return head.length >= 3 ? head : full; },
         filterRelevant: function (items, titles, select) { return (Array.isArray(items) ? items : []).filter(function (i) { return score(i, titles, select) >= 0.60; }); },
         sortBySimilarity: function (items, titles, select) { return (Array.isArray(items) ? items : []).slice().sort(function (a, b) { return score(b, titles, select) - score(a, titles, select); }); }
       })
     });
-    var exports = new Function('kino', '"use strict";\\n' + body + '\\nreturn {' + names.map(function (n) { return JSON.stringify(n) + ':' + n; }).join(',') + '};')(kino);
+    var exports = new Function('kino', '"use strict";\\n' + body + '\\nreturn {' + names.map(function (n) { return JSON.stringify(n.key) + ':' + n.local; }).join(',') + '};')(kino);
     function item(i) {
       // La vista de series permite elegir disco y pista sin cambiar el reproductor.
       var tracks = !String(i.ref || '').startsWith('st:') && !!exports.episodes && (i.kind === 'music' || i.kind === 'podcast');
