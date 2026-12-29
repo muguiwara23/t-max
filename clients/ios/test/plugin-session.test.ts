@@ -90,3 +90,32 @@ test('La caducidad permite una sola renovación automática', async () => {
   assert.ok(!c.advance(false, 20));
   assert.equal(count, 2);
 });
+
+test('Consultas y video separan cabeceras y reducen la referencia a su origen público', () => {
+  const host = (url: string) => url.startsWith('https://medio.test/') ? 'medio.test' : null;
+  const fields = [['Referer', 'https://medio.test/pagina?q=dato'], ['Origin', 'https://medio.test/a'],
+    ['Accept', 'text/html,*/*;q=0.8'], ['Accept-Language', 'es-MX,es;q=0.9'], ['Cookie', 'dato'],
+    ['User-Agent', 'Demo/1.0'], ['Host', 'otro.test'], ['Range', 'bytes=2-9']];
+  const video = { Referer: 'https://medio.test/', 'User-Agent': 'Demo/1.0' };
+  assert.deepEqual(publicVideoHeaders(fields, 'video', host), video);
+  assert.deepEqual(publicVideoHeaders(fields, 'query', host), {
+    ...video, Accept: 'text/html,*/*;q=0.8', 'Accept-Language': 'es-MX,es;q=0.9',
+  });
+  assert.deepEqual(publicVideoHeaders({ Referer: 'https://a.local/', Accept: 'a\r\nb' }, 'query', host), {});
+  assert.deepEqual(publicVideoHeaders([...fields, ['accept', 'otro']], 'query', host).Accept, undefined);
+});
+
+test('Un error sin alternativas permite una sola renovación automática, incluso si llegan dos eventos', async () => {
+  type Item = { n: number; retrySource?: () => Promise<Item> };
+  const choices = new PlaybackChoices<Item>();
+  let calls = 0;
+  const load = async (): Promise<Item> => ({ n: ++calls, retrySource: load });
+  await choices.open(load);
+  assert.ok(!choices.hasNext && !choices.advance(true));
+  assert.ok(choices.advance());
+  assert.ok(!choices.advance());
+  choices.cancel();
+  assert.equal((await choices.open(load))?.n, 2);
+  assert.ok(!choices.advance());
+  assert.equal(calls, 2);
+});

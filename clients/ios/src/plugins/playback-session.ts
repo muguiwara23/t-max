@@ -17,22 +17,38 @@ export function inQueue(request: VodPlayRequest, id: string, item: string) {
 
 // Solo datos públicos de presentación. Nunca cookies, credenciales o rutas con parámetros.
 // Los recursos derivados del video también pueden recibir estos valores.
-export function publicVideoHeaders(raw: unknown) {
+export function publicVideoHeaders(raw: unknown, mode?: 'video' | 'query', publicHost?: (url: string) => string | null) {
   const headers: Record<string, string> = {};
   if (!raw || typeof raw !== 'object') return headers;
   const pairs: [string, unknown][] = [];
   if (Array.isArray(raw)) {
     for (const pair of raw.slice(0, 20)) {
-      if (pair && typeof pair.name === 'string') pairs.push([pair.name, pair.value]);
+      if (Array.isArray(pair) && typeof pair[0] === 'string') pairs.push([pair[0], pair[1]]);
+      else if (pair && typeof pair.name === 'string') pairs.push([pair.name, pair.value]);
     }
   } else pairs.push(...Object.entries(raw).slice(0, 20));
   const keys = new Set<string>();
   for (const [name, value] of pairs) {
     const k = name.toLowerCase();
-    if (keys.has(k)) return {};
+    if (!['user-agent', 'referer', 'origin', 'accept', 'accept-language'].includes(k)) continue;
+    if (keys.has(k)) {
+      for (const key of Object.keys(headers)) if (key.toLowerCase() === k) delete headers[key];
+      continue;
+    }
     keys.add(k);
     if (typeof value !== 'string' || !/^[ -~]{1,512}$/.test(value)) continue;
     if (k === 'user-agent' && /^[a-z0-9][a-z0-9 ()+._;/,:-]*$/i.test(value)) headers['User-Agent'] = value;
+    if (mode === 'query' && /^[a-z0-9*+.,;/= _-]+$/i.test(value)) {
+      if (k === 'accept') headers.Accept = value;
+      if (k === 'accept-language') headers['Accept-Language'] = value;
+    }
+    if (mode && (k === 'referer' || k === 'origin')) {
+      // Solo el origen público. La ruta puede contener identificadores o firmas.
+      const host = publicHost?.(value);
+      if (host && k === 'referer') headers.Referer = 'https://' + host + '/';
+      if (host && k === 'origin' && /^https:\/\/[^/?#]+\/?$/i.test(value)) headers.Origin = 'https://' + host;
+      continue;
+    }
     if ((k === 'referer' || k === 'origin') && /^https:\/\/(?:[a-z0-9-]+\.)+[a-z]{2,63}(?::443)?\/?$/i.test(value)) {
       headers[k === 'origin' ? 'Origin' : 'Referer'] = value;
     }
@@ -85,7 +101,7 @@ export function trackUrls(raw: unknown, allowed: (url: string) => boolean) {
 }
 
 // Una cola por título. No repetir la misma alternativa por eventos de error duplicados.
-export class PlaybackChoices<T extends { nextSource?: () => Promise<T>; expiresAt?: number }> {
+export class PlaybackChoices<T extends { retrySource?: () => Promise<T>; nextSource?: () => Promise<T>; expiresAt?: number }> {
   private current?: T;
   private pending?: () => Promise<T>;
   private generation = 0;
@@ -114,8 +130,10 @@ export class PlaybackChoices<T extends { nextSource?: () => Promise<T>; expiresA
       this.refreshed = true;
       this.pending = undefined;
     } else {
-      if (!this.current.nextSource) return false;
-      this.pending = this.current.nextSource;
+      const next = this.current.nextSource ?? (!manual && !this.refreshed ? this.current.retrySource : undefined);
+      if (!next) return false;
+      if (!this.current.nextSource) this.refreshed = true;
+      this.pending = next;
     }
     this.current = undefined;
     return true;

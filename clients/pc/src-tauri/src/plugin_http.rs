@@ -26,8 +26,32 @@ fn allow_redirect(post: bool, status: u16, hops: usize, origin: &reqwest::Url, n
         && next.password().is_none() && next.as_str().len() <= 8192
 }
 
+fn allowed_header(name: &str, value: &str) -> bool {
+    if !(1..=512).contains(&value.len()) || !value.bytes().all(|b| (32..=126).contains(&b)) {
+        return false;
+    }
+    match name {
+        "User-Agent" => value.as_bytes()[0].is_ascii_alphanumeric()
+            && value.bytes().all(|b| b.is_ascii_alphanumeric() || b" ()+._;/,:-".contains(&b)),
+        "Accept" | "Accept-Language" => value.bytes().all(|b| b.is_ascii_alphanumeric() || b"*+.,;/= _-".contains(&b)),
+        "Origin" | "Referer" => {
+            let Ok(url) = reqwest::Url::parse(value) else { return false };
+            let Some(domain) = url.domain() else { return false };
+            let suffix = domain.rsplit('.').next().unwrap_or("");
+            let slash = if name == "Referer" { "/" } else { "" };
+            value == format!("https://{domain}{slash}") && domain.contains('.')
+                && domain.split('.').all(|part| (1..=63).contains(&part.len())
+                    && !part.starts_with('-') && !part.ends_with('-')
+                    && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+                && suffix.len() >= 2 && suffix.bytes().all(|b| b.is_ascii_alphabetic())
+                && !matches!(suffix, "localhost" | "local" | "internal" | "lan" | "home" | "arpa" | "onion")
+        }
+        _ => false,
+    }
+}
+
 #[tauri::command]
-pub async fn plugin_request(url: String, form: Option<String>, timeout_ms: u64, max_bytes: Option<usize>, range_end: Option<usize>) -> Result<serde_json::Value, String> {
+pub async fn plugin_request(url: String, form: Option<String>, timeout_ms: u64, max_bytes: Option<usize>, range_end: Option<usize>, public_headers: Option<std::collections::BTreeMap<String, String>>) -> Result<serde_json::Value, String> {
     let denied = "Consulta de plugin bloqueada";
     let failed = "No se pudo consultar el sitio";
     let limit = max_bytes.unwrap_or(8 * 1024 * 1024);
@@ -35,6 +59,10 @@ pub async fn plugin_request(url: String, form: Option<String>, timeout_ms: u64, 
         return Err(denied.into());
     }
     if range_end.is_some_and(|n| form.is_some() || max_bytes.is_none() || n >= limit) {
+        return Err(denied.into());
+    }
+    let fields = public_headers.unwrap_or_default();
+    if fields.len() > 5 || fields.iter().any(|(k, v)| !allowed_header(k, v)) {
         return Err(denied.into());
     }
     let parsed = reqwest::Url::parse(&url).map_err(|_| denied)?;
@@ -67,7 +95,7 @@ pub async fn plugin_request(url: String, form: Option<String>, timeout_ms: u64, 
         .resolve_to_addrs(&host, &addresses)
         .timeout(std::time::Duration::from_millis(timeout_ms.clamp(500, 30000)))
         .build().map_err(|_| failed)?;
-    let request = match form {
+    let mut request = match form {
         Some(body) => {
             if body.len() > 65536 || !body.bytes().all(|b| (32..=126).contains(&b)) {
                 return Err(denied.into());
@@ -84,6 +112,9 @@ pub async fn plugin_request(url: String, form: Option<String>, timeout_ms: u64, 
             }
         }
     };
+    for (key, value) in fields {
+        request = request.header(key.as_str(), value);
+    }
     let mut response = request.send().await.map_err(|e| {
         if e.is_timeout() { "plugin_timeout" }
         else if e.is_connect() { "plugin_connect" }
@@ -119,6 +150,21 @@ pub async fn plugin_request(url: String, form: Option<String>, timeout_ms: u64, 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn solo_cabeceras_publicas() {
+        assert!(super::allowed_header("Referer", "https://medio.test/"));
+        assert!(super::allowed_header("Accept-Language", "es-MX,es;q=0.9"));
+        assert!(super::allowed_header("User-Agent", "Demo/1.0 (Video)"));
+        for name in ["Cookie", "Host", "Authorization", "Range", "Content-Type"] {
+            assert!(!super::allowed_header(name, "demo"));
+        }
+        for value in ["https://medio.test/a", "https://medio.test/?q=x", "https://127.0.0.1/",
+                      "https://a.local/", "https://medio.test:444/", "https://a@medio.test/"] {
+            assert!(!super::allowed_header("Referer", value));
+        }
+        assert!(!super::allowed_header("User-Agent", "Demo\r\nX: y"));
+    }
+
     #[test]
     fn formulario_sin_reenvio() {
         let a = super::reqwest::Url::parse("https://medio.test/form").unwrap();

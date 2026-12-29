@@ -119,3 +119,9 @@ test('Proveedor y plugin conservan sus formatos distintos sin filtrar valores al
     'Antes de validar · enlaces 1 · cabeceras sí · subtítulos 1 · audios 1 · alternativas 1');
   assert.equal(streamSummary({ scores: [1] }, true), null);
 });
+
+test('El diagnóstico del proveedor distingue fallos conocidos sin copiar texto remoto', () => {
+  assert.match(streamSummary({ streams: [], error: 'needs_browser' }, true)!, /requiere navegador/);
+  assert.match(streamSummary({ streams: [], error: 'dead' }, true)!, /enlace inactivo/);
+  assert.doesNotMatch(streamSummary({ streams: [], error: 'dato privado' }, true)!, /privado/);
+});

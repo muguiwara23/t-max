@@ -90,6 +90,21 @@ export function providerInfo(provides: unknown, door: string, methods: string[])
   });
 }
 
+export function failureCategory(code: unknown): string {
+  switch (code) {
+    case 'needs_browser': return 'requiere navegador';
+    case 'dead': return 'enlace inactivo';
+    case 'bad_request': return 'solicitud inválida';
+    case 'not_found': return 'recurso no encontrado';
+    case 'unavailable': return 'servicio no disponible';
+    case 'timeout': return 'tiempo agotado';
+    case 'TypeError': return 'tipo de dato o función incompatible';
+    case 'ReferenceError': return 'referencia no disponible';
+    case 'SyntaxError': return 'formato inválido';
+    default: return 'indicó error';
+  }
+}
+
 // Nunca incluir valores, URL, mensajes ni nombres recibidos del plugin en el registro.
 export function streamSummary(value: unknown, provider: boolean): string | null {
   if (!record(value)) return null;
@@ -100,7 +115,7 @@ export function streamSummary(value: unknown, provider: boolean): string | null 
   const withHeaders = valid.some(item => record(item.headers) ? Object.keys(item.headers).length : Array.isArray(item.headers) && item.headers.length);
   const count = (items: unknown) => Array.isArray(items) ? items.length : 0;
   const info = 'enlaces ' + urls + ' · cabeceras ' + (withHeaders ? 'sí' : 'no') + ' · subtítulos ' + count(value.subtitles);
-  return provider ? 'Proveedor · ' + info + (value.error ? ' · indicó error' : '') :
+  return provider ? 'Proveedor · ' + info + (value.error ? ' · ' + failureCategory(value.error) : '') :
     'Antes de validar · ' + info + ' · audios ' + count(value.audioTracks) + ' · alternativas ' + count(value.alternatives);
 }
 

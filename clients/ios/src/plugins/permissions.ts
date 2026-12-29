@@ -1,5 +1,5 @@
 // Una instancia por caja. No persiste decisiones ni comparte permisos entre plugins.
-export type PermissionKind = 'consulta' | 'envío de formulario' | 'reproducción' | 'RSS' | 'audio' | 'metadatos' | 'comunicación' | 'cabeceras de video' | 'pistas adicionales';
+export type PermissionKind = 'consulta' | 'envío de formulario' | 'reproducción' | 'RSS' | 'audio' | 'metadatos' | 'comunicación' | 'cabeceras de consulta' | 'cabeceras de video' | 'pistas adicionales';
 export interface Decision {
   key: string;
   kind: PermissionKind;
@@ -39,7 +39,7 @@ export class DomainPermissions {
 }
 
 // Una consulta de lectura nunca autoriza a enviar datos. Solo formularios pequeños
-// codificados en ASCII, sin archivos, cookies ni cabeceras suministradas por el módulo.
+// codificados en ASCII, sin archivos ni cookies. Las cabeceras públicas se autorizan aparte.
 export function formProblem(declared: boolean, desktop: boolean, body: unknown, headers: unknown): string | null {
   if (!declared) return 'POST bloqueado. El dominio no figura en el manifiesto.';
   if (!desktop) return 'POST con permiso temporal disponible solo en PC.';

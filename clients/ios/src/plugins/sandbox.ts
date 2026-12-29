@@ -386,7 +386,7 @@ const RUNTIME = `(function () {
       Promise.resolve()
         .then(function () { return fn.apply(plugin, Array.isArray(m.args) ? m.args : []); })
         .then(function (v) { post({ t: 'result', id: m.id, ok: true, value: v === undefined ? null : v }); },
-              function (err) { post({ t: 'result', id: m.id, ok: false, error: errText(err) }); });
+              function (err) { post({ t: 'result', id: m.id, ok: false, category: err && String(err.code || err.name || '').slice(0, 40), error: errText(err) }); });
     } else if (m.t === 'fetched') {
       var w = waits[m.id];
       if (!w) return;

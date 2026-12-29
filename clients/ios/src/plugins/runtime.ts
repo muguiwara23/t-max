@@ -26,7 +26,7 @@ import { backupSources, expiry, publicVideoHeaders, supportedSource, trackUrls }
 import { pc } from '../platform/pc';
 import { hasPluginMetadataKey, pluginArt, pluginMetadata } from '../data/meta';
 import { lookup, MetadataCache, MetadataQueue, tmdbQuery } from './metadata';
-import { prefixEnd, streamSummary, authorDoor, providerInfo, checked, contract, destination, repoOf, RequestBudget } from './protocol';
+import { failureCategory, prefixEnd, streamSummary, authorDoor, providerInfo, checked, contract, destination, repoOf, RequestBudget } from './protocol';
 import { Alert, Platform } from 'react-native';
 import { logEvent } from '../data/diag';
 import { type PluginInfo, pluginOptions, listPlugins, pluginSession, getPlugin, getPluginCode, getPluginStore, onPluginCodeChanged, setPluginStore } from '../data/plugins';
@@ -64,6 +64,7 @@ interface Box {
   calls: Map<number, Pending>;
   idle: ReturnType<typeof setTimeout> | null;
   logs: number;
+  grantedHeadersLogged?: boolean;
   lastLog?: string;
   grants: DomainPermissions;
   session?: ReturnType<typeof pluginSession>;
@@ -184,6 +185,7 @@ export function handleBoxMessage(key: string, data: string, send: (s: string) =>
       clearTimeout(p.timer);
       if (m.ok) p.res(m.value);
       else {
+        if (p.stage === 'resolve' && b.manifest.engine === 'kino') log(b, 'resolve · ' + failureCategory(m.category));
         const detail = String(m.error ?? 'Error del plugin');
         const hints = [...(p.hints ?? [])].filter(h => !detail.includes(h));
         p.rej(new PluginError([detail, ...hints].join(' · ')));
@@ -464,8 +466,22 @@ async function doFetch(b: Box, m: Record<string, unknown>): Promise<Record<strin
       if (typeof v === 'string' && /^[A-Za-z0-9-]{1,64}$/.test(k) && !BAD_HEADER.test(k) && !/[\r\n]/.test(v)) headers[k] = v;
     }
   }
+  if (gated && feed) {
+    const offered = publicVideoHeaders(m.headers, 'query', kinoAudioHost);
+    const names = Object.keys(offered).sort();
+    if (names.length) {
+      const approved = await askDomain(b, feed + ' · ' + names.join(', '), 'cabeceras de consulta');
+      if (!inProgress()) return block('Consulta vencida.');
+      if (approved) Object.assign(headers, offered);
+      if (!approved) log(b, 'Consulta sin permiso para cabeceras opcionales.');
+      else if (!b.grantedHeadersLogged) {
+        b.grantedHeadersLogged = true;
+        log(b, 'Primera consulta con cabeceras autorizadas · ' + names.join(', '));
+      }
+    }
+  }
   const end = gated && method === 'GET' && limit !== null ? prefixEnd(m.headers, limit) : null;
-  if (end !== null) headers.Range = 'bytes=0-' + end;
+  if (!desktop && end !== null) headers.Range = 'bytes=0-' + end;
   const ctrl = new AbortController();
   const timeoutMs = gated && typeof m.timeoutMs === 'number' && Number.isFinite(m.timeoutMs) && m.timeoutMs > 0
     ? Math.max(500, Math.min(FETCH_TIMEOUT, Math.ceil(m.timeoutMs))) : FETCH_TIMEOUT;
@@ -479,7 +495,7 @@ async function doFetch(b: Box, m: Record<string, unknown>): Promise<Record<strin
       headers['Content-Type'] = 'application/json';
     }
     if (external && desktop) {
-      const r = await desktop.pluginRequest(url, post ? String(m.body) : null, timeoutMs, limit, end);
+      const r = await desktop.pluginRequest(url, post ? String(m.body) : null, timeoutMs, limit, end, headers);
       return { t: 'fetched', id, ok: true, status: r.status, body: r.body, url: r.url || url, headers: r.headers ?? {}, truncated: r.truncated };
     }
     const res = await fetch(url, { method, headers, body: payload, signal: ctrl.signal,
@@ -618,6 +634,7 @@ export interface PlaybackSource extends PluginStream {
   audioUrls?: string[];
   expiresAt?: number;
   mime?: string;
+  retrySource?: () => Promise<PlaybackSource>;
   nextSource?: () => Promise<PlaybackSource>;
 }
 
@@ -642,14 +659,14 @@ export async function pluginResolve(id: string, itemId: string): Promise<Playbac
     const options = backupSources(r.value, itemId);
     const tried = new Set<string>();
     const active = () => boxes.get(id) === r.box;
-    const authorize = async (raw: unknown, timestamp: number): Promise<PlaybackSource> => {
+    const authorize = async (raw: unknown, timestamp: number, renewing = false): Promise<PlaybackSource> => {
       if (!active() || !supportedSource(raw)) throw new PluginError('Fuente no disponible.');
       const address = typeof raw.url === 'string' ? raw.url : '';
       const host = kinoPermissionHost(r.manifest, address, 'reproducción');
       if (!host || tried.has(address)) throw new PluginError('Destino de reproducción no permitido o repetido.');
       if (!await askDomain(r.box, host, 'reproducción')) throw new PluginError('Reproducción denegada. Revisa Ajustes → Plugins.');
       tried.add(address);
-      const allowed = publicVideoHeaders(raw.headers);
+      const allowed = publicVideoHeaders(raw.headers, 'video', kinoAudioHost);
       const names = Object.keys(allowed).sort();
       const grant = names.length > 0 && await askDomain(r.box, host + ' · ' + names.join(', ') +
         ' (incluye segmentos y redirecciones)', 'cabeceras de video');
@@ -666,6 +683,29 @@ export async function pluginResolve(id: string, itemId: string): Promise<Playbac
       if (typeof raw.mime === 'string' && /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(raw.mime)) stream.mime = raw.mime;
       stream.expiresAt = expiry(raw.expiresInSeconds, timestamp);
       if (options.length) stream.nextSource = nextSource;
+      else if (!renewing && tried.size === 1) {
+        // Sin alternativas, renovar una sola vez y únicamente dentro de la misma caja.
+        stream.retrySource = async () => {
+          if (!active()) throw new PluginError('La sesión de reproducción terminó.');
+          log(r.box, 'Falló la apertura sin alternativas · solicitando un enlace nuevo.');
+          const fresh = await call(id, 'resolve', [itemId], r.box, active);
+          if (!active() || !supportedSource(fresh.value)) throw new PluginError('Fuente no disponible.');
+          options.push(...backupSources(fresh.value, itemId));
+          if (fresh.value.url === address) {
+            // Una misma URL puede venir con cabeceras nuevas. Volver a pedir los permisos pertinentes.
+            tried.delete(address);
+            const updated = await authorize(fresh.value, Date.now(), true);
+            const keys = new Set([...Object.keys(stream.headers), ...Object.keys(updated.headers)]);
+            if ([...keys].some(key => stream.headers[key] !== updated.headers[key])) return updated;
+          }
+          if (!fresh.value.url || tried.has(String(fresh.value.url))) {
+            if (options.length) return nextSource();
+            log(r.box, 'El plugin devolvió el mismo enlace o ninguno.');
+            throw new PluginError('No hay otro enlace disponible.');
+          }
+          return authorize(fresh.value, Date.now(), true);
+        };
+      }
       log(r.box, 'Video autorizado · cabeceras ' + (grant ? names.join(', ') : 'ninguna') +
         ' · subtítulos ' + stream.subtitles.length + ' · audios ' + (stream.audioUrls?.length ?? 0) +
         ' · alternativas ' + options.length);
