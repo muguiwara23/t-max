@@ -1,5 +1,5 @@
 // Una instancia por caja. No persiste decisiones ni comparte permisos entre plugins.
-export type PermissionKind = 'consulta' | 'envío de formulario' | 'reproducción' | 'RSS' | 'audio' | 'metadatos' | 'comunicación';
+export type PermissionKind = 'consulta' | 'envío de formulario' | 'reproducción' | 'RSS' | 'audio' | 'metadatos' | 'comunicación' | 'cabeceras de video';
 export interface Decision {
   key: string;
   kind: PermissionKind;

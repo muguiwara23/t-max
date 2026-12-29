@@ -4,6 +4,8 @@ import { Platform } from 'react-native';
 
 export interface PcBridge {
   version: string;
+  openPlugins?: (request: import('../data/vod').VodPlayRequest, profile: string, signal: AbortSignal) => Promise<void>;
+  pluginStream?: (id: string, item: string) => Promise<import('@tmax/core').PluginStream>;
   pluginRequest: (url: string, form: string | null, timeoutMs: number, maxBytes: number | null, rangeEnd: number | null) => Promise<{ status: number; body: string; url: string; truncated: boolean; headers: Record<string, string> }>;
   setFullscreen: (on: boolean) => Promise<void>;
   isFullscreen: () => Promise<boolean>;

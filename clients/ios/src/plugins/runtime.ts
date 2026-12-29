@@ -22,6 +22,7 @@ import {
 } from '@tmax/core';
 
 import { formProblem, DomainPermissions, type PermissionKind } from './permissions';
+import { publicVideoHeaders } from './playback-session';
 import { pc } from '../platform/pc';
 import { hasPluginMetadataKey, pluginArt, pluginMetadata } from '../data/meta';
 import { lookup, MetadataCache, MetadataQueue, tmdbQuery } from './metadata';
@@ -262,7 +263,7 @@ async function askDomain(b: Box, host: string, kind: PermissionKind): Promise<bo
   if (boxes.get(b.id) !== b) return false;
   const allowed = await b.grants.request(kind, host, () => {
     const result = dialogs.then(() => new Promise<boolean>((resolve) => {
-      if (boxes.get(b.id) !== b || ((!['reproducción', 'audio'].includes(kind)) && !b.calls.size)) return resolve(false);
+      if (boxes.get(b.id) !== b || ((!['reproducción', 'audio', 'cabeceras de video'].includes(kind)) && !b.calls.size)) return resolve(false);
       const timer = setTimeout(() => resolve(false), 45000);
       const finish = (ok: boolean) => { clearTimeout(timer); resolve(ok); };
       Alert.alert('Permiso temporal de ' + kind,
@@ -615,6 +616,8 @@ export async function pluginEpisodes(id: string, itemId: string): Promise<Plugin
 
 /** El enlace a reproducir: se verifica contra el manifiesto o el permiso explícito de esta caja. */
 export async function pluginResolve(id: string, itemId: string): Promise<PluginStream> {
+  const remote = pc()?.pluginStream;
+  if (remote) return remote(id, itemId);
   const r = await call(id, 'resolve', [itemId]).catch((error: unknown) => {
     const current = boxes.get(id);
     if (current?.manifest.engine === 'kino') log(current, 'resolve · El plugin falló antes de entregar un enlace.');
@@ -638,8 +641,14 @@ export async function pluginResolve(id: string, itemId: string): Promise<PluginS
       throw new PluginError('Reproducción bloqueada. Se requiere un dominio permitido con HTTPS en el puerto 443.');
     }
     if (!await askDomain(r.box, host, 'reproducción')) throw new PluginError('Reproducción denegada. Revisa Ajustes → Plugins.');
-    // Un permiso para un enlace directo no autoriza cabeceras ni recursos adicionales.
-    const direct = normalizeStream({ url, durationSec: (r.value as PluginStream).durationSec }, [host]);
+    const stream = r.value as PluginStream;
+    const allowed = publicVideoHeaders(stream.headers);
+    const names = Object.keys(allowed).sort();
+    const grant = names.length > 0 && await askDomain(r.box, host + ' · ' + names.join(', ') +
+      ' (incluye segmentos y redirecciones)', 'cabeceras de video');
+    if (boxes.get(id) !== r.box) throw new PluginError('La sesión de reproducción terminó.');
+    const direct = normalizeStream({ url, durationSec: stream.durationSec, headers: grant ? allowed : {} }, [host]);
+    if (stream.headers) log(r.box, 'Cabeceras de video autorizadas: ' + Object.keys(direct.headers).length);
     log(r.box, 'resolve · Enlace directo validado para el reproductor.');
     return direct;
   }

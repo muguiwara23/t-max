@@ -1,5 +1,5 @@
 // T-Max TV: pestaña "Plugins" (aparece en la barra solo si hay alguno encendido). Filas del plugin, "Ver más",
-// búsqueda con el teclado de la TV, ficha y episodios. Reproduce con el mismo reproductor de Películas/Series.
+// búsqueda con el teclado de la TV, ficha y episodios. Los plugins usan su propia vista mpv.
 import type { PluginEpisode, PluginItem, PluginRow } from '@tmax/core';
 import { useEffect, useState } from 'react';
 import { BackHandler, Dimensions, FlatList, Image, Pressable, StyleSheet, TextInput, View } from 'react-native';
@@ -13,7 +13,7 @@ import { colors, font, radius } from '@shared/theme';
 import Poster, { TONES } from '@shared/ui/Poster';
 import { T } from '@shared/ui/kit';
 
-import TvVodPlayer from './TvVodPlayer';
+import TvPluginPlayer from './TvPluginPlayer';
 import { TV } from './tvTheme';
 import { TrapV, TvRail, type Nav } from './ui';
 
@@ -99,7 +99,7 @@ export default function TvPlugins({ nav, extVersion }: { nav: Nav; extVersion: n
         </View>
       </View>
       {open && plugin && !play && <Detail pid={plugin.id} item={open} version={version} onPlay={setPlay} />}
-      {play && <TvVodPlayer req={play} onClose={() => { setPlay(null); setVersion((v) => v + 1); }} />}
+      {play && <TvPluginPlayer req={play} onClose={() => { setPlay(null); setVersion((v) => v + 1); }} />}
     </View>
   );
 }

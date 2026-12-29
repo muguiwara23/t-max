@@ -4,6 +4,7 @@ mod db;
 mod epg;
 mod files;
 mod plugin_http;
+mod plugin_player;
 mod session;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -12,6 +13,7 @@ pub fn run() {
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_libmpv::init())
+        .manage(plugin_player::Pending::default())
         .manage(db::Dbs::default())
         .manage(epg::Epgs::default())
         .manage(session::Session::default())
@@ -20,6 +22,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            plugin_player::open_plugin_player,
+            plugin_player::take_plugin_queue,
+            plugin_player::close_plugin_player,
             plugin_http::plugin_request,
             db::db_open,
             db::db_exec,
@@ -44,6 +49,9 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("no se pudo abrir T-Max PC")
         .run(|app, event| {
+            if let tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::Destroyed, .. } = &event {
+                plugin_player::destroyed(app, label);
+            }
             if let tauri::RunEvent::Exit = event {
                 session::end(app);
             }

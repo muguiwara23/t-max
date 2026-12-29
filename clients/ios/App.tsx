@@ -26,6 +26,7 @@ import DvrScreen from './src/screens/DvrScreen';
 import LiveScreen from './src/screens/LiveScreen';
 import MultiScreen from './src/screens/MultiScreen';
 import MyProgramsScreen from './src/screens/MyProgramsScreen';
+import PluginPlayer from './src/screens/PluginPlayer';
 import PluginsScreen from './src/screens/PluginsScreen';
 import PluginHost from './src/ui/PluginHost';
 import PlayerScreen from './src/screens/PlayerScreen';
@@ -274,7 +275,9 @@ export default function App() {
       {/* Cajas invisibles donde corre el código de los plugins (solo mientras se usan). */}
       <PluginHost />
       <UpdateBanner hidden={!!player || !!vodPlayer || !!multi || !!picking} />
-      {vodPlayer && <VodPlayerScreen request={vodPlayer} onClose={() => { setVodPlayer(null); setProgressVersion((v) => v + 1); }} />}
+      {vodPlayer?.queue.some(it => !!it.plugin) ? (
+        <PluginPlayer request={vodPlayer} profile={profileId} onClose={() => { setVodPlayer(null); setProgressVersion(v => v + 1); }} />
+      ) : vodPlayer && <VodPlayerScreen request={vodPlayer} onClose={() => { setVodPlayer(null); setProgressVersion((v) => v + 1); }} />}
       {picking && (
         <ProfilePicker profiles={profiles} current={profileId} onPick={(p) => void pickProfile(p)} onCancel={picking === 'settings' ? () => setPicking(null) : undefined} />
       )}

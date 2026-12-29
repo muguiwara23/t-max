@@ -1,0 +1,11 @@
+{
+  "identifier": "plugin-player",
+  "description": "Ventana local de video de plugins sin acceso al selector de archivos.",
+  "windows": ["plugin-player"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-is-fullscreen",
+    "core:window:allow-set-fullscreen",
+    "libmpv:default"
+  ]
+}
