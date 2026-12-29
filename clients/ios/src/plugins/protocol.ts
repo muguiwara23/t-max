@@ -98,6 +98,9 @@ export function failureCategory(code: unknown): string {
     case 'not_found': return 'recurso no encontrado';
     case 'unavailable': return 'servicio no disponible';
     case 'timeout': return 'tiempo agotado';
+    case 'missing_hash': return 'función crypto.hash no disponible';
+    case 'missing_decrypt': return 'función crypto.decrypt no disponible';
+    case 'missing_method': return 'función no disponible';
     case 'TypeError': return 'tipo de dato o función incompatible';
     case 'ReferenceError': return 'referencia no disponible';
     case 'SyntaxError': return 'formato inválido';

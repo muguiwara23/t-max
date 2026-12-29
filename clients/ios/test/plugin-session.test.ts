@@ -119,3 +119,24 @@ test('Un error sin alternativas permite una sola renovación automática, inclus
   assert.ok(!choices.advance());
   assert.equal(calls, 2);
 });
+
+test('La inactividad conserva lecturas por sitio, permite revocar y descarta permisos sensibles y pendientes', async () => {
+  const a = new DomainPermissions();
+  const yes = async () => true;
+  await a.request('consulta', 'uno.test', yes);
+  await a.request('consulta', 'dos.test', async () => false);
+  await a.request('comunicación', 'otro', yes);
+  await a.request('envío de formulario', 'uno.test', yes);
+  const pending = a.request('consulta', 'tres.test', yes);
+  const b = a.suspend();
+  assert.equal(await pending, false);
+  assert.equal(a.list().length, 0);
+  assert.equal(b.list().length, 2);
+  const unexpected = async () => { throw Error('Aviso repetido'); };
+  assert.ok(await b.request('consulta', 'uno.test', unexpected));
+  assert.equal(await b.request('consulta', 'dos.test', yes), false);
+  b.forget('consulta:dos.test');
+  assert.ok(await b.request('consulta', 'dos.test', yes));
+  b.close();
+  assert.equal(await b.request('consulta', 'uno.test', yes), false);
+});

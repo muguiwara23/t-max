@@ -29,6 +29,15 @@ const RUNTIME = `(function () {
   }, 20);
   var has = function (o, k) { return Object.prototype.hasOwnProperty.call(o, k); };
   var seq = 0, waits = {}, plugin = null, settings = {}, store = {};
+  // Clasificar métodos ausentes sin enviar el texto de la excepción al registro.
+  function errorCategory(e) {
+    if (e && e.name === 'TypeError' && typeof e.message === 'string') {
+      if (e.message.includes('crypto.hash')) return 'missing_hash';
+      if (e.message.includes('crypto.decrypt')) return 'missing_decrypt';
+      if (e.message.includes('is not a function')) return 'missing_method';
+    }
+    return e && String(e.code || e.name || '').slice(0, 40);
+  }
   function errText(e) { return String((e && (e.userMessage || e.message)) || e || 'Error del plugin').slice(0, 300); }
   function ask(payload) {
     return new Promise(function (res, rej) {
@@ -386,7 +395,7 @@ const RUNTIME = `(function () {
       Promise.resolve()
         .then(function () { return fn.apply(plugin, Array.isArray(m.args) ? m.args : []); })
         .then(function (v) { post({ t: 'result', id: m.id, ok: true, value: v === undefined ? null : v }); },
-              function (err) { post({ t: 'result', id: m.id, ok: false, category: err && String(err.code || err.name || '').slice(0, 40), error: errText(err) }); });
+              function (err) { post({ t: 'result', id: m.id, ok: false, category: errorCategory(err), error: errText(err) }); });
     } else if (m.t === 'fetched') {
       var w = waits[m.id];
       if (!w) return;

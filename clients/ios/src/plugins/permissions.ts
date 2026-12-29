@@ -14,6 +14,17 @@ export class DomainPermissions {
 
   list(): Decision[] { return [...this.decisions.values()]; }
   forget(key: string): void { this.decisions.delete(key); }
+  // Solo decisiones terminadas. No trasladar diálogos pendientes ni permisos de escritura.
+  suspend(): DomainPermissions {
+    const next = new DomainPermissions();
+    for (const [key, decision] of this.decisions) {
+      if (decision.kind !== 'envío de formulario' && decision.kind !== 'comunicación' &&
+          decision.kind !== 'cabeceras de consulta') next.decisions.set(key, decision);
+    }
+    this.close();
+    return next;
+  }
+
   close(): void {
     this.closed = true;
     this.decisions.clear();

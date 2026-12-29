@@ -93,12 +93,17 @@ function boxesChanged(): void {
 }
 
 /** Si el código o los ajustes cambian (o se quita el plugin), su caja se cierra; la próxima petición la recrea. */
+// La caja se descarga por inactividad. Su sesión solo vive en memoria y se invalida al cambiar el plugin.
+const sleeping = new Map<string, DomainPermissions>();
 onPluginCodeChanged((id) => stop(id, 'El plugin se actualizó.'));
 
-function stop(id: string, why: string): void {
+function stop(id: string, why: string, idle = false): void {
+  sleeping.get(id)?.close();
+  sleeping.delete(id);
   const b = boxes.get(id);
-  if (!b) return;
-  b.grants.close();
+  if (!b) { notifyPermissions(); return; }
+  if (idle) sleeping.set(id, b.grants.suspend());
+  else b.grants.close();
   boxes.delete(id);
   notifyPermissions();
   if (b.idle) clearTimeout(b.idle);
@@ -114,7 +119,7 @@ function stop(id: string, why: string): void {
 function touch(b: Box): void {
   if (b.idle) clearTimeout(b.idle);
   b.idle = setTimeout(() => {
-    if (b.calls.size === 0 && !b.waiting && !b.serving) stop(b.id, 'Sin uso.');
+    if (b.calls.size === 0 && !b.waiting && !b.serving) stop(b.id, 'Sin uso.', true);
     else touch(b);
   }, IDLE_STOP);
 }
@@ -136,10 +141,11 @@ async function boxFor(id: string): Promise<Box> {
     started.catch(() => {});
     const session = info.manifest.kinoAccess === 'server' ? pluginSession(id) : undefined;
     if (info.manifest.kinoAccess === 'server' && !session) throw new PluginError('Abre Ajustes → Plugins e inicia sesión en tu servidor.');
-    b = { id, session, budget: new RequestBudget(), metadata: new MetadataQueue(), cache: new MetadataCache(), serving: false, waiting: 0, tail: Promise.resolve(), busy: 0, grants: new DomainPermissions(), key: `${id}#${++seq}`, manifest: info.manifest, send: null, started, startOk: ok, startFail: fail, calls: new Map(), idle: null, logs: 0 };
+    b = { id, session, budget: new RequestBudget(), metadata: new MetadataQueue(), cache: new MetadataCache(), serving: false, waiting: 0, tail: Promise.resolve(), busy: 0, grants: sleeping.get(id) ?? new DomainPermissions(), key: `${id}#${++seq}`, manifest: info.manifest, send: null, started, startOk: ok, startFail: fail, calls: new Map(), idle: null, logs: 0 };
     const box = b;
     const t = setTimeout(() => box.startFail(new PluginError('El plugin tardó demasiado en arrancar.')), START_TIMEOUT);
     started.then(() => clearTimeout(t), () => clearTimeout(t));
+    sleeping.delete(id);
     boxes.set(id, b);
     boxesChanged();
   }
@@ -251,10 +257,10 @@ export function onPermissionsChanged(update: () => void): () => void {
   permissionListeners.add(update);
   return () => { permissionListeners.delete(update); };
 }
-export function pluginPermissions(id: string) { return boxes.get(id)?.grants.list() ?? []; }
+export function pluginPermissions(id: string) { return (boxes.get(id)?.grants ?? sleeping.get(id))?.list() ?? []; }
 export function forgetPermission(id: string, key: string) {
   const box = boxes.get(id);
-  box?.grants.forget(key);
+  (box?.grants ?? sleeping.get(id))?.forget(key);
   if (box && key.startsWith('metadatos:')) box.cache = new MetadataCache();
   notifyPermissions();
 }
@@ -268,8 +274,13 @@ async function askDomain(b: Box, host: string, kind: PermissionKind): Promise<bo
       if (boxes.get(b.id) !== b || ((!['reproducción', 'audio', 'cabeceras de video', 'pistas adicionales'].includes(kind)) && !b.calls.size)) return resolve(false);
       const timer = setTimeout(() => resolve(false), 45000);
       const finish = (ok: boolean) => { clearTimeout(timer); resolve(ok); };
+      const detail = kind === 'consulta'
+        ? 'consultas GET con cabeceras públicas (User-Agent, Accept, Accept-Language, Origin y Referer sin rutas)'
+        : kind === 'cabeceras de video'
+          ? 'enviar User-Agent, Origin y Referer sin rutas al reproducir, incluidos segmentos y redirecciones'
+          : kind;
       Alert.alert('Permiso temporal de ' + kind,
-        host + '\n¿Permites a ' + b.manifest.name + ' usar este destino para ' + kind + '? Puedes cambiarlo en Ajustes → Plugins.',
+        host + '\n¿Permites a ' + b.manifest.name + ' usar este destino para ' + detail + ' durante esta sesión? Puedes cambiarlo en Ajustes → Plugins.',
         [{ text: 'Denegar', style: 'cancel', onPress: () => finish(false) },
          { text: 'Permitir', onPress: () => finish(true) }], { cancelable: true, onDismiss: () => finish(false) });
     }));
@@ -470,7 +481,8 @@ async function doFetch(b: Box, m: Record<string, unknown>): Promise<Record<strin
     const offered = publicVideoHeaders(m.headers, 'query', kinoAudioHost);
     const names = Object.keys(offered).sort();
     if (names.length) {
-      const approved = await askDomain(b, feed + ' · ' + names.join(', '), 'cabeceras de consulta');
+      // El diálogo GET ya enumera la lista permitida. Un POST conserva su autorización independiente.
+      const approved = !post || await askDomain(b, feed + ' · ' + names.join(', '), 'cabeceras de consulta');
       if (!inProgress()) return block('Consulta vencida.');
       if (approved) Object.assign(headers, offered);
       if (!approved) log(b, 'Consulta sin permiso para cabeceras opcionales.');
@@ -668,8 +680,7 @@ export async function pluginResolve(id: string, itemId: string): Promise<Playbac
       tried.add(address);
       const allowed = publicVideoHeaders(raw.headers, 'video', kinoAudioHost);
       const names = Object.keys(allowed).sort();
-      const grant = names.length > 0 && await askDomain(r.box, host + ' · ' + names.join(', ') +
-        ' (incluye segmentos y redirecciones)', 'cabeceras de video');
+      const grant = names.length > 0 && await askDomain(r.box, host, 'cabeceras de video');
       const same = (u: string) => kinoPermissionHost(r.manifest, u, 'reproducción') === host;
       const audio = trackUrls(raw.audioTracks, same);
       const subs = new Set(trackUrls(raw.subtitles, same));

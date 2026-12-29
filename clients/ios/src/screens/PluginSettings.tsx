@@ -45,7 +45,7 @@ function PluginAccess({ manifest: m, installed = false }: { manifest: PluginMani
         Consultas GET y enlaces directos HTTPS. En PC, los formularios POST requieren un dominio declarado y permiso por separado.
       </T>}
       {temporary && <T kind="caption" color={colors.textSecondary}>
-        Los permisos y rechazos se borran al apagar el plugin o al cerrar su sesión.
+        Las consultas GET incluyen cabeceras públicas. Las decisiones de lectura se mantienen aunque el plugin quede inactivo. Se borran al apagarlo, actualizarlo o cerrar la app.
       </T>}
       {m.kinoWarnings?.map((warning) => <T key={warning} kind="caption" color={colors.textSecondary}>{warning}</T>)}
       {decisions.map((d) => (
