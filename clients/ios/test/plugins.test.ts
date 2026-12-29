@@ -1,4 +1,4 @@
-// La caja de plugins y el plugin de Internet Archive, sin internet: la "red" son respuestas inventadas.
+// La caja de plugins con un plugin inventado (fixtures/plugin), sin internet: la "red" son respuestas inventadas.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -7,7 +7,7 @@ import vm from 'node:vm';
 import { hostAllowed, normalizeEpisodes, normalizeRows, normalizeStream, parsePluginManifest } from '../../../packages/core/src/plugins.ts';
 import { SANDBOX_HTML, SANDBOX_RUNTIME } from '../src/plugins/sandbox.ts';
 
-const PLUGIN_DIR = new URL('../../../plugins/internet-archive/', import.meta.url);
+const PLUGIN_DIR = new URL('./fixtures/plugin/', import.meta.url);
 
 type Reply = { status: number; body: string };
 
@@ -62,113 +62,51 @@ test('caja: un plugin con error de sintaxis avisa en vez de colgarse', async () 
   assert.equal((await box.ready).t, 'loadError');
 });
 
-// ---- Internet Archive con un archive.org inventado ----
+// ---- Un plugin completo, con un sitio inventado ----
 
-const DOCS = [
-  { identifier: 'pelicula_uno_1925', title: 'La Película Uno', year: '1925', description: '<b>Muda</b> y clásica', subject: ['Comedia'] },
-  { identifier: 'caricatura_dos', title: 'Caricatura Dos', year: 1929 },
-  { identifier: 'id con espacios', title: 'Inválido' },
-];
-const META = {
-  files: [
-    { name: 'Pelicula.avi', source: 'original', length: '3600' },
-    { name: 'Pelicula.mp4', source: 'derivative', original: 'Pelicula.avi', format: 'h.264', length: '3601.5' },
-    { name: 'Pelicula_512kb.mp4', source: 'derivative', original: 'Pelicula.avi', format: '512Kb MPEG4' },
-    { name: 'Pelicula.spa.srt', source: 'original' },
-    { name: 'S01E02 - Segundo.mp4', source: 'original', format: 'h.264' },
-    { name: 'S01E01 - Primero.mp4', source: 'original', format: 'h.264' },
-  ],
-  metadata: { title: 'La Película Uno' },
-};
-
-function fakeArchive(url: string): Reply {
-  if (url.startsWith('https://archive.org/advancedsearch.php')) return { status: 200, body: JSON.stringify({ response: { docs: DOCS } }) };
-  if (url.endsWith('/metadata')) return { status: 200, body: JSON.stringify({ result: { title: 'La Película Uno', year: '1925', description: 'Ficha', subject: ['Comedia', 'Muda'] } }) };
-  if (url.startsWith('https://archive.org/metadata/')) return { status: 200, body: JSON.stringify(META) };
+const LISTA = [{ id: 'uno', nombre: 'Película Uno', anio: 1925 }, { id: 'dos', nombre: 'Serie Dos', partes: 2 }];
+function sitio(url: string): Reply {
+  if (url.includes('/partes')) return { status: 200, body: '[1,2]' };
+  if (url.includes('/lista')) return { status: 200, body: JSON.stringify(LISTA) };
   return { status: 404, body: '' };
 }
 
-async function archiveBox(settings: Record<string, string> = {}) {
-  const manifest = parsePluginManifest(JSON.parse(readFileSync(new URL('manifest.json', PLUGIN_DIR), 'utf8')), 'https://plugins.ejemplo.test/internet-archive/manifest.json');
-  const code = readFileSync(new URL('plugin.js', PLUGIN_DIR), 'utf8');
-  const box = boot(code, manifest.hosts, fakeArchive, settings);
+async function pluginBox(settings: Record<string, string> = {}, net = sitio) {
+  const manifest = parsePluginManifest(JSON.parse(readFileSync(new URL('manifest.json', PLUGIN_DIR), 'utf8')), 'https://plugins.ejemplo.test/ejemplo/manifest.json');
+  const box = boot(readFileSync(new URL('plugin.js', PLUGIN_DIR), 'utf8'), manifest.hosts, net, settings);
   assert.equal((await box.ready).t, 'loaded');
   return { box, manifest };
 }
 
-test('Internet Archive: el manifiesto es válido', () => {
-  const m = parsePluginManifest(JSON.parse(readFileSync(new URL('manifest.json', PLUGIN_DIR), 'utf8')), 'https://plugins.ejemplo.test/internet-archive/manifest.json');
-  assert.equal(m.id, 'internet-archive');
-  assert.equal(m.entryUrl, 'https://plugins.ejemplo.test/internet-archive/plugin.js');
-  assert.deepEqual(m.hosts, ['archive.org', '*.archive.org']);
+test('plugin: el manifiesto dice de dónde sale el código y a qué sitios va', async () => {
+  const { manifest } = await pluginBox();
+  assert.equal(manifest.id, 'ejemplo');
+  assert.equal(manifest.entryUrl, 'https://plugins.ejemplo.test/ejemplo/plugin.js');
+  assert.deepEqual(manifest.hosts, ['ejemplo.test', '*.ejemplo.test']);
 });
 
-test('Internet Archive: inicio con dos filas y "Ver más"', async () => {
-  const { box } = await archiveBox();
+test('plugin: inicio, sus opciones y "Ver más"', async () => {
+  const { box, manifest } = await pluginBox({ titulo: 'Mi fila' });
   const rows = normalizeRows(await box.call('home'));
-  assert.deepEqual(rows.map((r) => r.id), ['films', 'cartoons']);
-  assert.equal(rows[0]!.items.length, 2, 'el identificador inválido se descarta');
-  assert.equal(rows[0]!.items[0]!.year, 1925);
-  assert.equal(rows[0]!.items[0]!.description, 'Muda y clásica');
-  assert.ok(rows[0]!.more);
-  const page = (await box.call('browse', 'films', null)) as { items: unknown[]; next: string | null };
-  assert.equal(page.next, null);
-  assert.ok(box.asked.every((u) => hostAllowed(u, ['archive.org', '*.archive.org'])));
+  assert.deepEqual(rows.map((r) => [r.id, r.title, r.more]), [['todo', 'Mi fila', true]]);
+  assert.deepEqual(rows[0]!.items.map((x) => [x.id, x.type, x.year]), [['uno', 'movie', 1925], ['dos', 'series', null]]);
+  assert.equal(((await box.call('browse', 'todo', null)) as { next: string | null }).next, '1');
+  assert.equal(((await box.call('browse', 'todo', '1')) as { next: string | null }).next, null);
+  assert.ok(box.asked.every((u) => hostAllowed(u, manifest.hosts)));
 });
 
-test('Internet Archive: búsqueda descarta lo que no se parece', async () => {
-  const { box } = await archiveBox();
-  const found = (await box.call('search', 'película uno: edición especial')) as { id: string }[];
-  assert.deepEqual(found.map((x) => x.id), ['pelicula_uno_1925']);
-  const q = decodeURIComponent(box.asked.at(-1)!);
-  assert.match(q, /title:\(película uno\)/);
+test('plugin: buscar, episodios y reproducir con subtítulos', async () => {
+  const { box, manifest } = await pluginBox();
+  assert.deepEqual(((await box.call('search', 'uno')) as { id: string }[]).map((x) => x.id), ['uno']);
+  const eps = normalizeEpisodes(await box.call('episodes', 'dos'));
+  assert.deepEqual(eps.map((e) => [e.id, e.episode, e.title]), [['dos/1', 1, 'Parte 1'], ['dos/2', 2, 'Parte 2']]);
+  const s = normalizeStream(await box.call('resolve', 'uno'), manifest.hosts);
+  assert.equal(s.url, 'https://video.ejemplo.test/uno.mp4');
+  assert.deepEqual(s.subtitles.map((x) => x.lang), ['es']);
+  assert.equal(s.durationSec, 60);
 });
 
-test('Internet Archive: reproducir el mejor mp4 con sus subtítulos', async () => {
-  const { box, manifest } = await archiveBox();
-  const s = normalizeStream(await box.call('resolve', 'pelicula_uno_1925'), manifest.hosts);
-  assert.equal(s.url, 'https://archive.org/download/pelicula_uno_1925/Pelicula.mp4');
-  assert.equal(s.subtitles.length, 1);
-  assert.equal(s.subtitles[0]!.lang, 'es');
-  assert.equal(s.durationSec, 3602);
-});
-
-test('Internet Archive: un item de varios videos da episodios en orden', async () => {
-  const { box } = await archiveBox();
-  const eps = normalizeEpisodes(await box.call('episodes', 'pelicula_uno_1925'));
-  assert.deepEqual(eps.map((e) => e.title), ['Pelicula', 'Primero', 'Segundo']);
-  const s = await box.call('resolve', eps[2]!.id);
-  assert.equal((s as { url: string }).url, 'https://archive.org/download/pelicula_uno_1925/S01E02%20-%20Segundo.mp4');
-});
-
-test('Internet Archive: una dirección propia que es un solo item sale como serie', async () => {
-  const { box } = await archiveBox({ url1: 'https://archive.org/details/pelicula_uno_1925', cat1: 'Mi colección' });
-  const rows = normalizeRows(await box.call('home'));
-  assert.equal(rows[0]!.title, 'Mi colección');
-  // El archive.org inventado contesta lo mismo a todo, así que la "colección" sí tiene cosas: salen como películas.
-  assert.equal(rows[0]!.items[0]!.type, 'movie');
-});
-
-test('Internet Archive: la misma película en varias calidades → la mejor, no la primera', async () => {
-  const manifest = parsePluginManifest(JSON.parse(readFileSync(new URL('manifest.json', PLUGIN_DIR), 'utf8')), 'https://plugins.ejemplo.test/m.json');
-  const o = (name: string, format: string, size: number, extra = {}) => ({ name, source: 'original', format, size: String(size), length: '372', ...extra });
-  const d = (name: string, original: string, size: number, extra = {}) => ({ name, source: 'derivative', original, format: '512Kb MPEG4', size: String(size), length: '372', ...extra });
-  const files = [
-    o('X_64k.mp4', 'MPEG4', 2_300_000), o('X_256k.mp4', 'MPEG4', 14_600_000), o('X_DVD.mpeg', 'MPEG2', 280_300_000), o('X_VCD.mpg', 'MPEG1', 62_000_000),
-    d('X_64k_512kb.mp4', 'X_64k.mp4', 25_000_000, { height: '120' }), d('X_256k_512kb.mp4', 'X_256k.mp4', 25_100_000, { height: '240' }),
-    d('X_DVD_512kb.mp4', 'X_DVD.mpeg', 25_800_000, { height: '480' }),
-    { name: 'A_corto.mp4', source: 'original', format: 'h.264', size: '9000000', length: '60' },
-  ];
-  const pick = async (list: unknown[]) => {
-    const box = boot(readFileSync(new URL('plugin.js', PLUGIN_DIR), 'utf8'), manifest.hosts, () => ({ status: 200, body: JSON.stringify({ files: list }) }));
-    await box.ready;
-    return ((await box.call('resolve', 'x')) as { url: string }).url.split('/').pop();
-  };
-  // "A_corto.mp4" va primero por nombre y dura otra cosa: no se mezcla con las demás.
-  assert.equal(await pick(files), 'A_corto.mp4');
-  assert.equal(await pick(files.slice(0, -1)), 'X_DVD_512kb.mp4');
-  // Sin alturas: gana una que no sea la chiquita.
-  assert.equal(await pick(files.slice(0, -1).map((f) => ({ ...f, height: undefined }))), 'X_256k.mp4');
-  // Si solo existe la chiquita, se usa.
-  assert.equal(await pick(files.slice(0, 1)), 'X_64k.mp4');
+test('plugin: si el sitio falla, el error llega con su texto', async () => {
+  const { box } = await pluginBox({}, () => ({ status: 503, body: '' }));
+  await assert.rejects(box.call('home'), /El sitio respondió 503/);
 });

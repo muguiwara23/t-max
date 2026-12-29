@@ -92,8 +92,8 @@ Errores: lanza `new Error('texto en español')`; T-Max lo muestra tal cual.
 
 ### Probarlo
 
-En `clients/ios/test/plugins.test.ts` hay una caja de prueba en Node (sin internet) con el plugin de Internet Archive
-como ejemplo. Para probar en la app, sirve la carpeta con `python3 -m http.server` y agrega
+En `clients/ios/test/plugins.test.ts` hay una caja de prueba en Node (sin internet) con un plugin inventado
+(`clients/ios/test/fixtures/plugin`) que sirve de ejemplo. Para probar en la app, sirve la carpeta con `python3 -m http.server` y agrega
 `http://<tu-ip>:8000/manifest.json` (con tu IP en `hosts`).
 
 ## Pendiente de diseñar

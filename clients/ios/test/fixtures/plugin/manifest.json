@@ -1,0 +1,10 @@
+{
+  "tmaxPlugin": 1,
+  "id": "ejemplo",
+  "name": "Plugin de ejemplo",
+  "version": "1.0.0",
+  "description": "Inventado para las pruebas.",
+  "entry": "plugin.js",
+  "hosts": ["ejemplo.test", "*.ejemplo.test"],
+  "settings": [{ "key": "titulo", "label": "Título de la fila", "type": "text" }]
+}

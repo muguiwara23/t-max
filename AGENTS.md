@@ -72,7 +72,7 @@ apunta a este. Si una regla cambia, se cambia aquí. Léelo completo antes de to
 - `clients/roku` — BrightScript.
 - `clients/pc` — T-Max PC (Windows, Mac, Linux): la MISMA app de `clients/ios` (App.tsx y `src/`) dibujada con react-native-web dentro de Tauri. Las piezas nativas del iPad se cambian por su versión de PC en `clients/pc/shims/` (vía Metro, solo al compilar para web): SQLite en Rust, archivos, avisos y video con mpv (`tauri-plugin-libmpv`). Lo exclusivo de PC va detrás de `clients/ios/src/platform/pc.ts` (puente), para que el código compartido no dependa de Tauri.
 - `clients/` — (futuro) `tv-web` (Tizen + webOS).
-- `plugins/` — plugins oficiales en el formato de T-Max (manifiesto + `plugin.js`; ver `docs/plugins.md`). Cada uno con su licencia. La app los instala desde la dirección de su manifiesto; corren encerrados (sin red propia, solo los sitios de su manifiesto).
+- `plugins/` — (vacía por ahora, por eso no existe) plugins propios en el formato de T-Max (manifiesto + `plugin.js`; ver `docs/plugins.md`). Cada uno con su licencia. La app los instala desde la dirección de su manifiesto; corren encerrados (sin red propia, solo los sitios de su manifiesto).
 
 No crear carpetas vacías para fases futuras.
 - `scripts/publicar.mjs` — publicar cada app y armar los avisos de versión.
