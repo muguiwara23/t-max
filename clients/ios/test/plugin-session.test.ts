@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inQueue, isPluginQueue, publicVideoHeaders } from '../src/plugins/playback-session.ts';
+import { backupSources, expiry, inQueue, isPluginQueue, PlaybackChoices, publicVideoHeaders, trackUrls } from '../src/plugins/playback-session.ts';
 import { DomainPermissions } from '../src/plugins/permissions.ts';
 
 const sample = {
@@ -41,4 +41,52 @@ test('Autorizar un video no autoriza cabeceras y los permisos no pasan a otra in
   assert.ok(await b.request('cabeceras de video', 'medio.test', async () => true));
   b.close();
   assert.ok(!await b.request('cabeceras de video', 'medio.test', async () => true));
+});
+
+test('Las cabeceras en pares pasan por la misma validación', () => {
+  assert.deepEqual(publicVideoHeaders([{name: 'user-agent', value: 'Demo/1.0'}, {name: 'cookie', value: 'x'}]), { 'User-Agent': 'Demo/1.0' });
+  assert.deepEqual(publicVideoHeaders([{ name: 'Origin', value: 'https://medio.test' }, { name: 'origin', value: 'https://otro.test' }]), {});
+});
+
+test('Copias sin bucles, sin heredar cabeceras y sin opciones incompatibles', () => {
+  const url = 'https://medio.test/video';
+  const other = 'https://otro.test/video';
+  const list = backupSources({ url, headers: { Origin: 'https://medio.test' }, alternatives: [
+    { ref: 'a' }, { ref: 'b' }, { ref: 'b' }, { url }, { url: other }, { url: other },
+    { url: 'file:///video' }, { ref: 'c', drm: true }, { ref: 'fuera' },
+  ] }, 'a');
+  assert.deepEqual(list[0], { ref: 'b' });
+  assert.equal(list.length, 2);
+  const second = list[1]!;
+  assert.ok('stream' in second && second.stream.url === other && second.stream.headers === undefined);
+  assert.deepEqual(backupSources({ signing: {}, alternatives: [{ ref: 'x' }] }, 'a'), []);
+  assert.deepEqual(trackUrls([{ url }, { url }, { url: other }, { url, headers: {} }], v => v === url), [url]);
+});
+
+test('Cambiar de servidor una vez incluso con dos eventos y cancelar una resolución pendiente', async () => {
+  type Item = { n: number; nextSource?: () => Promise<Item> };
+  const c = new PlaybackChoices<Item>();
+  const first = async () => ({ n: 1, nextSource: async () => ({ n: 2 }) });
+  assert.equal((await c.open(first))?.n, 1);
+  assert.ok(c.advance());
+  assert.ok(!c.advance());
+  c.cancel();
+  assert.equal((await c.open(first))?.n, 2);
+  assert.ok(!c.advance());
+  const pending = c.open(first);
+  c.cancel();
+  assert.equal(await pending, undefined);
+});
+
+test('La caducidad permite una sola renovación automática', async () => {
+  assert.equal(expiry(10, 1000), 11000);
+  assert.equal(expiry(-1, 1000), undefined);
+  const c = new PlaybackChoices<{expiresAt: number}>();
+  let count = 0;
+  const open = () => c.open(async () => ({ expiresAt: ++count * 10 }), () => 0);
+  await open();
+  assert.ok(c.advance(false, 10));
+  await open();
+  assert.ok(!c.advance(false, 20));
+  assert.equal(count, 2);
 });

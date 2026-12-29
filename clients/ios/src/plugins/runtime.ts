@@ -22,7 +22,7 @@ import {
 } from '@tmax/core';
 
 import { formProblem, DomainPermissions, type PermissionKind } from './permissions';
-import { publicVideoHeaders } from './playback-session';
+import { backupSources, expiry, publicVideoHeaders, supportedSource, trackUrls } from './playback-session';
 import { pc } from '../platform/pc';
 import { hasPluginMetadataKey, pluginArt, pluginMetadata } from '../data/meta';
 import { lookup, MetadataCache, MetadataQueue, tmdbQuery } from './metadata';
@@ -263,7 +263,7 @@ async function askDomain(b: Box, host: string, kind: PermissionKind): Promise<bo
   if (boxes.get(b.id) !== b) return false;
   const allowed = await b.grants.request(kind, host, () => {
     const result = dialogs.then(() => new Promise<boolean>((resolve) => {
-      if (boxes.get(b.id) !== b || ((!['reproducción', 'audio', 'cabeceras de video'].includes(kind)) && !b.calls.size)) return resolve(false);
+      if (boxes.get(b.id) !== b || ((!['reproducción', 'audio', 'cabeceras de video', 'pistas adicionales'].includes(kind)) && !b.calls.size)) return resolve(false);
       const timer = setTimeout(() => resolve(false), 45000);
       const finish = (ok: boolean) => { clearTimeout(timer); resolve(ok); };
       Alert.alert('Permiso temporal de ' + kind,
@@ -614,8 +614,15 @@ export async function pluginEpisodes(id: string, itemId: string): Promise<Plugin
   return normalizeEpisodes((await call(id, 'episodes', [itemId])).value);
 }
 
+export interface PlaybackSource extends PluginStream {
+  audioUrls?: string[];
+  expiresAt?: number;
+  mime?: string;
+  nextSource?: () => Promise<PlaybackSource>;
+}
+
 /** El enlace a reproducir: se verifica contra el manifiesto o el permiso explícito de esta caja. */
-export async function pluginResolve(id: string, itemId: string): Promise<PluginStream> {
+export async function pluginResolve(id: string, itemId: string): Promise<PlaybackSource> {
   const r = await call(id, 'resolve', [itemId]).catch((error: unknown) => {
     const current = boxes.get(id);
     if (current?.manifest.engine === 'kino') log(current, 'resolve · El plugin falló antes de entregar un enlace.');
@@ -631,24 +638,58 @@ export async function pluginResolve(id: string, itemId: string): Promise<PluginS
     return stream;
   }
   if (r.manifest.kinoNetwork) {
+    const created = Date.now();
+    const options = backupSources(r.value, itemId);
+    const tried = new Set<string>();
+    const active = () => boxes.get(id) === r.box;
+    const authorize = async (raw: unknown, timestamp: number): Promise<PlaybackSource> => {
+      if (!active() || !supportedSource(raw)) throw new PluginError('Fuente no disponible.');
+      const address = typeof raw.url === 'string' ? raw.url : '';
+      const host = kinoPermissionHost(r.manifest, address, 'reproducción');
+      if (!host || tried.has(address)) throw new PluginError('Destino de reproducción no permitido o repetido.');
+      if (!await askDomain(r.box, host, 'reproducción')) throw new PluginError('Reproducción denegada. Revisa Ajustes → Plugins.');
+      tried.add(address);
+      const allowed = publicVideoHeaders(raw.headers);
+      const names = Object.keys(allowed).sort();
+      const grant = names.length > 0 && await askDomain(r.box, host + ' · ' + names.join(', ') +
+        ' (incluye segmentos y redirecciones)', 'cabeceras de video');
+      const same = (u: string) => kinoPermissionHost(r.manifest, u, 'reproducción') === host;
+      const audio = trackUrls(raw.audioTracks, same);
+      const subs = new Set(trackUrls(raw.subtitles, same));
+      const tracks = (audio.length > 0 || subs.size > 0) && await askDomain(r.box, host, 'pistas adicionales');
+      if (!active()) throw new PluginError('La sesión de reproducción terminó.');
+      const subtitles = tracks && Array.isArray(raw.subtitles)
+        ? raw.subtitles.slice(0, 12).filter(t => t && subs.has(t.url)) : [];
+      const stream: PlaybackSource = normalizeStream({ url: address, durationSec: raw.durationSec,
+        headers: grant ? allowed : {}, subtitles }, [host]);
+      if (tracks && audio.length) stream.audioUrls = audio;
+      if (typeof raw.mime === 'string' && /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(raw.mime)) stream.mime = raw.mime;
+      stream.expiresAt = expiry(raw.expiresInSeconds, timestamp);
+      if (options.length) stream.nextSource = nextSource;
+      log(r.box, 'Video autorizado · cabeceras ' + (grant ? names.join(', ') : 'ninguna') +
+        ' · subtítulos ' + stream.subtitles.length + ' · audios ' + (stream.audioUrls?.length ?? 0) +
+        ' · alternativas ' + options.length);
+      return stream;
+    };
+    async function nextSource(): Promise<PlaybackSource> {
+      while (active() && options.length) {
+        const backup = options.shift()!;
+        if ('ref' in backup) {
+          const reply = await call(id, 'resolve', [backup.ref], r.box, active).catch(() => null);
+          if (!reply || !supportedSource(reply.value) || tried.has(String(reply.value.url))) continue;
+          return authorize(reply.value, Date.now());
+        }
+        const expires = expiry(backup.stream.expiresInSeconds, created);
+        if ((expires && expires <= Date.now()) || tried.has(String(backup.stream.url)) ||
+            !kinoPermissionHost(r.manifest, String(backup.stream.url), 'reproducción')) continue;
+        return authorize(backup.stream, created);
+      }
+      throw new PluginError('Se agotaron las alternativas del plugin.');
+    }
     const summary = streamSummary(r.value, false);
     if (summary) log(r.box, summary);
-    const host = kinoPermissionHost(r.manifest, url, 'reproducción');
-    if (!host) {
-      log(r.box, url ? 'resolve · Destino de reproducción no autorizado.' : 'resolve · El plugin respondió sin enlace directo.');
-      throw new PluginError('Reproducción bloqueada. Se requiere un dominio permitido con HTTPS en el puerto 443.');
-    }
-    if (!await askDomain(r.box, host, 'reproducción')) throw new PluginError('Reproducción denegada. Revisa Ajustes → Plugins.');
-    const stream = r.value as PluginStream;
-    const allowed = publicVideoHeaders(stream.headers);
-    const names = Object.keys(allowed).sort();
-    const grant = names.length > 0 && await askDomain(r.box, host + ' · ' + names.join(', ') +
-      ' (incluye segmentos y redirecciones)', 'cabeceras de video');
-    if (boxes.get(id) !== r.box) throw new PluginError('La sesión de reproducción terminó.');
-    const direct = normalizeStream({ url, durationSec: stream.durationSec, headers: grant ? allowed : {} }, [host]);
-    if (stream.headers) log(r.box, 'Cabeceras de video autorizadas: ' + Object.keys(direct.headers).length);
-    log(r.box, 'resolve · Enlace directo validado para el reproductor.');
-    return direct;
+    if (!url && options.length) return nextSource();
+    return authorize(r.value, created);
   }
   if (mode === 'radio' || mode === 'podcast') {
     const host = kinoAudioHost(url);

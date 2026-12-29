@@ -78,9 +78,9 @@ function session(props: () => ExpoMpvViewProps) {
     state = next;
     props().onPlaybackStateChange?.({ nativeEvent: { state, isPlaying: state === 'playing' } });
   }
-  function fail() {
+  function fail(code?: unknown) {
     if (!live) return;
-    logEvent({ kind: 'info', source: 'Video de plugin', msg: 'mpv no pudo abrir el video integrado.' });
+    logEvent({ kind: 'info', source: 'Video de plugin', msg: 'mpv no pudo abrir el video integrado.' + (typeof code === 'number' ? ' Código ' + code : '') });
     props().onError?.({ nativeEvent: { error: 'Error de reproducción' } });
   }
   async function start() {
@@ -108,7 +108,7 @@ function session(props: () => ExpoMpvViewProps) {
         loaded = true;
       } else if (e.event === 'end-file') {
         loaded = false;
-        if (e.reason === 'error') fail();
+        if (e.reason === 'error') fail(e.error);
         if (e.reason === 'eof') {
           update('ended');
           props().onEnd?.({ nativeEvent: { reason: 'ended' } });
@@ -140,7 +140,7 @@ function session(props: () => ExpoMpvViewProps) {
     setSpeed: v => set('speed', v), setVolume: v => set('volume', v), setMuted: v => set('mute', v),
     setSubtitleTrack: id => set('sid', id), setAudioTrack: id => set('aid', id),
     addSubtitle: (path, flag = 'select', title = '', lang = '') => cmd('sub-add', [path, flag, title, lang]),
-    removeSubtitle: id => cmd('sub-remove', [id]), addAudio: path => cmd('audio-add', [path, 'select']),
+    removeSubtitle: id => cmd('sub-remove', [id]), addAudio: (path: string, flag = 'select') => cmd('audio-add', [path, flag]),
     removeAudio: id => cmd('audio-remove', [id]), reloadSubtitles: () => cmd('sub-reload', []),
     setSubtitleDelay: t => set('sub-delay', t), setPropertyString: set,
     getPlaybackInfo: async () => ({ position, duration, isPlaying: state === 'playing', speed: 1, volume: 100, muted: false }),

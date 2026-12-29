@@ -1,10 +1,12 @@
 // Reproductor de películas y episodios: barra de tiempo, saltos, pistas, siguiente episodio y avance guardado en el iPad.
 import { logEvent } from '../data/diag';
+import { pluginResolve, type PlaybackSource } from '../plugins/runtime';
+import { PlaybackChoices } from '../plugins/playback-session';
 import { PluginPlaybackMeter } from '../plugins/playback-meter';
 import { ExpoMpvView, type ExpoMpvViewRef, type PlaybackState, type TrackInfo } from 'expo-mpv';
 import { useKeepAwake } from 'expo-keep-awake';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PanResponder, Platform, ScrollView, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 
 import { usePcKeys } from '../platform/usePcKeys';
@@ -89,6 +91,10 @@ export default function VodPlayerScreen({ request, onClose, pluginVideo }: Props
   const item = request.queue[index]!;
   const VideoView = item.plugin && pluginVideo ? pluginVideo : ExpoMpvView;
   const next = request.queue[index + 1];
+  const choices = useMemo(() => new PlaybackChoices<PlaybackSource>(), [item.key, index]);
+  const extraAudio = useRef<string[]>([]);
+  const [format, setFormat] = useState<string>();
+  const resumePlugin = useRef<{ key: string; at: number } | null>(null);
 
   // Valores vivos para guardar sin depender de cierres viejos.
   const live = useRef({ pos: 0, dur: 0, item, lastSave: 0 });
@@ -163,6 +169,15 @@ export default function VodPlayerScreen({ request, onClose, pluginVideo }: Props
     }).catch(() => {});
   }, []);
 
+  const changeServer = (manual = false) => {
+    if (!item.plugin || !choices.advance(manual)) return false;
+    resumePlugin.current = { key: item.key, at: live.current.pos || start || 0 };
+    setPanel('none');
+    setUrl(undefined);
+    setAttempt(n => n + 1);
+    return true;
+  };
+
   // Cargar el elemento actual: URL directa al servidor del usuario y, si es otro episodio, su avance previo.
   useEffect(() => {
     let alive = true;
@@ -175,11 +190,20 @@ export default function VodPlayerScreen({ request, onClose, pluginVideo }: Props
     live.current.dur = 0;
     (async () => {
       // Stalker pide el enlace al portal en el momento (con sus cabeceras); Xtream y M3U son directos.
-      const r = await resolveVod(item);
+      const plugin = item.plugin;
+      const source = plugin ? await choices.open(() => pluginResolve(plugin.id, plugin.item)) : undefined;
+      if (!alive || (plugin && !source)) return;
+      const r = source ? { uri: source.url, headers: source.headers, subs: source.subtitles } : await resolveVod(item);
+      if (!alive) return;
+      extraAudio.current = source?.audioUrls ?? [];
+      setFormat(source?.mime);
       const u = r.uri;
       extSubs.current = { key: item.key, list: r.subs ?? [], done: !r.subs?.length };
       let from: number | undefined = undefined;
-      if (index === request.index && attempt === 0) from = request.startAt ?? undefined;
+      if (plugin && resumePlugin.current?.key === item.key) {
+        from = resumePlugin.current.at;
+        resumePlugin.current = null;
+      } else if (index === request.index && attempt === 0) from = request.startAt ?? undefined;
       else if (attempt > 0) from = live.current.pos > 5 ? live.current.pos : start;
       else {
         const prev = (await userVodFor([item.key])).get(item.key);
@@ -215,11 +239,13 @@ export default function VodPlayerScreen({ request, onClose, pluginVideo }: Props
       if (alive && item.plugin && Platform.OS === 'web') {
         meter.current = new PluginPlaybackMeter(msg => logEvent({ kind: 'info', source: 'Video de plugin', msg }));
       }
+      if (!alive) return;
       setStart(from);
       setUrl(u);
     })().catch((e) => alive && setError(redact(e instanceof Error ? e.message : String(e))));
     return () => {
       alive = false;
+      choices.cancel();
       meter.current?.close();
       meter.current = null;
     };
@@ -398,6 +424,14 @@ export default function VodPlayerScreen({ request, onClose, pluginVideo }: Props
         onPlaybackStateChange={({ nativeEvent }) => {
           meter.current?.state(nativeEvent.state);
           setState(nativeEvent.state);
+          if (nativeEvent.state === 'playing' && item.plugin && extraAudio.current.length) {
+            const tracks = extraAudio.current;
+            extraAudio.current = [];
+            for (const track of tracks) {
+              const player = mpv.current as (ExpoMpvViewRef & { addAudio(path: string, flag: string): Promise<void> }) | null;
+              void player?.addAudio(track, 'auto').catch(() => {});
+            }
+          }
           if (nativeEvent.state === 'playing' && !extSubs.current.done && extSubs.current.key === item.key) {
             extSubs.current.done = true;
             for (const x of extSubs.current.list) void mpv.current?.addSubtitle(x.url, 'auto', x.label ?? x.lang ?? 'Subtítulos', x.lang ?? '').catch(() => {});
@@ -430,6 +464,7 @@ export default function VodPlayerScreen({ request, onClose, pluginVideo }: Props
           });
         }}
         onError={({ nativeEvent }) => {
+          if (changeServer()) return;
           const code = /-?\d+/.exec(nativeEvent.error)?.[0];
           setError(`No se pudo abrir el video.${code ? ` (mpv ${code})` : ''}`);
           setOverlay(true);
@@ -475,7 +510,7 @@ export default function VodPlayerScreen({ request, onClose, pluginVideo }: Props
             <View style={{ flex: 1, marginLeft: 12 }}>
               <T kind="title" weight="bold" lines={1}>{item.title}</T>
               {item.subtitle ? <T kind="label" color={colors.textSecondary} lines={1}>{item.subtitle}</T> : null}
-              <StreamInfo facts={{ ...facts, format: (item.ext && item.ext !== 'stk' && !/^https?:/i.test(item.ext) ? item.ext : null) ?? (item.localUrl ? item.localUrl.split('.').pop() : undefined) }} />
+              <StreamInfo facts={{ ...facts, format: format ?? (item.ext && item.ext !== 'stk' && !/^https?:/i.test(item.ext) ? item.ext : null) ?? (item.localUrl ? item.localUrl.split('.').pop() : undefined) }} />
             </View>
           </View>
 
@@ -486,6 +521,7 @@ export default function VodPlayerScreen({ request, onClose, pluginVideo }: Props
                 <Pressable accessibilityLabel="Cerrar" onPress={() => setPanel('none')} hitSlop={10}><Icon name="close" size={18} /></Pressable>
               </View>
               <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={{ gap: 8 }}>
+                {item.plugin && choices.hasNext && <Button label="Cambiar servidor" onPress={() => changeServer(true)} />}
                 <T kind="label" weight="semibold">Imagen</T>
                 <View style={styles.chips}>{FITS.map((f) => <Chip key={f} label={FIT_LABEL[f]} active={fit === f} onPress={() => void chooseFit(f)} />)}</View>
                 <T kind="label" weight="semibold">Velocidad</T>

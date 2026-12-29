@@ -19,9 +19,15 @@ export function inQueue(request: VodPlayRequest, id: string, item: string) {
 // Los recursos derivados del video también pueden recibir estos valores.
 export function publicVideoHeaders(raw: unknown) {
   const headers: Record<string, string> = {};
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return headers;
+  if (!raw || typeof raw !== 'object') return headers;
+  const pairs: [string, unknown][] = [];
+  if (Array.isArray(raw)) {
+    for (const pair of raw.slice(0, 20)) {
+      if (pair && typeof pair.name === 'string') pairs.push([pair.name, pair.value]);
+    }
+  } else pairs.push(...Object.entries(raw).slice(0, 20));
   const keys = new Set<string>();
-  for (const [name, value] of Object.entries(raw)) {
+  for (const [name, value] of pairs) {
     const k = name.toLowerCase();
     if (keys.has(k)) return {};
     keys.add(k);
@@ -32,4 +38,87 @@ export function publicVideoHeaders(raw: unknown) {
     }
   }
   return headers;
+}
+
+type Source = Record<string, unknown>;
+export type Backup = { ref: string } | { stream: Source };
+export function supportedSource(value: unknown): value is Source {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const v = value as Source;
+  return !v.drm && !v.signing && !v.signContext && !v.bytes && !v.external;
+}
+
+// Sin recursión. Una referencia se resuelve en su propia caja solo si hace falta.
+export function backupSources(value: unknown, original: string): Backup[] {
+  if (!supportedSource(value) || !Array.isArray(value.alternatives)) return [];
+  const urls = new Set([value.url]);
+  const refs = new Set([original]);
+  const list: Backup[] = [];
+  for (const alt of value.alternatives.slice(0, 8)) {
+    if (!supportedSource(alt)) continue;
+    const { ref, url } = alt;
+    if (typeof ref === 'string' && !url && ref.trim() && ref.length <= 4096 && !refs.has(ref)) {
+      refs.add(ref);
+      list.push({ ref });
+    } else if (!ref && typeof url === 'string' && url.startsWith('https://') && url.length <= 8192 && !urls.has(url)) {
+      urls.add(url);
+      // Nunca heredar cabeceras de un servidor distinto.
+      list.push({ stream: { url, mime: alt.mime, headers: alt.headers, durationSec: value.durationSec,
+        subtitles: value.subtitles, audioTracks: value.audioTracks, expiresInSeconds: alt.expiresInSeconds } });
+    }
+  }
+  return list;
+}
+
+export function expiry(value: unknown, now: number) {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? now + Math.min(value, 86400 * 365) * 1000 : undefined;
+}
+
+export function trackUrls(raw: unknown, allowed: (url: string) => boolean) {
+  const urls = new Set<string>();
+  if (Array.isArray(raw)) for (const track of raw.slice(0, 12)) {
+    if (supportedSource(track) && !track.headers && typeof track.url === 'string' &&
+        track.url.length <= 8192 && allowed(track.url)) urls.add(track.url);
+  }
+  return [...urls];
+}
+
+// Una cola por título. No repetir la misma alternativa por eventos de error duplicados.
+export class PlaybackChoices<T extends { nextSource?: () => Promise<T>; expiresAt?: number }> {
+  private current?: T;
+  private pending?: () => Promise<T>;
+  private generation = 0;
+  private refreshed = false;
+  get hasNext() { return !!this.current?.nextSource; }
+  async open(first: () => Promise<T>, now = Date.now) {
+    const generation = ++this.generation;
+    const load = this.pending ?? first;
+    this.pending = undefined;
+    this.current = undefined;
+    let source = await load();
+    if (generation !== this.generation) return;
+    if (source.expiresAt && source.expiresAt <= now()) {
+      if (this.refreshed) throw Error('El enlace del plugin caducó.');
+      this.refreshed = true;
+      source = await first();
+      if (generation !== this.generation) return;
+      if (source.expiresAt && source.expiresAt <= now()) throw Error('El enlace del plugin caducó.');
+    }
+    this.current = source;
+    return source;
+  }
+  advance(manual = false, now = Date.now()) {
+    if (!this.current) return false;
+    if (!manual && !this.refreshed && this.current.expiresAt && this.current.expiresAt <= now) {
+      this.refreshed = true;
+      this.pending = undefined;
+    } else {
+      if (!this.current.nextSource) return false;
+      this.pending = this.current.nextSource;
+    }
+    this.current = undefined;
+    return true;
+  }
+  cancel() { this.generation++; this.current = undefined; }
 }

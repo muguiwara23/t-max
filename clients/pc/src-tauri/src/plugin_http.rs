@@ -1,4 +1,4 @@
-// Solo para consultas de plugins con permiso temporal. Sin cookies ni proxy. Solo GET puede seguir hasta tres saltos del mismo origen.
+// Solo para consultas de plugins con permiso temporal. Sin cookies ni proxy. Hasta tres saltos del mismo origen, sin repetir formularios.
 use std::net::{IpAddr, ToSocketAddrs};
 use tauri_plugin_http::reqwest;
 
@@ -17,6 +17,13 @@ fn public(ip: IpAddr) -> bool {
                 && !(a == 0x2001 && (b < 0x200 || b == 0xdb8))
         }
     }
+}
+
+// El cliente convierte POST en GET para 301/302/303. Nunca repetir un cuerpo en 307/308.
+fn allow_redirect(post: bool, status: u16, hops: usize, origin: &reqwest::Url, next: &reqwest::Url) -> bool {
+    hops <= 3 && (!post || hops > 1 || matches!(status, 301 | 302 | 303))
+        && origin.origin() == next.origin() && next.username().is_empty()
+        && next.password().is_none() && next.as_str().len() <= 8192
 }
 
 #[tauri::command]
@@ -44,22 +51,18 @@ pub async fn plugin_request(url: String, form: Option<String>, timeout_ms: u64, 
         return Err(denied.into());
     }
     // Conservar el nombre para TLS, fijar las IP ya revisadas para la conexión.
-    let origin = parsed.origin();
-    let redirects = if form.is_some() {
-        reqwest::redirect::Policy::none()
-    } else {
-        reqwest::redirect::Policy::custom(move |attempt| {
-            let next = attempt.url();
-            if attempt.previous().len() <= 3 && next.origin() == origin
-                && next.username().is_empty() && next.password().is_none() {
-                attempt.follow()
-            } else {
-                attempt.stop()
-            }
-        })
-    };
+    let origin = parsed.clone();
+    let post = form.is_some();
+    let redirects = reqwest::redirect::Policy::custom(move |attempt| {
+        if allow_redirect(post, attempt.status().as_u16(), attempt.previous().len(), &origin, attempt.url()) {
+            attempt.follow()
+        } else {
+            attempt.stop()
+        }
+    });
     let client = reqwest::Client::builder()
         .no_proxy()
+        .referer(false)
         .redirect(redirects)
         .resolve_to_addrs(&host, &addresses)
         .timeout(std::time::Duration::from_millis(timeout_ms.clamp(500, 30000)))
@@ -116,6 +119,23 @@ pub async fn plugin_request(url: String, form: Option<String>, timeout_ms: u64, 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn formulario_sin_reenvio() {
+        let a = super::reqwest::Url::parse("https://medio.test/form").unwrap();
+        let b = a.join("/video").unwrap();
+        for status in [301, 302, 303] {
+            assert!(super::allow_redirect(true, status, 1, &a, &b));
+        }
+        for status in [307, 308] {
+            assert!(!super::allow_redirect(true, status, 1, &a, &b));
+            assert!(super::allow_redirect(false, status, 1, &a, &b));
+        }
+        assert!(!super::allow_redirect(true, 303, 4, &a, &b));
+        for other in ["https://otro.test/a", "http://medio.test/a", "https://medio.test:444/a"] {
+            assert!(!super::allow_redirect(true, 303, 1, &a, &a.join(other).unwrap()));
+        }
+    }
+
     #[test]
     fn red_publica() {
         for ip in ["::1", "::ffff:127.0.0.1", "fc00::1", "fe80::1", "2001:db8::1", "2002::1",
