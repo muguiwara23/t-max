@@ -481,3 +481,19 @@ test('Kino respeta el plazo de consulta y carga exportaciones let y var', async 
   await box.call('home');
   assert.equal(box.asked.length, 1);
 });
+
+test('Kino solicita una muestra al puente desde API 14 y distingue respuestas completas', async () => {
+  const code = `export async function resolve() {
+    const r = await kino.fetch('https://medio.test/sample', { maxBytes: 2048, headers: { Range: 'bytes=0-2047' } });
+    return { url: r.url, flag: String(r.truncated) };
+  }`;
+  for (const api of [13, 14, 31]) {
+    const box = boot(code, ['medio.test'], (_, request) => {
+      assert.equal(request.maxBytes, api >= 14 ? 2048 : undefined);
+      return { status: 206, body: 'abc' };
+    }, {}, 'kino', false, api);
+    assert.equal((await box.ready).t, 'loaded');
+    const value = await box.call('resolve', 'item') as { flag: string };
+    assert.equal(value.flag, api >= 14 ? 'false' : 'undefined');
+  }
+});

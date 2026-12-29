@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { authorDoor, declaredRepos, providerInfo, checked, contract, destination, repoOf, RequestBudget } from '../src/plugins/protocol.ts';
+import { prefixEnd, streamSummary, authorDoor, declaredRepos, providerInfo, checked, contract, destination, repoOf, RequestBudget } from '../src/plugins/protocol.ts';
 import { lookup, tmdbQuery, MetadataQueue, MetadataCache } from '../src/plugins/metadata.ts';
 
 test('Una llamada requiere alias, puerta, método y tipos compatibles', () => {
@@ -95,4 +95,27 @@ test('Una puerta por autor no amplía permisos ni sustituye una llamada individu
   const provides = { movies: { calls: { search: { out: 'string' } } } };
   assert.ok(providerInfo(provides, 'movies', ['search']));
   assert.ok(!providerInfo(provides, 'movies', ['search', 'details']));
+});
+
+test('La prueba de video acepta solo prefijos simples y respeta el límite', () => {
+  assert.equal(prefixEnd({ range: 'bytes=0-2047' }, 2048), 2047);
+  assert.equal(prefixEnd({ Range: 'bytes=0-2047' }, 1), 0);
+  assert.equal(prefixEnd({ RANGE: 'bytes=0-20' }, 100), 20);
+  for (const range of ['bytes=0-2,5-7', 'bytes=1-7', 'bytes=0-2\r\nX: 1', 'bytes=0-', 4]) {
+    assert.equal(prefixEnd({ range }, 100), null);
+  }
+  assert.equal(prefixEnd({ range: 'bytes=0-1', Range: 'bytes=0-2' }, 10), null);
+});
+
+test('Proveedor y plugin conservan sus formatos distintos sin filtrar valores al registro', () => {
+  const types = { Source: { url: 'string', headers: 'Pair[]?' }, Pair: { name: 'string', value: 'string' } };
+  const sources = { streams: [{ url: 'oculto', headers: [{ name: 'dato', value: 'privado' }] }] };
+  const reply = checked(sources, { streams: 'Source[]' }, types, false);
+  assert.deepEqual(reply, sources);
+  assert.equal(streamSummary(reply, true), 'Proveedor · enlaces 1 · cabeceras sí · subtítulos 0');
+  assert.match(streamSummary({ streams: [], error: 'privado' }, true)!, /enlaces 0 .*indicó error$/);
+  assert.equal(streamSummary({ url: 'oculto', headers: { dato: 'privado' }, subtitles: [{}],
+    alternatives: [{ ref: 'privado' }], audioTracks: [{}] }, false),
+    'Antes de validar · enlaces 1 · cabeceras sí · subtítulos 1 · audios 1 · alternativas 1');
+  assert.equal(streamSummary({ scores: [1] }, true), null);
 });

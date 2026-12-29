@@ -25,7 +25,7 @@ import { formProblem, DomainPermissions, type PermissionKind } from './permissio
 import { pc } from '../platform/pc';
 import { hasPluginMetadataKey, pluginArt, pluginMetadata } from '../data/meta';
 import { lookup, MetadataCache, MetadataQueue, tmdbQuery } from './metadata';
-import { authorDoor, providerInfo, checked, contract, destination, repoOf, RequestBudget } from './protocol';
+import { prefixEnd, streamSummary, authorDoor, providerInfo, checked, contract, destination, repoOf, RequestBudget } from './protocol';
 import { Alert, Platform } from 'react-native';
 import { logEvent } from '../data/diag';
 import { type PluginInfo, pluginOptions, listPlugins, pluginSession, getPlugin, getPluginCode, getPluginStore, onPluginCodeChanged, setPluginStore } from '../data/plugins';
@@ -336,6 +336,10 @@ async function service(b: Box, m: Record<string, unknown>) {
       if (!matches.length) throw Error('provider_disabled');
       if (matches.length > 1) throw Error('provider_ambiguous');
       value = await invokeProvider(b, matches[0]!, d, m.arg, live, false);
+      if (d.method === 'resolve') {
+        const summary = streamSummary(value, true);
+        if (summary) log(b, summary);
+      }
     } else if ((m.service === 'providers' || m.service === 'callAll') && api >= 31) {
       if (b.serving) throw Error('provider_busy');
       const all = m.service === 'callAll';
@@ -415,6 +419,11 @@ async function doFetch(b: Box, m: Record<string, unknown>): Promise<Record<strin
     return { t: 'fetched', id, ok: false, code: 'rate_limited', error: 'Límite de solicitudes o tamaño excedido.' };
   }
   const gated = !!b.manifest.kinoNetwork;
+  const requested = b.manifest.engine === 'kino' && (b.manifest.kinoVersion ?? b.manifest.apiVersion ?? 0) >= 14 ? m.maxBytes ?? null : null;
+  const limit = typeof requested === 'number' ? requested : null;
+  if (requested !== null && (limit === null || !Number.isInteger(limit) || limit < 1 || limit > 2000000)) {
+    return { t: 'fetched', id, ok: false, code: 'invalid_request', error: 'Límite de lectura inválido.' };
+  }
   const external = gated || (!b.session && !hostAllowed(url, b.manifest.hosts));
   const desktop = pc();
   const post = gated && m.method === 'POST';
@@ -454,6 +463,8 @@ async function doFetch(b: Box, m: Record<string, unknown>): Promise<Record<strin
       if (typeof v === 'string' && /^[A-Za-z0-9-]{1,64}$/.test(k) && !BAD_HEADER.test(k) && !/[\r\n]/.test(v)) headers[k] = v;
     }
   }
+  const end = gated && method === 'GET' && limit !== null ? prefixEnd(m.headers, limit) : null;
+  if (end !== null) headers.Range = 'bytes=0-' + end;
   const ctrl = new AbortController();
   const timeoutMs = gated && typeof m.timeoutMs === 'number' && Number.isFinite(m.timeoutMs) && m.timeoutMs > 0
     ? Math.max(500, Math.min(FETCH_TIMEOUT, Math.ceil(m.timeoutMs))) : FETCH_TIMEOUT;
@@ -467,14 +478,14 @@ async function doFetch(b: Box, m: Record<string, unknown>): Promise<Record<strin
       headers['Content-Type'] = 'application/json';
     }
     if (external && desktop) {
-      const r = await desktop.pluginRequest(url, post ? String(m.body) : null, timeoutMs);
-      return { t: 'fetched', id, ok: true, status: r.status, body: r.body, url: r.url || url, headers: {} };
+      const r = await desktop.pluginRequest(url, post ? String(m.body) : null, timeoutMs, limit, end);
+      return { t: 'fetched', id, ok: true, status: r.status, body: r.body, url: r.url || url, headers: r.headers ?? {}, truncated: r.truncated };
     }
     const res = await fetch(url, { method, headers, body: payload, signal: ctrl.signal,
       ...(external || b.session ? { credentials: 'omit' as const, redirect: 'error' as const } : {}) });
     if (res.url && ((b.session && !kinoServerMatches(b.session.server, res.url)) ||
         (external && kinoAudioHost(res.url) !== feed))) throw new Error('Redirección no permitida');
-    let body = '';
+    let body = '', truncated = false;
     if (m.catalog === true && b.manifest.engine === 'kino' && b.manifest.kinoCatalog) {
       // Un carácter por byte para transportar gzip sin perder datos al decodificar UTF-8.
       const limit = 2 * 1024 * 1024;
@@ -482,6 +493,35 @@ async function doFetch(b: Box, m: Record<string, unknown>): Promise<Record<strin
       const bytes = new Uint8Array(await res.arrayBuffer());
       if (bytes.length > limit) throw new Error('Catálogo demasiado grande');
       for (let i = 0; i < bytes.length; i += 8192) body += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    } else if (limit !== null && method !== 'HEAD') {
+      const reader = res.body?.getReader?.();
+      if (reader) {
+        const prefix = new Uint8Array(limit);
+        let size = 0;
+        try {
+          while (true) {
+            const part = await reader.read();
+            if (part.done) break;
+            const take = Math.min(limit - size, part.value.length);
+            prefix.set(part.value.subarray(0, take), size);
+            size += take;
+            if (take < part.value.length) {
+              truncated = true;
+              break;
+            }
+          }
+        } finally {
+          await reader.cancel().catch(() => {});
+        }
+        body = new TextDecoder().decode(prefix.subarray(0, size));
+      } else {
+        // Algunos transportes nativos solo ofrecen el cuerpo completo.
+        if (Number(res.headers.get('content-length')) > MAX_BODY) throw Error('plugin_size');
+        const bytes = new Uint8Array(await res.arrayBuffer());
+        if (bytes.length > MAX_BODY) throw Error('plugin_size');
+        truncated = bytes.length > limit;
+        body = new TextDecoder().decode(bytes.subarray(0, limit));
+      }
     } else if (method !== 'HEAD') body = await res.text();
     if (body.length > MAX_BODY) return { t: 'fetched', id, ok: false, error: 'La respuesta es demasiado grande.' };
     const out: Record<string, string> = {};
@@ -489,7 +529,7 @@ async function doFetch(b: Box, m: Record<string, unknown>): Promise<Record<strin
     res.headers.forEach((v, k) => {
       if (n++ < 40 && !/^set-cookie$/i.test(k)) out[k.toLowerCase()] = v;
     });
-    return { t: 'fetched', id, ok: true, status: res.status, url: res.url || url, headers: out, body };
+    return { t: 'fetched', id, ok: true, status: res.status, url: res.url || url, headers: out, body, truncated };
   } catch (e: unknown) {
     const reason = e instanceof Error ? e.message : e;
     const timeout = ctrl.signal.aborted || reason === 'plugin_timeout' || (e instanceof Error && e.name === 'AbortError');
@@ -590,6 +630,8 @@ export async function pluginResolve(id: string, itemId: string): Promise<PluginS
     return stream;
   }
   if (r.manifest.kinoNetwork) {
+    const summary = streamSummary(r.value, false);
+    if (summary) log(r.box, summary);
     const host = kinoPermissionHost(r.manifest, url, 'reproducción');
     if (!host) {
       log(r.box, url ? 'resolve · Destino de reproducción no autorizado.' : 'resolve · El plugin respondió sin enlace directo.');

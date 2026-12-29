@@ -43,10 +43,10 @@ const RUNTIME = `(function () {
     register: function (p) { if (p && typeof p === 'object') plugin = p; },
     fetch: function (url, opts) {
       opts = opts || {};
-      return ask({ t: 'fetch', url: String(url), method: String(opts.method || 'GET').toUpperCase(), headers: opts.headers || {}, timeoutMs: opts.timeoutMs, body: opts.body == null ? null : String(opts.body) })
+      return ask({ t: 'fetch', url: String(url), method: String(opts.method || 'GET').toUpperCase(), headers: opts.headers || {}, timeoutMs: opts.timeoutMs, maxBytes: opts.maxBytes, body: opts.body == null ? null : String(opts.body) })
         .then(function (r) {
           return {
-            ok: r.status >= 200 && r.status < 300, status: r.status, url: r.url, headers: r.headers || {},
+            ok: r.status >= 200 && r.status < 300, status: r.status, url: r.url, headers: r.headers || {}, truncated: r.truncated === true,
             text: function () { return Promise.resolve(r.body); },
             json: function () { return Promise.resolve().then(function () { return JSON.parse(r.body); }); }
           };
@@ -243,7 +243,10 @@ const RUNTIME = `(function () {
       plugins: apiVersion >= 20 ? Object.freeze({
         providers: apiVersion >= 31 ? function (alias) { return service({ service: 'providers', alias: alias }); } : undefined,
         callAll: apiVersion >= 31 ? function (alias, method, arg, options) {
-          return service({ service: 'callAll', alias: alias, method: method, arg: arg, only: options && options.only });
+          if (options != null && (typeof options !== 'object' || Array.isArray(options))) {
+            return Promise.reject(Object.assign(new Error('Opciones inválidas.'), { code: 'bad_input' }));
+          }
+          return service({ service: 'callAll', alias: alias, method: method, arg: arg, only: options && options.only != null ? options.only : undefined });
         } : undefined,
         call: function (alias, method, arg) {
         return service({ service: 'call', alias: alias, method: method, arg: arg });
@@ -276,7 +279,9 @@ const RUNTIME = `(function () {
         if (opts && opts.body && typeof opts.body === 'object' && typeof opts.body.text === 'string') {
           opts = Object.assign({}, opts, { body: opts.body.text });
         }
+        if (apiVersion < 14 && opts) opts = Object.assign({}, opts, { maxBytes: undefined });
         var r = await tmax.fetch(url, opts), text = await r.text();
+        if (apiVersion < 14) delete r.truncated;
         return Object.assign({}, r, { text: function () { return text; }, json: function () { return JSON.parse(text); } });
       },
       config: Object.freeze({ get: configValue, all: function () { return JSON.parse(JSON.stringify(settings)); } }), storage: storage, log: Object.freeze(log),

@@ -89,3 +89,26 @@ export function providerInfo(provides: unknown, door: string, methods: string[])
     try { contract(provides, door, method); return true; } catch { return false; }
   });
 }
+
+// Nunca incluir valores, URL, mensajes ni nombres recibidos del plugin en el registro.
+export function streamSummary(value: unknown, provider: boolean): string | null {
+  if (!record(value)) return null;
+  const list = provider ? value.streams : [value];
+  if (!Array.isArray(list)) return null;
+  const valid = list.filter(record);
+  const urls = valid.filter(item => typeof item.url === 'string' && item.url.trim()).length;
+  const withHeaders = valid.some(item => record(item.headers) ? Object.keys(item.headers).length : Array.isArray(item.headers) && item.headers.length);
+  const count = (items: unknown) => Array.isArray(items) ? items.length : 0;
+  const info = 'enlaces ' + urls + ' · cabeceras ' + (withHeaders ? 'sí' : 'no') + ' · subtítulos ' + count(value.subtitles);
+  return provider ? 'Proveedor · ' + info + (value.error ? ' · indicó error' : '') :
+    'Antes de validar · ' + info + ' · audios ' + count(value.audioTracks) + ' · alternativas ' + count(value.alternatives);
+}
+
+// Las consultas de prueba solo pueden pedir un prefijo, nunca múltiples rangos.
+export function prefixEnd(headers: unknown, limit: number): number | null {
+  if (!record(headers)) return null;
+  const pairs = Object.entries(headers).filter(([k]) => k.toLowerCase() === 'range');
+  const raw = pairs[0]?.[1];
+  if (pairs.length !== 1 || typeof raw !== 'string' || !/^bytes=0-[0-9]{1,10}$/.test(raw)) return null;
+  return Math.min(Number(raw.slice(8)), limit - 1);
+}

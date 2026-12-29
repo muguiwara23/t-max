@@ -20,9 +20,16 @@ fn public(ip: IpAddr) -> bool {
 }
 
 #[tauri::command]
-pub async fn plugin_request(url: String, form: Option<String>, timeout_ms: u64) -> Result<serde_json::Value, String> {
+pub async fn plugin_request(url: String, form: Option<String>, timeout_ms: u64, max_bytes: Option<usize>, range_end: Option<usize>) -> Result<serde_json::Value, String> {
     let denied = "Consulta de plugin bloqueada";
     let failed = "No se pudo consultar el sitio";
+    let limit = max_bytes.unwrap_or(8 * 1024 * 1024);
+    if max_bytes.is_some() && !(1..=2_000_000).contains(&limit) {
+        return Err(denied.into());
+    }
+    if range_end.is_some_and(|n| form.is_some() || max_bytes.is_none() || n >= limit) {
+        return Err(denied.into());
+    }
     let parsed = reqwest::Url::parse(&url).map_err(|_| denied)?;
     if url.len() > 8192 || parsed.scheme() != "https" || parsed.port_or_known_default() != Some(443)
         || !parsed.username().is_empty() || parsed.password().is_some() {
@@ -66,7 +73,13 @@ pub async fn plugin_request(url: String, form: Option<String>, timeout_ms: u64) 
                 .header("Content-Type", "application/x-www-form-urlencoded")
                 .body(body)
         }
-        None => client.get(parsed),
+        None => {
+            let get = client.get(parsed);
+            match range_end {
+                Some(n) => get.header("Range", format!("bytes=0-{n}")),
+                None => get,
+            }
+        }
     };
     let mut response = request.send().await.map_err(|e| {
         if e.is_timeout() { "plugin_timeout" }
@@ -77,14 +90,28 @@ pub async fn plugin_request(url: String, form: Option<String>, timeout_ms: u64) 
     if status.is_redirection() {
         return Err("plugin_redirect".into());
     }
+    let mut headers = std::collections::BTreeMap::new();
+    for name in ["content-type", "content-range", "content-length", "accept-ranges"] {
+        if let Some(value) = response.headers().get(name).and_then(|v| v.to_str().ok()) {
+            if value.len() <= 512 {
+                headers.insert(name, value.to_owned());
+            }
+        }
+    }
     let mut bytes = Vec::new();
+    let mut truncated = false;
     while let Some(chunk) = response.chunk().await.map_err(|e| if e.is_timeout() { "plugin_timeout" } else { "plugin_read" })? {
-        if bytes.len() + chunk.len() > 8 * 1024 * 1024 {
+        if chunk.len() > limit - bytes.len() {
+            if max_bytes.is_some() {
+                bytes.extend_from_slice(&chunk[..limit - bytes.len()]);
+                truncated = true;
+                break;
+            }
             return Err("plugin_size".into());
         }
         bytes.extend_from_slice(&chunk);
     }
-    Ok(serde_json::json!({ "url": response.url().as_str(), "status": status.as_u16(), "body": String::from_utf8_lossy(&bytes) }))
+    Ok(serde_json::json!({ "url": response.url().as_str(), "status": status.as_u16(), "headers": headers, "truncated": truncated, "body": String::from_utf8_lossy(&bytes) }))
 }
 
 #[cfg(test)]
