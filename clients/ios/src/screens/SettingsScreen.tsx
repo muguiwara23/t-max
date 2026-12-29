@@ -32,8 +32,10 @@ import {
   wipeEverything,
   type Source,
   type SourceType,
+  sourceSummary,
 } from '../data/sources';
 import { refreshSource } from '../data/sync';
+import { jellyfinShares, saveJellyfin } from '../data/jellyfin';
 import { colors, font, radius } from '../theme';
 import { Button, Chip, Switch, T } from '../ui/kit';
 import FamilySettings from './FamilySettings';
@@ -270,7 +272,7 @@ export default function SettingsScreen({ onDataChanged, startWithAdd, onPickProf
                 )}
                 <Button variant="primary" icon="plus" label="Agregar fuente" onPress={() => setEditing('new')} />
               </View>
-              {sources.length === 0 && <T color={colors.textSecondary}>Todavía no hay fuentes. Agrega tu servidor Xtream, una lista M3U o un portal Stalker.</T>}
+              {sources.length === 0 && <T color={colors.textSecondary}>Todavía no hay fuentes. Agrega tu servidor Xtream, una lista M3U, un portal Stalker o tu Jellyfin.</T>}
               {sources.map((s) => (
                 <View key={s.id} style={[styles.card, phone && { flexWrap: 'wrap' }]}>
                   <View style={styles.type}><T kind="caption" weight="bold" color={s.enabled ? colors.accent : colors.textTertiary}>{s.type.toUpperCase()}</T></View>
@@ -279,7 +281,7 @@ export default function SettingsScreen({ onDataChanged, startWithAdd, onPickProf
                     <T kind="caption" color={colors.textSecondary}>
                       {busy[s.id]
                         ? busy[s.id]
-                        : `Actualizada ${ago(s.lastRefresh)}${s.stats ? ` · ${s.stats.channels} canales · ${s.stats.groups} grupos · guía: ${s.stats.programmes} programas${s.stats.movies != null ? ` · ${s.stats.movies} películas · ${s.stats.series ?? 0} series` : ''}` : ''}`}
+                        : `Actualizada ${ago(s.lastRefresh)}${s.stats ? ` · ${sourceSummary(s)}` : ''}`}
                     </T>
                     {s.lastError && !busy[s.id] ? <T kind="caption" color={s.lastResult === 'error' ? colors.danger : colors.warning}>{s.lastError}</T> : null}
                     {s.enabled && !busy[s.id] && isStale(s.lastRefresh, Date.now()) ? <T kind="caption" color={colors.warning}>Lleva más de 1 día sin actualizarse.</T> : null}
@@ -540,12 +542,16 @@ function SourceForm({ visible, source, onClose, onSaved }: { visible: boolean; s
   const [sig2, setSig2] = useState('');
   const [pLogin, setPLogin] = useState('');
   const [pPass, setPPass] = useState('');
+  const [share, setShare] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const compact = useIsCompact() || useIsPhone();
 
   useEffect(() => {
     if (!visible) return;
     setError(null);
+    setBusy(false);
+    setShare(!!source && jellyfinShares(source));
     if (source) {
       setType(source.type);
       setName(source.name);
@@ -581,6 +587,19 @@ function SourceForm({ visible, source, onClose, onSaved }: { visible: boolean; s
 
   const save = async () => {
     Keyboard.dismiss();
+    if (type === 'jellyfin') {
+      if (busy) return;
+      setBusy(true);
+      setError(null);
+      try {
+        onSaved(await saveJellyfin({ id: source?.id, name, server, username, password, share }));
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     const macOk = /^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/.test(mac.trim());
     if (type === 'xtream' && (!server.trim() || !username.trim() || !password)) return setError('Llena servidor, usuario y contraseña.');
     if (type === 'm3u' && !/^https?:\/\//i.test(m3uUrl.trim())) return setError('La URL de la lista debe empezar con http:// o https://');
@@ -618,7 +637,7 @@ function SourceForm({ visible, source, onClose, onSaved }: { visible: boolean; s
         <View style={[styles.modal, compact && { padding: 14, gap: 10 }]}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <T kind="title" weight="bold" style={{ flex: 1 }} lines={1}>{source ? 'Editar fuente' : 'Agregar fuente'}</T>
-            {compact && <Button compact variant="primary" icon="check" label="Guardar" onPress={save} />}
+            {compact && <Button compact variant="primary" icon="check" label="Guardar" busy={busy} onPress={save} />}
             <Button compact icon="close" onPress={() => { Keyboard.dismiss(); onClose(); }} />
           </View>
           {compact && error && <T kind="label" color={colors.danger}>{error}</T>}
@@ -629,9 +648,27 @@ function SourceForm({ visible, source, onClose, onSaved }: { visible: boolean; s
               <Chip label="Xtream" active={type === 'xtream'} onPress={() => setType('xtream')} />
               <Chip label="Lista M3U" active={type === 'm3u'} onPress={() => setType('m3u')} />
               <Chip label="Stalker" active={type === 'stalker'} onPress={() => setType('stalker')} />
+              <Chip label="Jellyfin" active={type === 'jellyfin'} onPress={() => setType('jellyfin')} />
             </View>
           )}
           <Field label="Nombre" value={name} onChange={setName} placeholder="Ej. Mi servidor" />
+          {type === 'jellyfin' && (
+            <>
+              <Field label="Servidor" value={server} onChange={setServer} placeholder="http://tu-servidor:8096" keyboard="url" />
+              <View style={{ flexDirection: 'row', gap: 12 }}>
+                <View style={{ flex: 1 }}><Field label="Usuario" value={username} onChange={setUsername} /></View>
+                <View style={{ flex: 1 }}><Field label={source ? 'Contraseña (vacía = la misma)' : 'Contraseña'} value={password} onChange={setPassword} secure /></View>
+              </View>
+              <T kind="caption" color={colors.textSecondary}>Tus películas y series aparecen en sus secciones. La contraseña se usa una vez para entrar y no se guarda; el permiso se puede quitar desde tu servidor (Panel → Dispositivos).</T>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                <Switch label="Compartir lo visto con Jellyfin" value={share} onChange={setShare} />
+                <View style={{ flex: 1 }}>
+                  <T kind="label" weight="bold">Compartir lo visto con Jellyfin</T>
+                  <T kind="caption" color={colors.textSecondary}>Lo que veas, dónde te quedaste y tus favoritos se mandan a tu servidor, y se traen los de tus otros aparatos. Solo con el perfil que usas ahora.</T>
+                </View>
+              </View>
+            </>
+          )}
           {type === 'xtream' && (
             <>
               <Field label="Servidor" value={server} onChange={setServer} placeholder="http://servidor:puerto" keyboard="url" />
@@ -680,13 +717,13 @@ function SourceForm({ visible, source, onClose, onSaved }: { visible: boolean; s
               )}
             </>
           )}
-          {type !== 'stalker' && (
+          {type !== 'stalker' && type !== 'jellyfin' && (
             <Field label="Guía XMLTV (opcional)" value={epgUrl} onChange={setEpgUrl} placeholder={type === 'xtream' ? 'Vacío = la guía del propio servidor' : 'Vacío = la que indique la lista'} keyboard="url" />
           )}
           {error && <T kind="label" color={colors.danger}>{error}</T>}
           <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 10 }}>
             <Button label="Cancelar" onPress={() => { Keyboard.dismiss(); onClose(); }} />
-            <Button variant="primary" label="Guardar y actualizar" onPress={save} />
+            <Button variant="primary" label={busy ? 'Entrando…' : 'Guardar y actualizar'} busy={busy} onPress={save} />
           </View>
           </ScrollView>
         </View>

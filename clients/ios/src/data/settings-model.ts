@@ -36,7 +36,14 @@ export interface SourceSettings {
   autoRefreshHours?: number;
   /** Estilo de subtítulos solo para esta fuente (null = el general). */
   subStyle?: SubStyle | null;
+  /** Jellyfin: perfil de T-Max que comparte favoritos y avance con el servidor ('' = apagado). */
+  syncProfile?: string;
+  /** Jellyfin: calidad máxima en Mbps; lo que la pase lo convierte el servidor (0 = siempre el original). */
+  maxMbps?: number;
 }
+
+export const JELLYFIN_LIMITS = [0, 40, 20, 10, 6, 3];
+export const limitLabel = (mbps: number | undefined): string => (mbps ? `Hasta ${mbps} Mbps` : 'Original, sin convertir');
 
 // Tamaño de letra de mpv (relativo a una imagen de 720 de alto: crece o se achica con la pantalla).
 const SIZE: Record<SubSize, number> = { xsmall: 28, small: 34, medium: 44, large: 56, xlarge: 70 };
@@ -85,12 +92,15 @@ export function normalizeSourceSettings(raw: unknown): SourceSettings {
   const fmt = r.format === 'auto' || r.format === 'ts' || r.format === 'm3u8' ? r.format : 'global';
   const off = Number(r.epgOffsetHours);
   const auto = Number(r.autoRefreshHours);
+  const max = Number(r.maxMbps);
   return {
     format: fmt,
     userAgent: typeof r.userAgent === 'string' ? r.userAgent.trim().slice(0, 300) : '',
     epgOffsetHours: Number.isFinite(off) ? Math.max(-12, Math.min(14, Math.round(off * 2) / 2)) : 0,
     autoRefreshHours: Number.isFinite(auto) && auto > 0 ? Math.min(168, Math.round(auto)) : 0,
     subStyle: r.subStyle ? normalizeSubStyle(r.subStyle) : null,
+    ...(typeof r.syncProfile === 'string' && r.syncProfile ? { syncProfile: r.syncProfile.slice(0, 60) } : {}),
+    ...(Number.isFinite(max) && max > 0 ? { maxMbps: Math.min(200, Math.round(max)) } : {}),
   };
 }
 

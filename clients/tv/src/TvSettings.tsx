@@ -7,7 +7,7 @@ import { invalidatePlaybackCache } from '@shared/data/playback';
 import { IS_PRO } from '@shared/edition';
 import { PRO_PLUGINS } from '@shared/edition-flag';
 import TvPluginSettings from './TvPluginSettings';
-import { deleteSource, getSecrets, listSources, saveSource, setSourceEnabled, type Source } from '@shared/data/sources';
+import { deleteSource, getSecrets, listSources, saveSource, setSourceEnabled, sourceSummary, type Source } from '@shared/data/sources';
 import { refreshSource } from '@shared/data/sync';
 import { hiddenChannels, listGroups, setChannelHidden, setGroupHidden, type ChannelItem, type GroupItem } from '@shared/data/queries';
 import { colors, font, radius } from '@shared/theme';
@@ -232,10 +232,10 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
               <View style={{ flex: 1, gap: 2 }}>
                 <T weight="bold" color={s.enabled ? colors.text : colors.textTertiary}>{s.name}  {!IS_PRO && <T kind="caption" color={colors.textTertiary}>{s.type.toUpperCase()}{s.enabled ? '' : ' · DESACTIVADA'}</T>}</T>
                 <T kind="caption" color={colors.textSecondary}>
-                  {busy[s.id] ?? `Actualizada ${ago(s.lastRefresh)}${s.stats ? ` · ${s.stats.channels} canales · ${s.stats.groups} grupos · guía: ${s.stats.programmes} programas` : ''}`}
+                  {busy[s.id] ?? `Actualizada ${ago(s.lastRefresh)}${s.stats ? ` · ${sourceSummary(s)}` : ''}`}
                 </T>
                 {s.lastError && !busy[s.id] ? <T kind="caption" color={s.lastResult === 'error' ? colors.danger : colors.warning}>{s.lastError}</T> : null}
-                {s.stats && s.stats.programmes === 0 && !busy[s.id] ? (
+                {s.type !== 'jellyfin' && s.stats && s.stats.programmes === 0 && !busy[s.id] ? (
                   <T kind="caption" color={colors.warning}>
                     {s.type === 'stalker' ? 'Sin guía XMLTV: la TV pide al portal la guía de cada canal. Puedes poner una guía externa en Opciones.' : 'Sin guía: la lista no indicó una guía XMLTV o no se pudo descargar. Puedes poner una en Opciones.'}
                   </T>

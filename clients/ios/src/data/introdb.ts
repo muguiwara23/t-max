@@ -19,12 +19,17 @@ export async function setSkipMode(m: SkipMode): Promise<void> {
 
 import { parseSkips, type SkipSeg } from './introdb-model';
 
+import { jellyfinSkips } from './jellyfin';
+
 export { activeSkip, parseSkips, type SkipSeg } from './introdb-model';
 
 const cache = new Map<string, SkipSeg[]>();
 
 /** Partes que se pueden saltar de una película (sin temporada) o de un episodio. Vacío si no hay datos o falla. */
-export async function fetchSkips(q: { tmdb: string | null | undefined; season?: number | null; episode?: number | null; durationSec?: number | null }): Promise<SkipSeg[]> {
+export async function fetchSkips(q: { tmdb: string | null | undefined; season?: number | null; episode?: number | null; durationSec?: number | null; item?: { sourceId: string; streamId: string } }): Promise<SkipSeg[]> {
+  // Jellyfin puede tener la intro y los créditos ya marcados: se le pregunta primero a tu servidor.
+  const own = q.item ? await jellyfinSkips(q.item.sourceId, q.item.streamId).catch(() => null) : null;
+  if (own) return own;
   const tmdb = String(q.tmdb ?? '').trim();
   if (!/^\d+$/.test(tmdb)) return [];
   const tv = q.season != null && q.episode != null;

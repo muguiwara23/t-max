@@ -4,10 +4,13 @@ import * as SecureStore from 'expo-secure-store';
 import { getDb, wipeAll } from './db';
 import { normalizeSourceSettings, type SourceSettings } from './settings-model';
 
-export type SourceType = 'xtream' | 'm3u' | 'stalker';
+export type SourceType = 'xtream' | 'm3u' | 'stalker' | 'jellyfin';
+
+/** Nombre de cada tipo de lista, para mostrarlo. */
+export const SOURCE_TYPE_LABEL: Record<SourceType, string> = { xtream: 'Xtream', m3u: 'Lista M3U', stalker: 'Stalker', jellyfin: 'Jellyfin' };
 
 export interface SourceConfig {
-  /** Xtream: servidor. M3U: (vacío, la URL va en secretos). Stalker: URL del portal. */
+  /** Xtream y Jellyfin: servidor. M3U: (vacío, la URL va en secretos). Stalker: URL del portal. */
   server?: string;
   username?: string;
   epgUrl?: string;
@@ -31,6 +34,9 @@ export interface SourceSecrets {
   signature2?: string;
   portalLogin?: string;
   portalPassword?: string;
+  /** Jellyfin: el permiso que dio el servidor al entrar (la contraseña no se guarda) y el número del usuario. */
+  token?: string;
+  userId?: string;
 }
 
 export interface Source {
@@ -44,6 +50,14 @@ export interface Source {
   lastResult: 'ok' | 'partial' | 'error' | null;
   lastError: string | null;
   stats: { channels: number; groups: number; epgChannels: number; programmes: number; movies?: number; series?: number } | null;
+}
+
+/** Lo que trae la lista, en una línea. Las de Jellyfin no tienen canales ni guía. */
+export function sourceSummary(s: Source): string {
+  if (!s.stats) return '';
+  const vod = s.stats.movies != null ? `${s.stats.movies} películas · ${s.stats.series ?? 0} series` : '';
+  if (s.type === 'jellyfin') return vod;
+  return [`${s.stats.channels} canales · ${s.stats.groups} grupos · guía: ${s.stats.programmes} programas`, vod].filter(Boolean).join(' · ');
 }
 
 interface SourceRowDb {
@@ -151,6 +165,7 @@ export async function deleteSource(id: string): Promise<void> {
     await db.runAsync('DELETE FROM vod_categories WHERE source_id = ?', [id]);
     await db.runAsync('DELETE FROM vod_items WHERE source_id = ?', [id]);
     await db.runAsync("DELETE FROM user_vod WHERE key LIKE ? ESCAPE '\\'", [id.replace(/[%_\\]/g, '\\$&') + ':%']);
+    await db.runAsync('DELETE FROM settings WHERE key = ? OR substr(key, 1, ?) = ?', [`jfPend:${id}`, `jfSync:${id}:`.length, `jfSync:${id}:`]);
   });
   await SecureStore.deleteItemAsync(secretKey(id));
 }

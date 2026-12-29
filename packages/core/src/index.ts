@@ -9,6 +9,7 @@ export * from './m3u-vod.ts';
 export * from './xmltv.ts';
 export * from './xtream.ts';
 export * from './stalker.ts';
+export * from './jellyfin.ts';
 export { sha1Hex, sha256Hex } from './hash.ts';
 export * from './epg-match.ts';
 export * from './plugins.ts';

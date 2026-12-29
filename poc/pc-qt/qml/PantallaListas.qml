@@ -17,7 +17,7 @@ Rectangle {
     signal importar()
     signal exportar(string para)
     color: "#0A0B0D"
-    readonly property var tipos: ({ xtream: "Xtream", m3u: "Lista M3U", stalker: "Portal Stalker" })
+    readonly property var tipos: ({ xtream: "Xtream", m3u: "Lista M3U", stalker: "Portal Stalker", jellyfin: "Jellyfin" })
     readonly property var arriba: [{ texto: "Agregar lista", icono: "plus", hace: () => p.agregar() }, { texto: "Importar respaldo", icono: "descarga", hace: () => p.importar() }, { texto: "Exportar", icono: "expand", hace: () => p.exportar("") }, { texto: "Exportar para la TV", icono: "expand", hace: () => p.exportar("tv") }]
     function botonesDe(l) {
         return [
@@ -28,9 +28,11 @@ Rectangle {
     function correr(l, d) { const ids = listas.map((x) => x.id), i = ids.indexOf(l.id), a = i + d; if (a < 0 || a >= ids.length) return; ids.splice(a, 0, ids.splice(i, 1)[0]); fila = a + 1; cerebro.pedir("ordenarListas", [ids], (r) => p.cambio(r)); }
     function hace(ms) { if (!ms) return "nunca"; const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? "hace un momento" : m < 60 ? "hace " + m + " min" : m < 1440 ? "hace " + Math.round(m / 60) + " h" : "hace " + Math.round(m / 1440) + (m < 2160 ? " día" : " días"); }
     function num(n) { return Number(n).toLocaleString(Qt.locale("es_MX"), "f", 0); }
+    function cuantas(n, una, varias) { return num(n) + " " + (n === 1 ? una : varias); }
     function resumen(l) {
         const c = l.cuentas; if (!c) return l.error || "Todavía no se ha descargado.";
-        return [num(c.channels) + " canales en " + num(c.groups) + " grupos", c.epgChannels ? "guía en " + num(c.epgChannels) : "", c.movies ? num(c.movies) + " películas" : "", c.series ? num(c.series) + " series" : "", "actualizada " + hace(l.cuando)].filter((x) => x).join("  ·  ");
+        if (l.tipo === "jellyfin") return [cuantas(c.movies || 0, "película", "películas"), cuantas(c.series || 0, "serie", "series"), l.comparte ? "comparte lo visto" : "", "actualizada " + hace(l.cuando)].filter((x) => x).join("  ·  ");
+        return [num(c.channels) + " canales en " + num(c.groups) + " grupos", c.epgChannels ? "guía en " + num(c.epgChannels) : "", c.movies ? cuantas(c.movies, "película", "películas") : "", c.series ? cuantas(c.series, "serie", "series") : "", "actualizada " + hace(l.cuando)].filter((x) => x).join("  ·  ");
     }
     function alCambiar(a, o) { cerebro.pedir("ajustarLista", [enOpciones.id, a, o], (r) => { p.cambio(r); p.enOpciones = r.listas.find((x) => x.id === p.enOpciones.id) || null; }); }
     onVisibleChanged: if (!visible) enOpciones = null; else { fila = listas.length ? 1 + Math.max(0, listas.findIndex((l) => l.id === abierta)) : 0; columna = 0; }
@@ -93,18 +95,20 @@ Rectangle {
         readonly property var si: [{ v: true, t: "Sí" }, { v: false, t: "No" }]
         filas: {
             const l = p.enOpciones; if (!l) return [];
-            const a = l.ajustes, x = l.opciones;
+            const a = l.ajustes, x = l.opciones, jf = l.tipo === "jellyfin";
             return [
                 { texto: "Lista encendida", sub: "Apagada no se ve, pero no se borra nada.", opciones: si, valor: l.activa, al: (v) => cerebro.pedir("activarLista", [l.id, v], (r) => { p.cambio(r); p.enOpciones = r.listas.find((y) => y.id === l.id); }) },
                 { texto: "Actualizar sola", sub: "Al abrir T-Max, si ya pasó ese tiempo.", opciones: [{ v: 0, t: "Nunca" }, { v: 6, t: "6 h" }, { v: 12, t: "12 h" }, { v: 24, t: "Cada día" }, { v: 72, t: "3 días" }], valor: a.autoRefreshHours, al: (v) => p.alCambiar({ autoRefreshHours: v }, null) },
                 { texto: "Actualizar siempre al abrir", opciones: si, valor: x.onStart, al: (v) => p.alCambiar(null, { onStart: v }) },
-                { texto: "Formato del canal", sub: "Prueba el otro si los canales no abren o se cortan.", opciones: [{ v: "global", t: "General" }, { v: "auto", t: "Auto" }, { v: "ts", t: "TS" }, { v: "m3u8", t: "HLS" }], valor: a.format, al: (v) => p.alCambiar({ format: v }, null) },
-                { texto: "Corregir la hora de la guía", sub: "Si los programas salen antes o después de lo que son. Se aplica al actualizar la lista.", opciones: [-3, -2, -1, 0, 1, 2, 3].map((n) => ({ v: n, t: n > 0 ? "+" + n + " h" : n + " h" })), valor: a.epgOffsetHours, al: (v) => p.alCambiar({ epgOffsetHours: v }, null) },
+                jf && { texto: "Compartir lo visto con Jellyfin", sub: "Lo que veas, dónde te quedaste y tus favoritos se mandan a tu servidor, y se traen los de tus otros aparatos. Solo con el perfil que usas ahora.", opciones: si, valor: !!l.comparte, al: (v) => cerebro.pedir("compartirLista", [l.id, v], (r) => { p.cambio(r); p.enOpciones = r.listas.find((y) => y.id === l.id); }) },
+                jf && { texto: "Calidad máxima (Mbps)", sub: "Fuera de casa puedes ponerle un tope. Lo que lo pase lo convierte tu servidor; lo demás se manda tal como está.", opciones: [0, 40, 20, 10, 6, 3].map((n) => ({ v: n, t: n ? String(n) : "Original" })), valor: a.maxMbps || 0, al: (v) => p.alCambiar({ maxMbps: v }, null) },
+                !jf && { texto: "Formato del canal", sub: "Prueba el otro si los canales no abren o se cortan.", opciones: [{ v: "global", t: "General" }, { v: "auto", t: "Auto" }, { v: "ts", t: "TS" }, { v: "m3u8", t: "HLS" }], valor: a.format, al: (v) => p.alCambiar({ format: v }, null) },
+                !jf && { texto: "Corregir la hora de la guía", sub: "Si los programas salen antes o después de lo que son. Se aplica al actualizar la lista.", opciones: [-3, -2, -1, 0, 1, 2, 3].map((n) => ({ v: n, t: n > 0 ? "+" + n + " h" : n + " h" })), valor: a.epgOffsetHours, al: (v) => p.alCambiar({ epgOffsetHours: v }, null) },
                 { texto: "Películas", opciones: si, valor: x.movies, al: (v) => p.alCambiar(null, { movies: v }) }, { texto: "Series", opciones: si, valor: x.series, al: (v) => p.alCambiar(null, { series: v }) },
-                { texto: "Mostrar los grupos nuevos", sub: "Si no, los que aparezcan al actualizar llegan ocultos.", opciones: si, valor: x.showNew, al: (v) => p.alCambiar(null, { showNew: v }) },
-                { texto: "Programas pasados", sub: "Si el servidor los guarda.", opciones: si, valor: x.catchup, al: (v) => p.alCambiar(null, { catchup: v }) },
+                { texto: jf ? "Mostrar las bibliotecas nuevas" : "Mostrar los grupos nuevos", sub: "Si no, los que aparezcan al actualizar llegan ocultos.", opciones: si, valor: x.showNew, al: (v) => p.alCambiar(null, { showNew: v }) },
+                !jf && { texto: "Programas pasados", sub: "Si el servidor los guarda.", opciones: si, valor: x.catchup, al: (v) => p.alCambiar(null, { catchup: v }) },
                 { texto: "User-Agent", sub: a.userAgent || "El de siempre. Cámbialo solo si tu proveedor te pide uno.", boton: "Cambiar", al: () => p.pideAgente(a.userAgent) }
-            ];
+            ].filter((f) => f);
         }
     }
     signal pideAgente(string actual)

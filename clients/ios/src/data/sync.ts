@@ -17,9 +17,10 @@ import { rebuildLineup } from './lineup';
 import { fetchHttp } from '../platform/http';
 import { replaceSourceContent, replaceVodContent } from './db';
 import { logEvent } from './diag';
-import { fillLogosFromEpg, mapM3u, mapProgrammes, mapProviderLive, resolveEpgIds, type ChannelRow } from './mapping';
+import { fillLogosFromEpg, mapM3u, mapProgrammes, mapProviderLive, resolveEpgIds, type ChannelRow, type GroupRow } from './mapping';
 import { getSecrets, recordRefresh, sourceSettings, type Source } from './sources';
 import { mapM3uVod, mapVod } from './vod-mapping';
+import { loadJellyfin, pullJellyfin } from './jellyfin';
 import { stalkerFor } from './stalker-session';
 import { DEVICE } from '../platform/device';
 
@@ -38,8 +39,8 @@ const MESSAGES: Partial<Record<string, string>> = {
 
 export function humanError(e: unknown): string {
   if (e instanceof AppError) {
-    // Mensajes ya escritos para personas (p. ej. el texto del portal Stalker): se muestran tal cual.
-    if (e.detail && /^(El portal|Este portal)/.test(e.detail)) return e.detail;
+    // Mensajes ya escritos para personas (p. ej. el texto del portal Stalker o los de Jellyfin): se muestran tal cual.
+    if (e.detail && /^(El portal|Este portal|Jellyfin)/.test(e.detail)) return e.detail;
     const base = MESSAGES[e.code] ?? e.code;
     return e.httpStatus ? `${base} (HTTP ${e.httpStatus})` : base;
   }
@@ -106,16 +107,17 @@ async function loadEpg(url: string, progress: Progress, opts: { ua?: string; off
 
 export async function refreshSource(source: Source, progress: Progress = () => {}): Promise<void> {
   const secrets = await getSecrets(source.id);
-  const secretList = [secrets.password, secrets.mac, secrets.m3uUrl, source.config.username].filter((s): s is string => !!s);
+  const secretList = [secrets.password, secrets.token, secrets.mac, secrets.m3uUrl, source.config.username].filter((s): s is string => !!s);
   const own = sourceSettings(source);
   const http = withUserAgent(own.userAgent);
   try {
-    let groups;
+    let groups: GroupRow[];
     let channels: ChannelRow[];
     let epgUrl: string | null = null;
     let account: Source['account'] = null;
     let xclient: XtreamClient | null = null;
     let m3uVod: ReturnType<typeof mapM3uVod> | null = null;
+    let jelly: Awaited<ReturnType<typeof loadJellyfin>> | null = null;
     let m3uVodCounts: { movies: number; series: number } | null = null;
 
     if (source.type === 'xtream') {
@@ -151,6 +153,11 @@ export async function refreshSource(source: Source, progress: Progress = () => {
       ({ groups, channels } = mapM3u(source.id, split.live));
       epgUrl = source.config.epgUrl || secrets.epgUrlSecret || parsed.header['x-tvg-url'] || parsed.header['url-tvg'] || null;
       if (epgUrl && epgUrl.includes(',')) epgUrl = epgUrl.split(',')[0]!.trim();
+    } else if (source.type === 'jellyfin') {
+      // Solo películas y series: no trae canales ni guía. Si falla, se conserva lo que ya se tenía.
+      jelly = await loadJellyfin(source, progress);
+      groups = [];
+      channels = [];
     } else {
       const client = stalkerFor(source, secrets);
       client.resetToken(); // token nuevo en cada actualización; reproducción usa este mismo cliente
@@ -182,6 +189,11 @@ export async function refreshSource(source: Source, progress: Progress = () => {
     // Películas y series (Xtream, y las que vienen dentro de una lista M3U). Si fallan, TV en vivo se guarda igual.
     let vodCounts: { movies: number; series: number } | null = m3uVodCounts;
     let vodError: string | null = null;
+    if (jelly) {
+      progress('Guardando películas y series…');
+      await replaceVodContent(source.id, jelly.categories, jelly.items);
+      vodCounts = jelly.counts;
+    }
     if (m3uVod) {
       try {
         await replaceVodContent(source.id, m3uVod.categories, m3uVod.items);
@@ -222,6 +234,7 @@ export async function refreshSource(source: Source, progress: Progress = () => {
         ...(vodCounts ?? {}),
       },
     });
+    if (jelly) await pullJellyfin(source, jelly.states);
     // T-MaxPro: rehacer las secciones automáticas con los canales nuevos.
     if (IS_PRO) {
       progress('Acomodando canales…');
