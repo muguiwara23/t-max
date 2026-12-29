@@ -16,7 +16,7 @@ import { setAppDirs } from '../shims/expo-file-system';
 import { exportTv, importBackup } from '../src/model';
 import { pcMpvExtra, selfTest, setMpvLog } from '../shims/expo-mpv';
 import { installPcEpgReader } from './epgReader';
-import { inPlayer, openPlayer, requestStream } from './pluginSession';
+import PluginVideo from './PluginVideo';
 import { goesThroughRust } from './net';
 
 export const PC_VERSION = '0.3.4';
@@ -107,7 +107,7 @@ export const ready: Promise<void> = (async () => {
   const win = getCurrentWindow();
   setPcBridge({
     version: PC_VERSION,
-    ...(inPlayer ? { pluginStream: requestStream } : { openPlugins: openPlayer }),
+    pluginVideo: PluginVideo,
     setFullscreen: (on) => win.setFullscreen(on),
     isFullscreen: () => win.isFullscreen(),
     pluginRequest: (url, form, timeoutMs, maxBytes, rangeEnd) => invoke('plugin_request', { url, form, timeoutMs, maxBytes, rangeEnd }),
@@ -133,7 +133,7 @@ export const ready: Promise<void> = (async () => {
       return path;
     },
   });
-  if (cache && !inPlayer) {
+  if (cache) {
     await reportCrash(cache).catch(() => {});
     setTimeout(() => void runSelfTest(cache, (on) => win.setFullscreen(on)), 4000);
   }

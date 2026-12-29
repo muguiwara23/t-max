@@ -616,8 +616,6 @@ export async function pluginEpisodes(id: string, itemId: string): Promise<Plugin
 
 /** El enlace a reproducir: se verifica contra el manifiesto o el permiso explícito de esta caja. */
 export async function pluginResolve(id: string, itemId: string): Promise<PluginStream> {
-  const remote = pc()?.pluginStream;
-  if (remote) return remote(id, itemId);
   const r = await call(id, 'resolve', [itemId]).catch((error: unknown) => {
     const current = boxes.get(id);
     if (current?.manifest.engine === 'kino') log(current, 'resolve · El plugin falló antes de entregar un enlace.');

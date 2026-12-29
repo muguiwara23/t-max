@@ -276,7 +276,7 @@ export default function App() {
       <PluginHost />
       <UpdateBanner hidden={!!player || !!vodPlayer || !!multi || !!picking} />
       {vodPlayer?.queue.some(it => !!it.plugin) ? (
-        <PluginPlayer request={vodPlayer} profile={profileId} onClose={() => { setVodPlayer(null); setProgressVersion(v => v + 1); }} />
+        <PluginPlayer request={vodPlayer} key={profileId} onClose={() => { setVodPlayer(null); setProgressVersion(v => v + 1); }} />
       ) : vodPlayer && <VodPlayerScreen request={vodPlayer} onClose={() => { setVodPlayer(null); setProgressVersion((v) => v + 1); }} />}
       {picking && (
         <ProfilePicker profiles={profiles} current={profileId} onPick={(p) => void pickProfile(p)} onCancel={picking === 'settings' ? () => setPicking(null) : undefined} />

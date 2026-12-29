@@ -4,8 +4,6 @@ import { ready } from './pc/bootstrap';
 
 import { registerRootComponent } from 'expo';
 
-import { inPlayer } from './pc/pluginSession';
-import PluginWindow from './pc/PluginWindow';
 import App from '../ios/App';
 
-void ready.finally(() => registerRootComponent(inPlayer ? PluginWindow : App));
+void ready.finally(() => registerRootComponent(App));

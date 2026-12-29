@@ -34,6 +34,7 @@ import { useIsCompact } from '../ui/layout';
 
 interface Props {
   request: VodPlayRequest;
+  pluginVideo?: typeof ExpoMpvView;
   onClose: () => void;
 }
 
@@ -58,7 +59,7 @@ const VOD_MPV_OPTIONS: [string, string][] = [
   ['stream-lavf-o', 'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=5'],
 ];
 
-export default function VodPlayerScreen({ request, onClose }: Props) {
+export default function VodPlayerScreen({ request, onClose, pluginVideo }: Props) {
   useKeepAwake();
   const compact = useIsCompact();
   const mpv = useRef<ExpoMpvViewRef>(null);
@@ -86,6 +87,7 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
   const [scrub, setScrub] = useState<number | null>(null);
   const [attempt, setAttempt] = useState(0);
   const item = request.queue[index]!;
+  const VideoView = item.plugin && pluginVideo ? pluginVideo : ExpoMpvView;
   const next = request.queue[index + 1];
 
   // Valores vivos para guardar sin depender de cierres viejos.
@@ -385,7 +387,7 @@ export default function VodPlayerScreen({ request, onClose }: Props) {
   return (
     <View style={styles.root}>
       <StatusBar hidden />
-      <ExpoMpvView
+      <VideoView
         key={`${item.key}#${attempt}`}
         ref={mpv}
         style={StyleSheet.absoluteFill}

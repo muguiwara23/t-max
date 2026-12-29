@@ -13,6 +13,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+raw-window-handle = "0.6.2"
 tauri = { version = "2", features = ["macos-private-api"] }
 # unsafe-headers: Stalker necesita mandar User-Agent y Cookie propios (el navegador normal no los deja poner).
 tauri-plugin-http = { version = "2", features = ["unsafe-headers"] }
