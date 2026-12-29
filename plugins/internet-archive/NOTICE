@@ -1,8 +1,0 @@
-Plugin de T-Max: Internet Archive
-Adaptado de "Kino plugin: Internet Archive"
-  https://github.com/kinotvapp/kino-plugin-archive (commit f56df3a756fb9e994de4867b8e9750b02c29033d)
-  Copyright 2026 kinotvapp
-  Licensed under the Apache License, Version 2.0. See LICENSE-APACHE-2.0.
-
-Cambios de T-Max (2026): API de plugins de T-Max, búsqueda solo por texto, items de varios videos como series,
-sin pantalla propia. Este plugin se distribuye bajo la misma Licencia Apache 2.0.

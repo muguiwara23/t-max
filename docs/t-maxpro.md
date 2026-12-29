@@ -26,10 +26,10 @@ Para cambiarlo después: en esa misma página, el lápiz junto a `TMAX_PRO_LISTA
 Otro secreto (o una **variable**, en la pestaña *Variables* de esa misma página), aparte de las listas:
 
 - **Name:** `TMAX_PRO_PLUGINS`
-- **Valor:** la dirección del manifiesto de cada plugin, **una por línea**. Por ejemplo, el de Internet Archive:
+- **Valor:** la dirección del manifiesto de cada plugin, **una por línea**. Por ejemplo:
 
   ```
-  https://raw.githubusercontent.com/muguiwara23/t-max/main/plugins/internet-archive/manifest.json
+  https://ejemplo.test/mi-plugin/manifest.json
   ```
 
 Al abrir, T-MaxPro instala esos plugins sola (necesita internet la primera vez) y aparece la pestaña **Plugins**.

@@ -23,7 +23,7 @@ La IPA va sin firmar: la app de instalación la firma con el certificado de la p
   subtítulos del plugin, siguiente episodio). Sin plugins, la app se ve igual que antes. Formato: `docs/plugins.md`.
 - Cada plugin corre encerrado (`react-native-webview`, MIT): sin red propia, solo los sitios de su manifiesto, sin ver
   listas, contraseñas ni la base de datos. Se buscan versiones nuevas una vez al día.
-- Primer plugin: **Internet Archive** (dominio público), en `plugins/internet-archive/`.
+- Primer plugin: Internet Archive (dominio público). Se retiró del repositorio el 2026-12-29.
 - No aparece en el perfil infantil. Los plugins viajan en el respaldo (se vuelven a bajar al restaurar).
 - T-MaxPro: plugins integrados desde el secreto `TMAX_PRO_PLUGINS` (no se pueden quitar).
 - Incluye lo de 1.2.2 (no se llegó a publicar). Sin probar todavía en dispositivo.
