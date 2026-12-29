@@ -5,7 +5,7 @@ import { Platform } from 'react-native';
 export interface PcBridge {
   version: string;
   pluginVideo?: typeof import("expo-mpv").ExpoMpvView;
-  pluginRequest: (url: string, form: string | null, timeoutMs: number, maxBytes: number | null, rangeEnd: number | null, publicHeaders?: Record<string, string>) => Promise<{ status: number; body: string; url: string; truncated: boolean; headers: Record<string, string> }>;
+  pluginRequest: (url: string, form: string | null, timeoutMs: number, maxBytes: number | null, rangeEnd: number | null, publicHeaders?: Record<string, string>, head?: boolean, manual?: boolean, stopAt?: string | null) => Promise<{ binary?: boolean; status: number; body: string; url: string; truncated: boolean; headers: Record<string, string> }>;
   setFullscreen: (on: boolean) => Promise<void>;
   isFullscreen: () => Promise<boolean>;
   /** Abre una dirección en VLC o en mpv aparte. */

@@ -172,7 +172,7 @@ export function handleBoxMessage(key: string, data: string, send: (s: string) =>
       void (async () => {
         const [code, info, store] = await Promise.all([getPluginCode(b.id), getPlugin(b.id), getPluginStore(b.id)]);
         if (boxes.get(b.id) !== b || !code || !info?.enabled) return b.startFail(new PluginError('Ese plugin ya no está instalado.'));
-        send(JSON.stringify({ t: 'load', code, engine: info.manifest.engine, catalog: info.manifest.kinoCatalog, apiVersion: b.manifest.kinoVersion ?? b.manifest.apiVersion, device: Platform.isTV ? 'tv' : 'phone', large: b.manifest.kinoLarge, server: !!b.session, provider: !!b.manifest.kinoProtocol?.provides, settings: b.session ? { server: b.session.server, user: b.session.user } : pluginOptions(info), store: b.session ? {} : store }));
+        send(JSON.stringify({ t: 'load', code, engine: info.manifest.engine, fetchAnyHost: !!info.manifest.kinoNetwork?.fetch, catalog: info.manifest.kinoCatalog, apiVersion: b.manifest.kinoVersion ?? b.manifest.apiVersion, device: Platform.isTV ? 'tv' : 'phone', large: b.manifest.kinoLarge, server: !!b.session, provider: !!b.manifest.kinoProtocol?.provides, settings: b.session ? { server: b.session.server, user: b.session.user } : pluginOptions(info), store: b.session ? {} : store }));
       })().catch((e: unknown) => b.startFail(new PluginError(String(e))));
       break;
     case 'loaded':
@@ -192,7 +192,8 @@ export function handleBoxMessage(key: string, data: string, send: (s: string) =>
       if (m.ok) p.res(m.value);
       else {
         if (p.stage === 'resolve' && b.manifest.engine === 'kino') log(b, 'resolve · ' + failureCategory(m.category));
-        const detail = String(m.error ?? 'Error del plugin');
+        const missing = ['missing_hash', 'missing_decrypt', 'missing_method'].includes(String(m.category));
+        const detail = missing && b.manifest.engine === 'kino' ? failureCategory(m.category) : String(m.error ?? 'Error del plugin');
         const hints = [...(p.hints ?? [])].filter(h => !detail.includes(h));
         p.rej(new PluginError([detail, ...hints].join(' · ')));
       }
@@ -207,7 +208,7 @@ export function handleBoxMessage(key: string, data: string, send: (s: string) =>
         if (boxes.get(b.id) !== b) return;
         if (b.manifest.engine === 'kino' && (!r.ok || Number(r.status) >= 400) && r.code !== 'not_declared') {
           const step = pending?.stage ?? 'consulta';
-          const op = m.t === 'fetch' ? (m.method === 'POST' ? 'POST' : m.method === 'GET' ? 'GET' : 'otro método')
+          const op = m.t === 'fetch' ? (m.method === 'POST' ? 'POST' : m.method === 'GET' ? 'GET' : m.method === 'HEAD' ? 'HEAD' : 'otro método')
             : m.service === 'meta' || m.service === 'tmdb' ? 'metadatos' : 'proveedor';
           const reason = r.ok ? 'HTTP ' + Number(r.status) : String(r.error ?? 'Error');
           log(b, step + ' · ' + (reason.startsWith(op + ' ') ? reason : op + ' · ' + reason));
@@ -219,6 +220,13 @@ export function handleBoxMessage(key: string, data: string, send: (s: string) =>
           const source = m.t === 'fetch' ? 'Red' : m.service === 'meta' || m.service === 'tmdb' ? 'TMDB' : 'Proveedor';
           pending.hints ??= new Set();
           if (pending.hints.size < 3) pending.hints.add(source + ' · ' + r.error);
+        }
+        if (pending?.stage === 'resolve' && b.manifest.engine === 'kino') {
+          const result = r.value as { error?: unknown; streams?: unknown } | undefined;
+          const hint = m.t === 'fetch' && [403, 404, 429].includes(Number(r.status)) ? 'HTTP ' + Number(r.status)
+            : m.service === 'call' && result?.error === 'needs_browser' && Array.isArray(result.streams) && !result.streams.length
+              ? 'El proveedor requiere un navegador que T-Max no admite.' : '';
+          if (hint) (pending.hints ??= new Set()).add(hint);
         }
         send(JSON.stringify(r));
       };
@@ -275,7 +283,7 @@ async function askDomain(b: Box, host: string, kind: PermissionKind): Promise<bo
       const timer = setTimeout(() => resolve(false), 45000);
       const finish = (ok: boolean) => { clearTimeout(timer); resolve(ok); };
       const detail = kind === 'consulta'
-        ? 'consultas GET con cabeceras públicas (User-Agent, Accept, Accept-Language, Origin y Referer sin rutas)'
+        ? 'consultas GET y HEAD con cabeceras públicas (User-Agent, Accept, Accept-Language, Origin y Referer sin rutas)'
         : kind === 'cabeceras de video'
           ? 'enviar User-Agent, Origin y Referer sin rutas al reproducir, incluidos segmentos y redirecciones'
           : kind;
@@ -440,10 +448,16 @@ async function doFetch(b: Box, m: Record<string, unknown>): Promise<Record<strin
   }
   const external = gated || (!b.session && !hostAllowed(url, b.manifest.hosts));
   const desktop = pc();
+  const head = gated && m.method === 'HEAD';
+  const manual = gated && m.manual === true;
+  const marker = (b.manifest.kinoVersion ?? b.manifest.apiVersion ?? 0) >= 14 ? m.stopAt ?? null : null;
+  if (marker !== null && (typeof marker !== 'string' || !/^[ -~]{1,32}$/.test(marker))) {
+    return { t: 'fetched', id, ok: false, code: 'invalid_request', error: 'Marcador inválido.' };
+  }
   const post = gated && m.method === 'POST';
   const active = [...b.calls.keys()];
   const inProgress = () => boxes.get(b.id) === b && active.some(key => b.calls.has(key));
-  const feed = external && (m.method === 'GET' || post) && b.calls.size
+  const feed = external && (m.method === 'GET' || head || post) && b.calls.size
     ? gated ? kinoPermissionHost(b.manifest, url, 'consulta') : b.manifest.kinoAccess === 'podcast' ? kinoAudioHost(url) : null
     : null;
   const block = (error: string) => {
@@ -452,7 +466,7 @@ async function doFetch(b: Box, m: Record<string, unknown>): Promise<Record<strin
   };
   if (gated) {
     if (!inProgress()) return block('Consulta fuera de una operación activa.');
-    if (!post && m.method !== 'GET') return block(m.method === 'HEAD' ? 'Método HEAD no admitido.' : 'Método HTTP no admitido.');
+    if (!post && !head && m.method !== 'GET') return block('Método HTTP no admitido.');
     const parsed = parseHttpUrl(url);
     if (!parsed || !url.startsWith('https://')) return block('Dirección inválida o sin HTTPS.');
     if (parsed.port && parsed.port !== '443') return block('Puerto distinto de 443.');
@@ -507,14 +521,27 @@ async function doFetch(b: Box, m: Record<string, unknown>): Promise<Record<strin
       headers['Content-Type'] = 'application/json';
     }
     if (external && desktop) {
-      const r = await desktop.pluginRequest(url, post ? String(m.body) : null, timeoutMs, limit, end, headers);
-      return { t: 'fetched', id, ok: true, status: r.status, body: r.body, url: r.url || url, headers: r.headers ?? {}, truncated: r.truncated };
+      const r = await desktop.pluginRequest(url, post ? String(m.body) : null, timeoutMs, limit, end, headers, head, manual, marker);
+      return { t: 'fetched', id, ok: true, status: r.status, body: r.body, binary: r.binary, url: r.url || url, headers: r.headers ?? {}, truncated: r.truncated };
     }
     const res = await fetch(url, { method, headers, body: payload, signal: ctrl.signal,
-      ...(external || b.session ? { credentials: 'omit' as const, redirect: 'error' as const } : {}) });
+      ...(external || b.session ? { credentials: 'omit' as const, redirect: manual ? 'manual' as const : 'error' as const } : {}) });
     if (res.url && ((b.session && !kinoServerMatches(b.session.server, res.url)) ||
         (external && kinoAudioHost(res.url) !== feed))) throw new Error('Redirección no permitida');
-    let body = '', truncated = false;
+    let body = '', truncated = false, binary = false;
+    function transfer(bytes: Uint8Array) {
+      // Evitar transportar texto UTF-8 como si fuera una lista de bytes.
+      if (typeof TextDecoder !== 'undefined' && !bytes.includes(0) && bytes[0] !== 0xef) {
+        try {
+          const decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+          if (!decoded.includes('\uFFFD')) { body = decoded; return; }
+        } catch { /* conservar los bytes originales */ }
+      }
+      binary = true;
+      const parts: string[] = [];
+      for (let i = 0; i < bytes.length; i += 8192) parts.push(String.fromCharCode(...bytes.subarray(i, i + 8192)));
+      body = parts.join('');
+    }
     if (m.catalog === true && b.manifest.engine === 'kino' && b.manifest.kinoCatalog) {
       // Un carácter por byte para transportar gzip sin perder datos al decodificar UTF-8.
       const limit = 2 * 1024 * 1024;
@@ -542,23 +569,30 @@ async function doFetch(b: Box, m: Record<string, unknown>): Promise<Record<strin
         } finally {
           await reader.cancel().catch(() => {});
         }
-        body = new TextDecoder().decode(prefix.subarray(0, size));
+        transfer(prefix.subarray(0, size));
       } else {
         // Algunos transportes nativos solo ofrecen el cuerpo completo.
         if (Number(res.headers.get('content-length')) > MAX_BODY) throw Error('plugin_size');
         const bytes = new Uint8Array(await res.arrayBuffer());
         if (bytes.length > MAX_BODY) throw Error('plugin_size');
         truncated = bytes.length > limit;
-        body = new TextDecoder().decode(bytes.subarray(0, limit));
+        transfer(bytes.subarray(0, limit));
       }
+    } else if (method !== 'HEAD' && b.manifest.engine === 'kino') {
+      if (Number(res.headers.get('content-length')) > MAX_BODY) throw Error('plugin_size');
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      if (bytes.length > MAX_BODY) throw Error('plugin_size');
+      transfer(bytes);
     } else if (method !== 'HEAD') body = await res.text();
     if (body.length > MAX_BODY) return { t: 'fetched', id, ok: false, error: 'La respuesta es demasiado grande.' };
     const out: Record<string, string> = {};
     let n = 0;
     res.headers.forEach((v, k) => {
+      if (manual && /^location$/i.test(k) && !(v.startsWith('/') && !v.startsWith('//') && !v.includes('\\')) &&
+          kinoAudioHost(v) !== feed) return;
       if (n++ < 40 && !/^set-cookie$/i.test(k)) out[k.toLowerCase()] = v;
     });
-    return { t: 'fetched', id, ok: true, status: res.status, url: res.url || url, headers: out, body, truncated };
+    return { t: 'fetched', id, ok: true, status: res.status, url: res.url || url, headers: out, body, binary, truncated };
   } catch (e: unknown) {
     const reason = e instanceof Error ? e.message : e;
     const timeout = ctrl.signal.aborted || reason === 'plugin_timeout' || (e instanceof Error && e.name === 'AbortError');
@@ -667,7 +701,7 @@ export async function pluginResolve(id: string, itemId: string): Promise<Playbac
     return stream;
   }
   if (r.manifest.kinoNetwork) {
-    const created = Date.now();
+    let created = Date.now();
     const options = backupSources(r.value, itemId);
     const tried = new Set<string>();
     const active = () => boxes.get(id) === r.box;
@@ -701,6 +735,7 @@ export async function pluginResolve(id: string, itemId: string): Promise<Playbac
           log(r.box, 'Falló la apertura sin alternativas · solicitando un enlace nuevo.');
           const fresh = await call(id, 'resolve', [itemId], r.box, active);
           if (!active() || !supportedSource(fresh.value)) throw new PluginError('Fuente no disponible.');
+          created = Date.now();
           options.push(...backupSources(fresh.value, itemId));
           if (fresh.value.url === address) {
             // Una misma URL puede venir con cabeceras nuevas. Volver a pedir los permisos pertinentes.
@@ -727,7 +762,8 @@ export async function pluginResolve(id: string, itemId: string): Promise<Playbac
         const backup = options.shift()!;
         if ('ref' in backup) {
           const reply = await call(id, 'resolve', [backup.ref], r.box, active).catch(() => null);
-          if (!reply || !supportedSource(reply.value) || tried.has(String(reply.value.url))) continue;
+          if (!reply || !supportedSource(reply.value) || typeof reply.value.url !== 'string' ||
+              tried.has(reply.value.url) || !kinoPermissionHost(r.manifest, reply.value.url, 'reproducción')) continue;
           return authorize(reply.value, Date.now());
         }
         const expires = expiry(backup.stream.expiresInSeconds, created);
@@ -739,7 +775,7 @@ export async function pluginResolve(id: string, itemId: string): Promise<Playbac
     }
     const summary = streamSummary(r.value, false);
     if (summary) log(r.box, summary);
-    if (!url && options.length) return nextSource();
+    if (options.length && !kinoPermissionHost(r.manifest, url, 'reproducción')) return nextSource();
     return authorize(r.value, created);
   }
   if (mode === 'radio' || mode === 'podcast') {

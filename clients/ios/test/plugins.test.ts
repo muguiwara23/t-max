@@ -13,7 +13,7 @@ import { SANDBOX_HTML, SANDBOX_RUNTIME } from '../src/plugins/sandbox.ts';
 
 const PLUGIN_DIR = new URL('../../../plugins/internet-archive/', import.meta.url);
 
-type Reply = { status: number; body: string };
+type Reply = { status: number; body: string; binary?: boolean };
 
 /** Arranca la caja en un contexto aislado y hace de "app": revisa sitios y contesta las peticiones. */
 function boot(code: string, hosts: string[], net: (url: string, request: Record<string, unknown>) => Reply, settings: Record<string, string> = {}, engine?: 'kino', catalog = false, apiVersion = 37, store: Record<string, string> = {}, provider = false) {
@@ -35,11 +35,11 @@ function boot(code: string, hosts: string[], net: (url: string, request: Record<
       asked.push(url);
       if (!hostAllowed(url, hosts)) return toBox({ t: 'fetched', id: m.id, ok: false, error: 'bloqueado' });
       const r = net(url, m);
-      toBox({ t: 'fetched', id: m.id, ok: true, status: r.status, url, headers: {}, body: r.body });
+      toBox({ t: 'fetched', id: m.id, ok: true, status: r.status, url, headers: {}, binary: r.binary, body: r.body });
     } else if (m.t === 'result') waits.get(Number(m.id))?.(m as never);
   };
   const win = { ReactNativeWebView: { postMessage: fromBox }, addEventListener: (_: string, h: (e: { data: string }) => void) => handlers.push(h) };
-  const ctx = vm.createContext({ window: win, document: { addEventListener: () => {} }, setInterval, clearInterval, setTimeout, console, Blob, DecompressionStream, TextDecoder, crypto });
+  const ctx = vm.createContext({ window: win, document: { addEventListener: () => {} }, setInterval, clearInterval, setTimeout, console, Blob, DecompressionStream, TextDecoder, TextEncoder, btoa, crypto });
   vm.runInContext(SANDBOX_RUNTIME, ctx);
   let n = 0;
   const call = (method: string, ...args: unknown[]) =>
@@ -496,4 +496,62 @@ test('Kino solicita una muestra al puente desde API 14 y distingue respuestas co
     const value = await box.call('resolve', 'item') as { flag: string };
     assert.equal(value.flag, api >= 14 ? 'false' : 'undefined');
   }
+});
+
+test('Kino admite módulos con exportación predeterminada y respeta exportaciones explícitas', async () => {
+  const box = boot(`
+    export function search() { return [{ref:'uno', title:'Una'}]; }
+    export default { search() { return []; }, resolve(ref) { return {url:'https://medio.test/'+ref}; } };
+  `, ['medio.test'], () => assert.fail(), {}, 'kino');
+  assert.equal((await box.ready).t, 'loaded');
+  assert.equal(normalizeItems(await box.call('search', 'Una'))[0].id, 'uno');
+  assert.equal((await box.call('resolve', 'uno') as {url: string}).url, 'https://medio.test/uno');
+});
+
+test('Kino conserva bytes arbitrarios, UTF-8 y el marcador de lectura sin distinguir mayúsculas', async () => {
+  const box = boot(`
+    export async function resolve(ref) {
+      const r = await kino.fetch('https://medio.test/' + ref, ref === 'bytes' ? {} : {stopAt: ref});
+      return { url:r.url, text:r.text(), data:r.base64(), cut:r.truncated };
+    }
+  `, ['medio.test'], (url) => url.endsWith('/bytes')
+    ? { status: 200, body: String.fromCharCode(0, 255, 128), binary: true }
+    : { status: 200, body:'México</HeAd>resto' }, {}, 'kino');
+  assert.equal((await box.ready).t, 'loaded');
+  const r = await box.call('resolve', '</head>') as {text:string;data:string;cut:boolean};
+  assert.equal(r.text, 'México</HeAd>');
+  assert.equal(r.data, Buffer.from(r.text).toString('base64'));
+  assert.equal(r.cut, true);
+  assert.equal((await box.call('resolve', 'bytes') as {data:string}).data, 'AP+A');
+  await assert.rejects(box.call('resolve', 'a'.repeat(33)), /Marcador/);
+  assert.equal(box.asked.length, 2);
+});
+
+test('Kino envía HEAD y redirección manual y omite stopAt antes de API 14', async () => {
+  const box = boot(`
+    export async function resolve() {
+      const r = await kino.fetch('https://medio.test/demo', {method:'HEAD',redirect:'manual',stopAt:'a'});
+      return {url:r.url,status:r.status};
+    }
+  `, ['medio.test'], (_, m) => {
+    assert.equal(m.method, 'HEAD');
+    assert.equal(m.manual, true);
+    assert.equal(m.stopAt, undefined);
+    return {status:302,body:''};
+  }, {}, 'kino', false, 13);
+  assert.equal((await box.ready).t, 'loaded');
+  assert.equal((await box.call('resolve') as {status:number}).status, 302);
+});
+
+test('Canales de varias categorías conservan las filas que sí respondieron', async () => {
+  const box = boot(`
+    export function liveCategories() { return ['a','b','c','c'].map(id => ({id,title:id})); }
+    export function liveChannels({categoryId}) {
+      if (categoryId === 'b') throw Error('No disponible');
+      return [{title:'Canal',ref:categoryId}];
+    }
+    export function resolve() { return {url:'https://medio.test/live'}; }
+  `, ['medio.test'], () => assert.fail(), {}, 'kino');
+  assert.equal((await box.ready).t, 'loaded');
+  assert.deepEqual(normalizeRows(await box.call('home')).map(r => r.id), ['live:a','live:c']);
 });

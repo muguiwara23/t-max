@@ -47,17 +47,29 @@ const RUNTIME = `(function () {
       post(payload);
     });
   }
+  function rawBytes(str) {
+    var bytes = new Uint8Array(str.length);
+    for (var i = 0; i < bytes.length; i++) bytes[i] = str.charCodeAt(i);
+    return bytes;
+  }
+  function encodeBody(text) {
+    var bytes = new TextEncoder().encode(text), chunks = [];
+    for (var i = 0; i < bytes.length; i += 8192) chunks.push(String.fromCharCode.apply(null, bytes.subarray(i, i + 8192)));
+    return btoa(chunks.join(''));
+  }
   var tmax = Object.freeze({
     format: 1,
     register: function (p) { if (p && typeof p === 'object') plugin = p; },
     fetch: function (url, opts) {
       opts = opts || {};
-      return ask({ t: 'fetch', url: String(url), method: String(opts.method || 'GET').toUpperCase(), headers: opts.headers || {}, timeoutMs: opts.timeoutMs, maxBytes: opts.maxBytes, body: opts.body == null ? null : String(opts.body) })
+      return ask({ t: 'fetch', url: String(url), method: String(opts.method || 'GET').toUpperCase(), headers: opts.headers || {}, timeoutMs: opts.timeoutMs, maxBytes: opts.maxBytes, stopAt: opts.stopAt, manual: opts.redirect === 'manual', body: opts.body == null ? null : String(opts.body) })
         .then(function (r) {
+          var body = r.binary ? new TextDecoder().decode(rawBytes(r.body)) : r.body;
           return {
+            base64: function () { return r.binary ? btoa(r.body) : encodeBody(body); },
             ok: r.status >= 200 && r.status < 300, status: r.status, url: r.url, headers: r.headers || {}, truncated: r.truncated === true,
-            text: function () { return Promise.resolve(r.body); },
-            json: function () { return Promise.resolve().then(function () { return JSON.parse(r.body); }); }
+            text: function () { return Promise.resolve(body); },
+            json: function () { return Promise.resolve().then(function () { return JSON.parse(body); }); }
           };
         });
     },
@@ -98,6 +110,10 @@ const RUNTIME = `(function () {
         addName(pair[1], pair[2] || pair[1]);
       });
       return '';
+    });
+    body = body.replace(/^\\s*export\\s+default\\s+/gm, function () {
+      addName('__kinoDefault', 'default');
+      return 'const __kinoDefault = ';
     });
     if (!names.length || /^\\s*(import|export)\\s/m.test(body)) throw new Error('Módulo Kino no compatible.');
     function words(text) {
@@ -245,7 +261,7 @@ const RUNTIME = `(function () {
     var log = Object.assign(function () { tmax.log.apply(null, arguments); }, { report: function () {} });
     var kino = Object.freeze({
       lang: apiVersion === 35 ? 'es-MX' : 'es', appVersion: 'T-Max', apiVersion: 37, pluginApiVersion: apiVersion,
-      device: env.device === 'tv' ? 'tv' : 'phone', fetchAnyHost: false,
+      device: env.device === 'tv' ? 'tv' : 'phone', fetchAnyHost: env.fetchAnyHost === true,
       html: Object.freeze({ select: selectHtml }),
       meta: Object.assign(function (query) { return service({ service: 'meta', query: query }); }, apiVersion >= 9 ? { byTitle: true } : {}),
       tmdb: function (path, params) { return service({ service: 'tmdb', path: path, params: params }); },
@@ -288,8 +304,20 @@ const RUNTIME = `(function () {
         if (opts && opts.body && typeof opts.body === 'object' && typeof opts.body.text === 'string') {
           opts = Object.assign({}, opts, { body: opts.body.text });
         }
-        if (apiVersion < 14 && opts) opts = Object.assign({}, opts, { maxBytes: undefined });
+        if (apiVersion < 14 && opts) opts = Object.assign({}, opts, { maxBytes: undefined, stopAt: undefined });
+        if (opts && opts.stopAt != null && (typeof opts.stopAt !== 'string' || !/^[ -~]{1,32}$/.test(opts.stopAt))) {
+          throw Object.assign(new Error('Marcador de lectura inválido.'), { code: 'invalid_request' });
+        }
         var r = await tmax.fetch(url, opts), text = await r.text();
+        if (opts && opts.stopAt != null) {
+          var marker = opts.stopAt.toLowerCase();
+          var pos = text.replace(/[A-Z]/g, function (c) { return c.toLowerCase(); }).indexOf(marker);
+          if (pos >= 0 && pos + marker.length < text.length) {
+            text = text.slice(0, pos + marker.length);
+            r.truncated = true;
+            r.base64 = function () { return encodeBody(text); };
+          }
+        }
         if (apiVersion < 14) delete r.truncated;
         return Object.assign({}, r, { text: function () { return text; }, json: function () { return JSON.parse(text); } });
       },
@@ -307,6 +335,16 @@ const RUNTIME = `(function () {
       })
     });
     var exports = new Function('kino', '"use strict";\\n' + body + '\\nreturn {' + names.map(function (n) { return JSON.stringify(n.key) + ':' + n.local; }).join(',') + '};')(kino);
+    if (has(exports, 'default')) {
+      var defaults = exports.default;
+      if (typeof defaults === 'function' && defaults.name) {
+        if (!has(exports, defaults.name)) exports[defaults.name] = defaults;
+      } else if (defaults && typeof defaults === 'object') {
+        Object.keys(defaults).forEach(function (name) {
+          if (!(name in Object.prototype) && !has(exports, name) && typeof defaults[name] === 'function') exports[name] = defaults[name];
+        });
+      }
+    }
     function item(i) {
       // La vista de series permite elegir disco y pista sin cambiar el reproductor.
       var tracks = !String(i.ref || '').startsWith('st:') && !!exports.episodes && (i.kind === 'music' || i.kind === 'podcast');
@@ -332,11 +370,23 @@ const RUNTIME = `(function () {
       }
       adapter.home = async function () {
         var categories = exports.liveCategories ? await exports.liveCategories() : [];
-        var first = Array.isArray(categories) && categories.find(function (c) { return c && c.id && !c.playlist; });
-        var id = first ? first.id : '';
-        var result = await livePage(id, null);
-        return [{ id: 'live:' + id, title: first && first.title || 'En vivo', more: !!result.next,
-          items: Array.isArray(result) ? result : result.items }];
+        var seen = new Set(), rows = [];
+        var groups = (Array.isArray(categories) ? categories : []).filter(function (c) {
+          if (!c || !c.id || c.playlist || seen.has(String(c.id))) return false;
+          seen.add(String(c.id));
+          return true;
+        });
+        if (!groups.length) groups.push({ id: '', title: 'En vivo' });
+        var problem;
+        for (var group of groups.slice(0, 12)) {
+          try {
+            var result = await livePage(group.id, null);
+            rows.push({ id: 'live:' + group.id, title: group.title || 'En vivo', more: !!result.next,
+              items: Array.isArray(result) ? result : result.items });
+          } catch (e) { problem = e; }
+        }
+        if (!rows.length && problem) throw problem;
+        return rows;
       };
       adapter.browse = function (id, cursor) { return livePage(id.slice(5), cursor); };
     }

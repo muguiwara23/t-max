@@ -110,7 +110,7 @@ export const ready: Promise<void> = (async () => {
     pluginVideo: PluginVideo,
     setFullscreen: (on) => win.setFullscreen(on),
     isFullscreen: () => win.isFullscreen(),
-    pluginRequest: (url, form, timeoutMs, maxBytes, rangeEnd, publicHeaders) => invoke('plugin_request', { url, form, timeoutMs, maxBytes, rangeEnd, publicHeaders }),
+    pluginRequest: (url, form, timeoutMs, maxBytes, rangeEnd, publicHeaders, head, manual, stopAt) => invoke('plugin_request', { url, form, timeoutMs, maxBytes, rangeEnd, publicHeaders, head, manual, stopAt }),
     openExternal: (player, url, userAgent, title) => invoke('open_external', { player, url, userAgent: userAgent ?? null, title: title ?? null }),
     applyMpvSettings,
     saveText: async (name, text) => {

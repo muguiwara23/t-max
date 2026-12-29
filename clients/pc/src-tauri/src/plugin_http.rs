@@ -50,8 +50,16 @@ fn allowed_header(name: &str, value: &str) -> bool {
     }
 }
 
+// Incluir un marcador que pueda haber empezado en el bloque anterior.
+fn marker_end(bytes: &[u8], previous: usize, marker: &[u8]) -> Option<usize> {
+    if marker.is_empty() { return None; }
+    let start = previous.saturating_sub(marker.len() - 1);
+    bytes[start..].windows(marker.len()).position(|part| part.eq_ignore_ascii_case(marker))
+        .map(|pos| start + pos + marker.len())
+}
+
 #[tauri::command]
-pub async fn plugin_request(url: String, form: Option<String>, timeout_ms: u64, max_bytes: Option<usize>, range_end: Option<usize>, public_headers: Option<std::collections::BTreeMap<String, String>>) -> Result<serde_json::Value, String> {
+pub async fn plugin_request(url: String, form: Option<String>, timeout_ms: u64, max_bytes: Option<usize>, range_end: Option<usize>, public_headers: Option<std::collections::BTreeMap<String, String>>, head: bool, manual: bool, stop_at: Option<String>) -> Result<serde_json::Value, String> {
     let denied = "Consulta de plugin bloqueada";
     let failed = "No se pudo consultar el sitio";
     let limit = max_bytes.unwrap_or(8 * 1024 * 1024);
@@ -59,6 +67,12 @@ pub async fn plugin_request(url: String, form: Option<String>, timeout_ms: u64, 
         return Err(denied.into());
     }
     if range_end.is_some_and(|n| form.is_some() || max_bytes.is_none() || n >= limit) {
+        return Err(denied.into());
+    }
+    if head && (form.is_some() || range_end.is_some()) {
+        return Err(denied.into());
+    }
+    if stop_at.as_ref().is_some_and(|m| !(1..=32).contains(&m.len()) || !m.bytes().all(|b| (32..=126).contains(&b))) {
         return Err(denied.into());
     }
     let fields = public_headers.unwrap_or_default();
@@ -82,7 +96,7 @@ pub async fn plugin_request(url: String, form: Option<String>, timeout_ms: u64, 
     let origin = parsed.clone();
     let post = form.is_some();
     let redirects = reqwest::redirect::Policy::custom(move |attempt| {
-        if allow_redirect(post, attempt.status().as_u16(), attempt.previous().len(), &origin, attempt.url()) {
+        if !manual && allow_redirect(post, attempt.status().as_u16(), attempt.previous().len(), &origin, attempt.url()) {
             attempt.follow()
         } else {
             attempt.stop()
@@ -104,6 +118,7 @@ pub async fn plugin_request(url: String, form: Option<String>, timeout_ms: u64, 
                 .header("Content-Type", "application/x-www-form-urlencoded")
                 .body(body)
         }
+        None if head => client.head(parsed),
         None => {
             let get = client.get(parsed);
             match range_end {
@@ -121,7 +136,7 @@ pub async fn plugin_request(url: String, form: Option<String>, timeout_ms: u64, 
         else { failed }
     })?;
     let status = response.status();
-    if status.is_redirection() {
+    if status.is_redirection() && !manual {
         return Err("plugin_redirect".into());
     }
     let mut headers = std::collections::BTreeMap::new();
@@ -132,24 +147,52 @@ pub async fn plugin_request(url: String, form: Option<String>, timeout_ms: u64, 
             }
         }
     }
+    if manual && status.is_redirection() {
+        if let Some(next) = response.headers().get("location").and_then(|v| v.to_str().ok())
+            .and_then(|v| response.url().join(v).ok()) {
+            if allow_redirect(false, status.as_u16(), 1, response.url(), &next) {
+                headers.insert("location", next.to_string());
+            }
+        }
+    }
     let mut bytes = Vec::new();
     let mut truncated = false;
     while let Some(chunk) = response.chunk().await.map_err(|e| if e.is_timeout() { "plugin_timeout" } else { "plugin_read" })? {
-        if chunk.len() > limit - bytes.len() {
-            if max_bytes.is_some() {
-                bytes.extend_from_slice(&chunk[..limit - bytes.len()]);
+        let previous = bytes.len();
+        let take = (limit - previous).min(chunk.len());
+        bytes.extend_from_slice(&chunk[..take]);
+        if let Some(end) = stop_at.as_ref().and_then(|m| marker_end(&bytes, previous, m.as_bytes())) {
+            if end < bytes.len() || take < chunk.len() {
+                bytes.truncate(end);
                 truncated = true;
                 break;
             }
-            return Err("plugin_size".into());
+            // Si el marcador coincide con el fin de bloque, comprobar si hay más datos.
+            if response.chunk().await.map_err(|_| "plugin_read")?.is_some() { truncated = true; }
+            break;
         }
-        bytes.extend_from_slice(&chunk);
+        if take < chunk.len() {
+            if max_bytes.is_none() { return Err("plugin_size".into()); }
+            truncated = true;
+            break;
+        }
     }
-    Ok(serde_json::json!({ "url": response.url().as_str(), "status": status.as_u16(), "headers": headers, "truncated": truncated, "body": String::from_utf8_lossy(&bytes) }))
+    let (body, binary) = match String::from_utf8(bytes) {
+        Ok(text) => (text, false),
+        Err(e) => (e.into_bytes().into_iter().map(char::from).collect::<String>(), true),
+    };
+    Ok(serde_json::json!({ "url": response.url().as_str(), "status": status.as_u16(), "headers": headers, "truncated": truncated, "body": body, "binary": binary }))
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn marker_across_chunks() {
+        assert_eq!(super::marker_end(b"abc</HeAd>tail", 6, b"</head>"), Some(10));
+        assert_eq!(super::marker_end(b"abc", 0, b"abcd"), None);
+        assert_eq!(super::marker_end(b"prefix", 3, b"x"), Some(6));
+    }
+
     #[test]
     fn solo_cabeceras_publicas() {
         assert!(super::allowed_header("Referer", "https://medio.test/"));

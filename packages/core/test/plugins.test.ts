@@ -139,7 +139,11 @@ test('Kino limita los permisos de audio a perfiles conocidos y conserva los siti
   const m = parsePluginManifest(podcast, MANIFEST_URL);
   assert.equal(m.kinoAccess, 'podcast');
   assert.equal(hostAllowed('https://audio.test/video', m.hosts), false);
-  for (const invalid of [{ ...radio, fetchHosts: 'any' }, { ...podcast, id: 'otro' }, { ...radio, apiVersion: 37 }]) {
+  const other = parsePluginManifest({ ...podcast, id: 'otro' }, MANIFEST_URL);
+  assert.equal(other.kinoAccess, undefined);
+  assert.deepEqual(other.kinoNetwork, { fetch: true, stream: true });
+  assert.equal(kinoPermissionHost(other, 'https://localhost/video', 'reproducción'), null);
+  for (const invalid of [{ ...radio, fetchHosts: 'any' }, { ...radio, apiVersion: 37 }]) {
     assert.throws(() => parsePluginManifest(invalid, MANIFEST_URL));
   }
 });
@@ -166,14 +170,14 @@ test('Tu servidor solo usa el origen elegido y no hereda hosts del manifiesto', 
 });
 
 test('Las versiones de catálogo no habilitan secretos ni DRM', () => {
-  for (const apiVersion of [6, 9, 13, 20, 31]) {
+  for (let apiVersion = 6; apiVersion <= 37; apiVersion++) {
     assert.throws(() => parsePluginManifest({ ...kino, apiVersion, secrets: {} }, MANIFEST_URL), /secretos/);
     assert.throws(() => parsePluginManifest({ ...kino, apiVersion, capabilities: ['resolve', 'drm'] }, MANIFEST_URL), /DRM/);
   }
 });
 
 test('Permisos Kino por operación, sin conceder comodines ni ampliar el formato nativo', () => {
-  for (const apiVersion of [6, 9, 13, 20, 31]) {
+  for (let apiVersion = 6; apiVersion <= 37; apiVersion++) {
     for (const fetch of [false, true]) for (const stream of [false, true]) {
       const m = parsePluginManifest({ ...kino, apiVersion, fetchHosts: fetch ? 'any' : undefined, streamHosts: stream ? 'any' : undefined }, MANIFEST_URL);
       const outside = 'https://otro.test/ruta';
@@ -184,7 +188,7 @@ test('Permisos Kino por operación, sin conceder comodines ni ampliar el formato
       assert.equal(kinoPermissionHost(m, 'https://127.0.0.1/', 'reproducción'), null);
     }
   }
-  for (const apiVersion of [8, 35, 37]) {
+  for (const apiVersion of [1, 2, 3, 4, 5]) {
     assert.throws(() => parsePluginManifest({ ...kino, apiVersion, fetchHosts: 'any' }, MANIFEST_URL));
     assert.throws(() => parsePluginManifest({ ...kino, apiVersion, streamHosts: 'any' }, MANIFEST_URL));
   }

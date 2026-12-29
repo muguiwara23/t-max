@@ -140,3 +140,14 @@ test('La inactividad conserva lecturas por sitio, permite revocar y descarta per
   b.close();
   assert.equal(await b.request('consulta', 'uno.test', yes), false);
 });
+
+test('Las alternativas conservan sus propias pistas sin copiar cabeceras de otra fuente', () => {
+  const tracks = [{url:'https://dos.test/audio'}];
+  const subs = [{url:'https://dos.test/sub'}];
+  const [backup] = backupSources({ url:'https://uno.test/video', headers:{Origin:'https://uno.test'},
+    audioTracks:[], subtitles:[], alternatives:[{url:'https://dos.test/video', audioTracks:tracks, subtitles:subs}] }, 'id');
+  assert.ok(backup && 'stream' in backup);
+  assert.deepEqual(backup.stream.audioTracks, tracks);
+  assert.deepEqual(backup.stream.subtitles, subs);
+  assert.equal(backup.stream.headers, undefined);
+});

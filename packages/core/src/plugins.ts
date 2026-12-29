@@ -196,7 +196,9 @@ export function parsePluginManifest(raw: unknown, manifestUrl: string): PluginMa
     const provider = m.apiVersion >= 20 && !!m.provides && typeof m.provides === 'object' && Object.keys(m.provides).length > 0;
     if (!provider && !m.capabilities.includes('resolve')) throw new PluginError(api + 'Falta la función de reproducción (resolve).');
     if (!Array.isArray(m.hosts) || m.hosts.some(h => typeof h !== 'string')) throw new PluginError(api + 'Lista de dominios inválida.');
-    const flexible = [6, 9, 13, 20, 31].includes(m.apiVersion);
+    // Solicitar un dominio no lo autoriza. Cada destino sigue pasando por el permiso temporal.
+    // Los perfiles de audio y servidor conservan sus restricciones propias.
+    const flexible = m.apiVersion >= 6 && !access && m.id !== 'kino-radio' && m.id !== 'kino-podcast';
     const askFetch = flexible && m.fetchHosts === 'any';
     const askStream = flexible && m.streamHosts === 'any';
     if (m.fetchHosts !== undefined && !askFetch && access !== 'podcast') throw new PluginError(api + 'Permiso de consulta no admitido (fetchHosts).');
@@ -546,11 +548,12 @@ export function kinoPermissionHost(m: PluginManifest, url: string, use: KinoUse)
 export function kinoModuleWarnings(code: string): string[] {
   const messages: string[] = [];
   if (/^\s*import\s/m.test(code)) messages.push('Importa módulos externos. Solo se admiten archivos autónomos.');
-  if (/^\s*export\s+default\b/m.test(code)) messages.push('La exportación predeterminada no está implementada.');
   const optional = ['cookies', 'identity', 'browser', 'player', 'progress', 'notifications', 'schedule'];
   const missing = optional.filter(name => new RegExp('\\bkino[0-9]*\\.' + name + '\\.').test(code));
   if (/\bkino\d*\.crypto\.(?!uuid\b)/.test(code)) missing.push('crypto (solo UUID)');
   if (/\bkino\d*\.plugins\.setup/.test(code)) missing.push('configuración entre plugins');
+  if (/\bkino\d*\.browser\.capture\b/.test(code)) messages.push('Las fuentes que exigen captura de navegador no estarán disponibles.');
+  if (/\bkino\d*\.crypto\.(hash|decrypt)\b/.test(code)) messages.push('El módulo usa funciones de criptografía no disponibles en T-Max.');
   if (missing.length) messages.push('Posibles funciones no disponibles: ' + missing.join(', ') + '.');
   return messages;
 }

@@ -125,3 +125,22 @@ test('El diagnóstico del proveedor distingue fallos conocidos sin copiar texto 
   assert.match(streamSummary({ streams: [], error: 'dead' }, true)!, /enlace inactivo/);
   assert.doesNotMatch(streamSummary({ streams: [], error: 'dato privado' }, true)!, /privado/);
 });
+
+test('Metadatos por TVDB conservan identificadores, créditos y duración sin aceptar resultados ambiguos', async () => {
+  const q = { type: 'series', ids: { tvdb: 42 }, lang: 'en' };
+  const result = await lookup(q, async (path, params) => {
+    if (path === '/find/42') {
+      assert.equal(params?.external_source, 'tvdb_id');
+      return {tv_results:[{id:7}]};
+    }
+    assert.equal(path, '/tv/7');
+    assert.equal(params?.language, 'en-US');
+    return { name:'Demo', episode_run_time:[38], credits: {cast:[{name:'Ejemplo'}]}, vote_average:7 };
+  });
+  assert.equal(result?.ids.tvdb, 42);
+  assert.equal(result?.runtimeMinutes, 38);
+  assert.equal(result?.cast[0].name, 'Ejemplo');
+  assert.equal(await lookup(q, async () => ({tv_results:[{id:1},{id:2}]})), null);
+  assert.equal(await lookup({type:'movie',ids:{tmdb:42}}, async () => { throw Error('not_found'); }), null);
+  await assert.rejects(lookup({type:'series',ids:{tvdb:-1}}, async () => assert.fail()), /invalid_request/);
+});

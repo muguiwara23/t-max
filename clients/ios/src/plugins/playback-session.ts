@@ -80,7 +80,7 @@ export function backupSources(value: unknown, original: string): Backup[] {
       urls.add(url);
       // Nunca heredar cabeceras de un servidor distinto.
       list.push({ stream: { url, mime: alt.mime, headers: alt.headers, durationSec: value.durationSec,
-        subtitles: value.subtitles, audioTracks: value.audioTracks, expiresInSeconds: alt.expiresInSeconds } });
+        subtitles: alt.subtitles ?? value.subtitles, audioTracks: alt.audioTracks ?? value.audioTracks, expiresInSeconds: alt.expiresInSeconds } });
     }
   }
   return list;

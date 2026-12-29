@@ -21,9 +21,15 @@ export async function lookup(query: unknown, get: (path: string, params?: Row) =
   if (q.type !== 'movie' && q.type !== 'series') throw Error('invalid_request');
   const kind = q.type === 'movie' ? 'movie' : 'tv';
   const ids = (q.ids ?? {}) as Row;
-  const language = 'es-MX';
+  const language = q.lang === 'en' || q.lang === 'en-US' ? 'en-US' : 'es-MX';
   let id = String(ids.tmdb ?? '');
-  if (!id && ids.imdb) {
+  if (!id && !ids.imdb && ids.tvdb != null) {
+    if (!/^[1-9]\d{0,9}$/.test(String(ids.tvdb)) || Number(ids.tvdb) > 2147483647) throw Error('invalid_request');
+    const found = await get('/find/' + ids.tvdb, { external_source: 'tvdb_id' });
+    const matches = found[kind + '_results'];
+    if (!Array.isArray(matches) || matches.length !== 1) return null;
+    id = String(matches[0].id);
+  } else if (!id && ids.imdb) {
     if (!/^tt\d{5,12}$/.test(String(ids.imdb))) throw Error('invalid_request');
     const found = await get('/find/' + ids.imdb, { external_source: 'imdb_id' });
     const matches = found[kind + '_results'];
@@ -41,11 +47,24 @@ export async function lookup(query: unknown, get: (path: string, params?: Row) =
     id = String(matches[0].id);
   }
   if (!/^[1-9]\d{0,9}$/.test(id) || Number(id) > 2147483647) throw Error('invalid_request');
-  const row = await get('/' + kind + '/' + id, { language, append_to_response: 'external_ids' });
+  let row: Row;
+  try {
+    row = await get('/' + kind + '/' + id, { language, append_to_response: 'external_ids,credits' });
+  } catch (error) {
+    if (error instanceof Error && error.message === 'not_found') return null;
+    throw error;
+  }
+  const credits = (row.credits ?? {}) as Row;
+  const cast = Array.isArray(credits.cast) ? credits.cast.filter(p => typeof p?.name === 'string').slice(0, 20) : [];
+  const crew = Array.isArray(credits.crew) ? credits.crew.filter(p => p?.job === 'Director' && typeof p.name === 'string') : [];
+  const runtime = row.runtime ?? (Array.isArray(row.episode_run_time) ? row.episode_run_time[0] : undefined);
   const ext = (row.external_ids ?? {}) as Row;
-  return { ids: { tmdb: Number(id), imdb: row.imdb_id ?? ext.imdb_id, tvdb: ext.tvdb_id },
+  return { ids: { tmdb: Number(id), imdb: row.imdb_id ?? ext.imdb_id ?? ids.imdb, tvdb: ext.tvdb_id ?? ids.tvdb },
     title: row.title ?? row.name, originalTitle: row.original_title ?? row.original_name,
     year: String(row.release_date ?? row.first_air_date ?? '').slice(0, 4) || undefined,
+    tagline: row.tagline || undefined, runtimeMinutes: typeof runtime === 'number' && runtime > 0 ? runtime : undefined,
+    cast: cast.map(p => ({ name: p.name, character: p.character })), directors: crew.map(p => p.name),
+    ratings: typeof row.vote_average === 'number' && row.vote_average > 0 ? [{ source: 'tmdb', value: row.vote_average }] : [],
     overview: row.overview, genres: Array.isArray(row.genres) ? row.genres.slice(0, 5).map(g => g.name) : [],
     poster: row.poster_path, backdrop: row.backdrop_path, sources: ['tmdb'] };
 }
