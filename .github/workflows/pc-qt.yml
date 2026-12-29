@@ -1,0 +1,141 @@
+name: App PC con Qt
+
+# T-Max PC propia, sin ventana web (docs/adr/0012-pc-propia-qt.md). Se puede lanzar a mano, y corre sola en cualquier rama
+# que toque la app o la parte compartida que usa (datos y plugins del iPad, núcleo): así un cambio de otra tarea que la
+# rompa sale en rojo antes de unirse. No publica nada: los programas quedan abajo en la página, en Artifacts.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['**']
+    paths: ['poc/pc-qt/**', 'packages/core/**', 'clients/ios/src/data/**', 'clients/ios/src/plugins/**', 'clients/tv/src/backup.ts', 'clients/tv/src/listPrefs.ts', 'contracts/fixtures/xmltv/**', '.github/workflows/pc-qt.yml']
+
+concurrency:
+  group: pc-qt-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  video:
+    name: Canal inventado para la prueba
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - run: |
+          sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
+          mkdir v && cd v
+          ffmpeg -v error -f lavfi -i testsrc2=size=1280x720:rate=30 -f lavfi -i sine=frequency=300 -t 240 -c:v libx264 -preset ultrafast -b:v 1500k -maxrate 1500k -bufsize 3000k -g 60 -c:a aac -f hls -hls_time 6 -hls_list_size 0 -hls_segment_filename 'c%d.ts' c.m3u8
+      - uses: actions/upload-artifact@v4
+        with: { name: interno-video, path: v, retention-days: 1 }
+
+  linux:
+    name: Linux (compilar)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: poc/pc-qt
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: poc/pc-qt/package-lock.json }
+      - run: npm ci && npm run typecheck && npm test && npm run preparar
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q cmake ninja-build qt6-base-dev qt6-declarative-dev libgl-dev zlib1g-dev
+          cmake -B build -G Ninja -DCMAKE_INSTALL_PREFIX=/usr && cmake --build build
+          build/prueba-guia ../../contracts/fixtures/xmltv
+          cd build && cpack && dpkg -I T-Max-Qt-Linux.deb
+      - uses: actions/upload-artifact@v4
+        with: { name: T-Max-Qt-Linux, path: poc/pc-qt/build/T-Max-Qt-Linux.deb, retention-days: 14 }
+
+  linux-limpio:
+    name: Linux (instalar en un sistema limpio y probar)
+    needs: [linux, video]
+    runs-on: ubuntu-24.04
+    container: ubuntu:24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: art }
+      - name: Instalar solo el .deb
+        run: |
+          apt-get update -q
+          apt-get install -y -q ./art/T-Max-Qt-Linux/T-Max-Qt-Linux.deb
+          apt-get install -y -q --no-install-recommends xvfb openbox python3 libgl1-mesa-dri libegl-mesa0
+      - name: Probar
+        env:
+          DISPLAY: ':9'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          LANG: C.UTF-8
+        run: |
+          export XDG_RUNTIME_DIR=$(mktemp -d)
+          Xvfb :9 -screen 0 1600x900x24 +extension GLX -noreset & sleep 2
+          openbox & sleep 1
+          python3 poc/pc-qt/prueba/correr.py /usr/bin/tmax-qt art/interno-video
+          TMAX_DESDE=ESFUERZO TMAX_LIMITE=60000 python3 poc/pc-qt/prueba/correr.py /usr/bin/tmax-qt art/interno-video
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: Fotos-de-la-prueba-Linux, path: '*.png', retention-days: 14, if-no-files-found: ignore }
+
+  windows:
+    name: Windows
+    needs: video
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: poc/pc-qt
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: poc/pc-qt/package-lock.json }
+      - run: npm ci
+      - run: npm run preparar
+      - uses: jurplel/install-qt-action@v4
+        with: { version: '6.8.3', arch: win64_msvc2022_64, cache: true }
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Compilar
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          if ($LASTEXITCODE) { exit 1 }
+          cmake --build build
+          if ($LASTEXITCODE) { exit 1 }
+          build/prueba-guia ../../contracts/fixtures/xmltv
+      # Todo en una carpeta: Qt, mpv (compilación de zhongfly/mpv-winbuild) y las librerías de Microsoft. Sin instalador.
+      - name: Armar la carpeta
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir T-Max-Qt | Out-Null
+          copy build/tmax-qt.exe T-Max-Qt/
+          windeployqt --release --no-translations --no-compiler-runtime --qmldir qml T-Max-Qt/tmax-qt.exe
+          if ($LASTEXITCODE) { exit 1 }
+          copy "$env:VCToolsRedistDir/x64/Microsoft.VC*.CRT/*.dll" T-Max-Qt/
+          gh release download -R zhongfly/mpv-winbuild -p 'mpv-dev-x86_64-2*.7z' -O mpv.7z
+          7z e mpv.7z libmpv-2.dll -oT-Max-Qt -y | Select-Object -Last 3
+          if (!(Test-Path T-Max-Qt/libmpv-2.dll)) { exit 1 }
+          copy ../../LICENSE T-Max-Qt/LICENCIA.txt
+          copy ../../AVISOS-DE-TERCEROS.md T-Max-Qt/
+          "{0:N0} MB" -f ((dir T-Max-Qt -Recurse | measure Length -Sum).Sum / 1MB)
+      - uses: actions/upload-artifact@v4
+        with: { name: T-Max-Qt-Windows, path: poc/pc-qt/T-Max-Qt, retention-days: 14 }
+      - uses: actions/download-artifact@v4
+        with: { name: interno-video, path: poc/pc-qt/video }
+      - name: Probar en un Windows de verdad (sin tarjeta de video)
+        env:
+          QT_OPENGL: software
+        run: python prueba/correr.py T-Max-Qt/tmax-qt.exe video
+      # Miles de cambios de grupo, nombre y pantalla sin parar: aquí salieron las caídas de Qt 6.8 que la prueba normal no siempre ve.
+      - name: Prueba de esfuerzo
+        env:
+          QT_OPENGL: software
+          TMAX_DESDE: ESFUERZO
+          TMAX_LIMITE: 60000
+        run: python prueba/correr.py T-Max-Qt/tmax-qt.exe video
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: Fotos-de-la-prueba-Windows, path: 'poc/pc-qt/*.png', retention-days: 14, if-no-files-found: ignore }
