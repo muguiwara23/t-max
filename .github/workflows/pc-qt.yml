@@ -1,12 +1,12 @@
-name: App PC propia con Qt (prueba)
+name: App PC con Qt
 
-# T-Max PC propia, sin ventana web (docs/adr/0012-pc-propia-qt.md). Vive en la rama prueba/qt: mientras no esté en main,
-# GitHub no muestra su botón, así que se compila sola en cada cambio de esa rama. No publica nada: los programas quedan
-# abajo en la página, en Artifacts.
+# T-Max PC propia, sin ventana web (docs/adr/0012-pc-propia-qt.md). Se puede lanzar a mano, y corre sola en cualquier rama
+# que toque la app o la parte compartida que usa (datos y plugins del iPad, núcleo): así un cambio de otra tarea que la
+# rompa sale en rojo antes de unirse. No publica nada: los programas quedan abajo en la página, en Artifacts.
 on:
   workflow_dispatch:
   push:
-    branches: ['prueba/qt']
+    branches: ['**']
     paths: ['poc/pc-qt/**', 'packages/core/**', 'clients/ios/src/data/**', 'clients/ios/src/plugins/**', 'clients/tv/src/backup.ts', 'clients/tv/src/listPrefs.ts', 'contracts/fixtures/xmltv/**', '.github/workflows/pc-qt.yml']
 
 concurrency:

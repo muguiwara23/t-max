@@ -44,10 +44,10 @@ apunta a este. Si una regla cambia, se cambia aquí. Léelo completo antes de to
 
 ## Cada cambio dice a quién afecta
 
-- `packages/core` y `clients/ios/src` los comparten iPhone, iPad, Android, Android TV y PC. Si se tocan, el mensaje del
+- `packages/core` y `clients/ios/src` los comparten iPhone, iPad, Android, Android TV y las dos PC. Si se tocan, el mensaje del
   commit lleva una línea `Afecta: …` y a Arturo se le dice qué apps revisar antes de unir.
 - Los plugins de `plugins/` llegan solos a todos los aparatos al entrar a `main`: subir la versión de su manifiesto.
-- El Action **Revisar todas las apps** corre solo en cada rama. En rojo no se une. En verde solo significa que compila y
+- Los Actions **Revisar todas las apps** y **App PC con Qt** corren solos en cada rama (el segundo, si se tocó algo que usa). En rojo no se une. En verde solo significa que compila y
   pasa las pruebas, no que esté probado.
 - Referencia mínima para probar en Android: **Android 9**.
 
@@ -65,7 +65,8 @@ apunta a este. Si una regla cambia, se cambia aquí. Léelo completo antes de to
 - `docs/` — arquitectura, ADRs, compatibilidad, seguridad, backlog.
 - `contracts/` — JSON Schema, fixtures sintéticos y casos dorados que todos los clientes deben pasar.
 - `packages/core` — dominio en TypeScript puro (sin dependencias): parsers M3U/XMLTV, clientes Xtream/Stalker, emparejado EPG, redacción. La red se inyecta (`HttpClient`); el núcleo nunca llama a `fetch` ni a servidores.
-- `poc/` — pruebas de viabilidad desechables (Fase 0). No son la app final.
+- `poc/` — pruebas de viabilidad desechables (Fase 0). No son la app final. Excepción: `poc/pc-qt` (abajo).
+- `poc/pc-qt` — T-Max PC **nueva**, con Qt (Windows y Linux; ver su `README.md` y ADR-0012). Aprobada por Arturo; va a reemplazar a `clients/pc`, que sigue siendo la publicada mientras tanto. Pantallas propias, pero **la misma parte de datos y de plugins del iPad** (`clients/ios/src/data`, `clients/ios/src/plugins`) corriendo en el motor de JavaScript de Qt: si esa parte pide algo nuevo de `react-native` o Expo, hay que agregarlo en `poc/pc-qt/js/piezas/`.
 - `clients/ios` — app React Native (Expo) para iPhone/iPad; consume `@tmax/core` vía `file:` y Metro (`metro.config.js`).
 - `clients/tv` — T-Max TV (Android TV; Apple TV después) con React Native TV (`react-native-tvos`). Comparte `clients/ios/src` (datos, reproductor, tipografía) vía Metro (`@shared/…`); pantallas propias para control remoto.
 - `clients/roku` — BrightScript.
@@ -92,6 +93,7 @@ No crear carpetas vacías para fases futuras.
 | iPhone, iPad y Android | `clients/ios/app.json` (`version`, `buildNumber`, `versionCode`) y `clients/ios/src/version.ts` |
 | Android TV | `clients/tv/app.json` (`version`, `versionCode`) y `clients/tv/src/version.ts` |
 | PC | `clients/pc/package.json` y `package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `pc/bootstrap.ts` |
+| PC nueva (Qt) | `poc/pc-qt/CMakeLists.txt` (`project(… VERSION …)`) |
 | Roku | `clients/roku/manifest` |
 
 ## Commits
