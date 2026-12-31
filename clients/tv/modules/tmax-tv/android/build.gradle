@@ -1,7 +1,17 @@
+buildscript {
+  repositories { mavenCentral() }
+  dependencies {
+    // Compose para las listas de TV en vivo (src/…/lists): el complemento va con la misma versión de Kotlin del proyecto.
+    classpath("org.jetbrains.kotlin.plugin.compose:org.jetbrains.kotlin.plugin.compose.gradle.plugin:${kotlinVersion}")
+  }
+}
+
 plugins {
   id 'com.android.library'
   id 'expo-module-gradle-plugin'
 }
+
+apply plugin: 'org.jetbrains.kotlin.plugin.compose'
 
 group = 'com.muguiwara23.tmax'
 version = '0.1.0'
@@ -12,9 +22,15 @@ android {
     versionCode 1
     versionName '0.1.0'
   }
+  buildFeatures { compose true }
 }
 
 dependencies {
+  // Listas de TV en vivo (grupos, canales y guía). Jetpack Compose, Apache-2.0: https://developer.android.com/jetpack/androidx/releases/compose
+  implementation 'androidx.compose.foundation:foundation-android:1.9.0'
+  // Los logos usan el cargador de imágenes que React Native ya trae (Fresco).
+  implementation 'com.facebook.react:react-android'
+  testImplementation 'junit:junit:4.13.2'
   // Guías XMLTV comprimidas en .xz. XZ for Java (dominio público / 0BSD): https://tukaani.org/xz/java.html
   implementation 'org.tukaani:xz:1.10'
   // Subtítulos con estilo propio: la misma versión de Media3 que ya trae expo-video (no es una dependencia nueva para la app).

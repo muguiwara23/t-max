@@ -78,6 +78,12 @@ specific language governing permissions and limitations under the License.
 - **Para qué:** abrir guías XMLTV comprimidas en `.xz` en T-Max TV (las `.gz` usan el descompresor que trae Android).
 - **Dónde:** dependencia de `clients/tv/modules/tmax-tv/android/build.gradle`. Sin cambios en su código.
 
+## Jetpack Compose (androidx.compose.foundation 1.9.0) — Apache-2.0
+
+- **Origen:** https://github.com/androidx/androidx (The Android Open Source Project; licencia Apache-2.0).
+- **Para qué:** dibujar las listas de TV en vivo de T-Max TV (grupos, canales y guía).
+- **Dónde:** dependencia de `clients/tv/modules/tmax-tv/android/build.gradle`. Sin cambios en su código.
+
 ## Noto Sans Medium y Noto Sans SemiBold — SIL Open Font License 1.1
 
 - **Origen:** fuentes Noto de Google (versión 2.000; "Copyright 2015 Google Inc. All Rights Reserved."). La licencia

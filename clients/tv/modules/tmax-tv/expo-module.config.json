@@ -1,6 +1,11 @@
 {
-  "platforms": ["android"],
+  "platforms": [
+    "android"
+  ],
   "android": {
-    "modules": ["expo.modules.tmaxtv.TmaxTvModule"]
+    "modules": [
+      "expo.modules.tmaxtv.TmaxTvModule",
+      "expo.modules.tmaxtv.lists.TmaxListsModule"
+    ]
   }
 }

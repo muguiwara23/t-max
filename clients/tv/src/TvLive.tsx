@@ -14,7 +14,7 @@
 //   - Atrás = cerrar lo abierto; sin nada abierto, vuelve a la guía y el video sigue en la vista previa.
 import * as IntentLauncher from 'expo-intent-launcher';
 import { useKeepAwake } from 'expo-keep-awake';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, Dimensions, FlatList, Image, Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { getSetting, setSetting } from '@shared/data/db';
@@ -33,7 +33,9 @@ import { cachedStalkerEpg, stalkerArchive, stalkerEpg } from './stalkerEpg';
 import { lastKey, makeHold, setCapture, useBackHold, useRemote, type RemoteEvent } from './remote';
 import { TV } from './tvTheme';
 import { CtlButton, Fade, Sheet, SheetList, SheetRow } from './PlayerUi';
-import { FocusTrap, TrapV, TvRail, useFirstFocus, type Nav } from './ui';
+import { FocusTrap, TvRail, useFirstFocus, type Nav } from './ui';
+import NativeList, { nextAim, type ListAction, type ListAim } from './NativeList';
+import { channelRows, entryId, groupRows, programmeRows, type GroupEntry } from './nativeListData';
 import TvVideo, { type Track, type TvVideoHandle, type TvVideoStatus } from './TvVideo';
 import { markTime } from '@shared/data/diag';
 import { isLocked, onLocks, parentalPin, setLocked, visibleChannels, visibleGroups } from './parental';
@@ -48,74 +50,9 @@ import { BUFFER_LABEL, ENGINE_LABEL, ENGINE_SHORT, cycle, loadTvPrefs, onTvPrefs
 
 type Layer = 'none' | 'info' | 'list' | 'groups' | 'details' | 'menu';
 interface Playing { list: ChannelItem[]; index: number; groupId: string | null }
-type GroupEntry =
-  | { kind: 'group'; g: GroupItem; indent: boolean }
-  | { kind: 'source'; id: string; name: string; open: boolean };
 
 const MIN = 60000;
 const HALF = 30 * MIN;
-const ROW_LAYOUT = (_d: unknown, i: number) => ({ length: TV.rowH, offset: TV.rowH * i, index: i });
-const LIST_LAYOUT = (_d: unknown, i: number) => ({ length: 44, offset: 44 * i, index: i });
-// Grupos en pantalla completa: filas de altura fija para poder abrir la lista ya colocada en el grupo.
-const SIDE_ROW = 40;
-const SIDE_LAYOUT = (_d: unknown, i: number) => ({ length: SIDE_ROW, offset: SIDE_ROW * i, index: i });
-const chKey = (c: ChannelItem) => c.key;
-const VIEWABILITY = { itemVisiblePercentThreshold: 50, minimumViewTime: 400 };
-
-// ---------- fila de la guía (memorizada: solo se vuelve a dibujar si cambian sus datos) ----------
-const GuideRow = memo(function GuideRow(p: {
-  item: ChannelItem; index: number; ps: ProgrammeRow[] | undefined; on: boolean; fav: boolean; preferred: boolean;
-  now: number; winStart: number; lineW: number;
-  onFocusRow: (c: ChannelItem) => void; onPressRow: (c: ChannelItem, i: number) => void;
-  /** Número que se muestra (el de la lista o 1, 2, 3… en el grupo). */
-  num: string;
-  /** Solo la fila "de regreso": al volver a la guía desde los grupos, la selección cae aquí. */
-  anchor?: (node: unknown) => void;
-  /** Recorriendo la programación (→): hora del programa elegido en esta fila. */
-  sel?: number | null;
-}) {
-  const { item, ps, on, now, winStart, lineW } = p;
-  return (
-    <Pressable
-      ref={p.anchor as never}
-      hasTVPreferredFocus={p.preferred}
-      onFocus={() => p.onFocusRow(item)}
-      // Con el módulo nativo, OK / mantener OK en un canal se manejan en useRemote.
-      onPress={() => { if (!TmaxTv) p.onPressRow(item, p.index); }}
-      style={styles.gridRow}>
-      {({ focused: f }) => (
-        <>
-          <View style={[styles.chCell, f && styles.focus, !f && on && styles.on]}>
-            <T kind="caption" color={f ? colors.onAccent : colors.textSecondary} style={{ width: 28, textAlign: 'right' }}>{p.num}</T>
-            {item.logo ? <Image source={{ uri: item.logo }} style={styles.logo} resizeMode="contain" /> : <View style={styles.logo} />}
-            <T kind="label" weight="semibold" lines={1} style={{ flex: 1 }} color={f ? colors.onAccent : on ? colors.accent : colors.text}>{p.fav ? '★ ' : ''}{item.name}</T>
-          </View>
-          <View style={{ width: lineW, overflow: 'hidden' }}>
-            {!ps || ps.length === 0 ? (
-              <View style={[styles.cell, { left: 0, width: lineW - 4 }, f && p.sel == null && styles.cellFocus]}>
-                <T kind="caption" color={colors.textTertiary} lines={1}>Sin información</T>
-              </View>
-            ) : (
-              ps.map((x) => {
-                const l = Math.max(0, ((x.start - winStart) / MIN) * TV.pxPerMin);
-                const r = Math.min(lineW, ((x.end - winStart) / MIN) * TV.pxPerMin);
-                if (r - l < 6) return null;
-                const live = x.start <= now && x.end > now;
-                const picked = p.sel != null ? f && x.start <= p.sel && x.end > p.sel : f && live;
-                return (
-                  <View key={x.start} style={[styles.cell, { left: l, width: r - l - 3 }, live && styles.cellLive, picked && styles.cellFocus]}>
-                    <T kind="caption" weight={live || picked ? 'semibold' : 'medium'} lines={1} color={live || picked ? colors.text : colors.textSecondary}>{x.title}</T>
-                  </View>
-                );
-              })
-            )}
-          </View>
-        </>
-      )}
-    </Pressable>
-  );
-});
-
 export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched }: {
   watch: ChannelItem | null;
   onWatched: () => void;
@@ -142,11 +79,9 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   // Guía corta pedida al portal para canales Stalker sin guía XMLTV (se llena al ir viéndolos).
   const [extra, setExtra] = useState<Map<string, ProgrammeRow[]>>(new Map());
   const [focused, setFocused] = useState<ChannelItem | null>(null);
-  const [focusKey, setFocusKey] = useState<string | null>(null);
-  // La guía solo "jala" la selección hacia un canal cuando lo pedimos (al abrir, al salir de pantalla
-  // completa, al dar OK en un grupo…). Después se desarma: así, si la lista se vuelve a dibujar mientras
-  // estás en los íconos o en los grupos, la selección ya no salta sola a la guía.
-  const [armed, setArmed] = useState(true);
+  // A dónde llevar la selección de la guía y de los grupos (ver NativeList). Solo se mueve cuando lo pedimos: al abrir, al
+  // salir de pantalla completa, al entrar a un grupo… Lo demás lo mueve el control, directo en Android.
+  const [aim, setAim] = useState<ListAim>(() => nextAim(null));
   // Solo audio: la imagen se tapa (pantalla negra) y sigue el sonido.
   const [audioOnly, setAudioOnly] = useState(false);
   // Menú de pantalla completa por páginas: principal · Imagen · Ajustes del canal · Más.
@@ -156,18 +91,9 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   const [badges, setBadges] = useState<string[]>([]);
   const [ts, setTs] = useState<{ id: string; file: string; start: number; behind: number; pausedAt: number | null; from: number } | null>(null);
   const [livePaused, setLivePaused] = useState(false);
-  // Foco inicial de un solo uso en las listas de pantalla completa y en Programación (ver useFirstFocus).
-  const sideFocus = useFirstFocus();
-  // Listas circulares: a qué fila saltar y en cuál está la selección.
-  const [sideAim, setSideAim] = useState<number | null>(null);
-  const sideIdx = useRef(-1);
-  const sideList = useRef<FlatList<never>>(null);
-  const [groupAim, setGroupAim] = useState<string | null>(null);
-  const groupsList = useRef<FlatList<GroupEntry>>(null);
+  const [groupAim, setGroupAim] = useState<ListAim | null>(null);
   // Navegación por niveles: íconos → (→) grupos → (→) canales; ← regresa al nivel anterior y la selección
   // cae en el grupo / canal donde estabas (no en el más cercano), así nada cambia solo.
-  const [rowNode, setRowNode] = useState<unknown>(null);
-  const [groupNode, setGroupNode] = useState<unknown>(null);
   const groupFocus = useRef<GroupItem | null>(null);
   const groupRef = useRef<GroupItem | null>(null);
   // Grupo al que se pidió entrar (OK o →): la selección se mueve al primer canal cuando sus canales ya están.
@@ -175,14 +101,14 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   groupRef.current = group;
   const channelsRef = useRef<ChannelItem[]>([]);
   channelsRef.current = channels;
+  // De qué grupo son los canales que se ven (al cambiar de grupo se quedan los de antes hasta que llegan los nuevos).
+  const [shownGroup, setShownGroup] = useState('');
+  const shownGroupRef = useRef('');
+  shownGroupRef.current = shownGroup;
   const progFocus = useFirstFocus();
-  const aimRow = (key: string | null) => {
-    setFocusKey(key);
-    // Se desarma y se vuelve a armar en el siguiente cuadro: así la fila recibe el "pedido de foco" aunque
-    // ya estuviera marcada como la preferida.
-    setArmed(false);
-    requestAnimationFrame(() => setArmed(true));
-  };
+  /** Lleva la selección a un canal ('' = el primero). Con `list`, espera a que estén los canales de ese grupo. */
+  const aimRow = (key: string, list = '') => setAim((a) => nextAim(a, key, list));
+  const aimGroup = (id: string) => setGroupAim((a) => nextAim(a, id));
   const [now, setNow] = useState(Date.now());
   const [prefs, setPrefs] = useState<TvPrefs | null>(null);
   /** Número que se ve: 1, 2, 3… dentro del grupo o el que trae la lista (Ajustes). */
@@ -233,7 +159,6 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   const [toast, setToast] = useState<string | null>(null);
 
   const video = useRef<TvVideoHandle>(null);
-  const grid = useRef<FlatList<ChannelItem>>(null);
   const groupTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const infoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const numTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -250,13 +175,13 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   const allGroups = useMemo(() => [...pinned, ...sections.flatMap((s) => s.groups)], [pinned, sections]);
 
   // ---------- qué teclas son solo de la app ----------
-  //  pantalla completa sin listas ni menús: flechas y OK · guía con un canal seleccionado: solo OK
-  //  (para distinguir OK de "mantener OK") · lo demás (íconos, grupos, listas, menús): las maneja Android.
-  // Recorrer la programación en la guía: → avanza de programa en la fila (toda la guía se desplaza en el
-  // tiempo; los nombres de canal se quedan fijos), ← regresa y, pasando el programa actual, vuelve al canal.
+  //  pantalla completa sin listas ni menús, y al mover un canal o grupo: flechas y OK · lo demás lo maneja Android: en la
+  //  guía y en las listas las recibe la lista nativa (NativeList), y en íconos y menús, sus botones.
+  // Recorrer la programación en la guía: → avanza de programa en la fila (toda la guía se desplaza en el tiempo; los
+  // nombres de canal se quedan fijos), ← regresa y, pasando el programa actual, vuelve al canal. Lo lleva la lista nativa;
+  // aquí se copia para la información de arriba y para pedir la guía de esas horas.
   const [cursorT, setCursorT] = useState<number | null>(null);
   const [winShift, setWinShift] = useState(0);
-  const cursorRef = useRef<number | null>(null);
   const st = useRef({ full, layer, guideMenu, groupMenu, progCh, moving, renaming });
   st.current = { full, layer, guideMenu, groupMenu, progCh, moving, renaming };
   const applyCapture = useCallback(() => {
@@ -264,51 +189,43 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     if (s.moving) setCapture('all');
     else if (s.renaming) setCapture('none');
     else if (s.full) setCapture(!s.progCh && (s.layer === 'none' || s.layer === 'info' || s.layer === 'details') ? 'all' : 'none');
-    else if ((onRow.current || onGroup.current) && !s.guideMenu && !s.groupMenu && !s.progCh) setCapture(onRow.current && cursorRef.current !== null ? 'selectH' : 'select');
     else setCapture('none');
   }, []);
   useEffect(applyCapture, [full, layer, guideMenu, groupMenu, progCh, moving, renaming, applyCapture]);
-  useEffect(() => {
-    cursorRef.current = cursorT;
-    applyCapture();
-  }, [cursorT, applyCapture]);
   // Al ir a pantalla completa o cambiar de grupo, la guía vuelve a la hora actual.
   useEffect(() => {
     setCursorT(null);
     setWinShift(0);
   }, [full, group?.id]);
-  useEffect(() => {
-    sideFocus.arm();
-    setSideAim(null);
-    sideIdx.current = -1;
-  }, [layer]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => progFocus.arm(), [progCh?.key, progList]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Al cerrar un menú de la guía, la selección vuelve al canal (si no, Android la deja en cualquier lado,
-  // por ejemplo en los íconos, y OK haría algo que no se ve).
+  // Al cerrar un menú de la guía, la selección vuelve al canal o al grupo de donde salió (si no, Android la deja en
+  // cualquier lado, por ejemplo en los íconos, y OK haría algo que no se ve).
   const menuOpen = !!(guideMenu || groupMenu || progCh || renaming);
   const wasOpen = useRef(false);
   useEffect(() => {
     if (wasOpen.current && !menuOpen && !full) {
-      onRow.current = true;
-      onGroup.current = null;
-      if (focused) setFocusKey(focused.key);
-      setArmed(true);
-      applyCapture();
+      if (onGroup.current) aimGroup(`g:${onGroup.current.id}`);
+      else aimRow(focused?.key ?? '');
     }
     wasOpen.current = menuOpen;
   }, [menuOpen]); // eslint-disable-line react-hooks/exhaustive-deps
   const leaveRows = useCallback(() => {
     onRow.current = false;
     onGroup.current = null;
-    // Al salir de la guía se deja de recorrer la programación.
-    cursorRef.current = null;
-    setCursorT(null);
-    setWinShift(0);
-    applyCapture();
-  }, [applyCapture]);
+  }, []);
+  // Pasar por un grupo lo abre, después de una pausa muy corta (así, recorrerlos de corrido no abre cada uno).
+  const cancelPreview = useCallback(() => {
+    if (groupTimer.current) clearTimeout(groupTimer.current);
+    groupTimer.current = null;
+  }, []);
+  useEffect(() => cancelPreview, [cancelPreview]);
+  useEffect(() => {
+    if (full) cancelPreview();
+  }, [full, cancelPreview]);
   const railFocus = (l: string) => {
     leaveRows();
     groupFocus.current = null;
+    cancelPreview();
     setHint(l);
   };
 
@@ -389,20 +306,14 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
         const chs = visibleChannels(all);
         const sorted = ordered(group.id, chs);
         setChannels(sorted);
+        setShownGroup(group.id);
         // Otro grupo: se limpia la guía. Misma lista actualizada en segundo plano: se conserva lo que se ve.
-        const switched = progsFor.current !== null && progsFor.current !== group.id;
         if (progsFor.current !== group.id) setProgs(new Map());
         progsFor.current = group.id;
-        // Otro grupo: la lista empieza arriba. Si se quedaba donde iba el grupo anterior (p. ej. hasta abajo), su
-        // primer canal no estaba dibujado y → desde los grupos no tenía a dónde entrar (solo OK funcionaba).
-        if (switched) setTimeout(() => grid.current?.scrollToOffset({ offset: 0, animated: false }), 0);
         // Se pidió entrar a este grupo (OK o →) antes de que llegaran sus canales: ahora sí, al primero.
         if (pendingEnter.current === group.id) {
           pendingEnter.current = null;
-          if (sorted[0]) {
-            aimRow(sorted[0].key);
-            setTimeout(() => grid.current?.scrollToOffset({ offset: 0, animated: false }), 0);
-          }
+          if (sorted.length > 0) aimRow('', group.id);
         }
         // Al abrir la app: el último canal visto vuelve a la vista previa.
         if (!restored.current && last.current) {
@@ -410,7 +321,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
           const i = sorted.findIndex((c) => c.key === last.current!.key);
           if (i >= 0) {
             setPlaying({ list: sorted, index: i, groupId: group.id });
-            setFocusKey(sorted[i]!.key);
+            aimRow(sorted[i]!.key, group.id);
             // Opción "Abrir directo en el canal": entra en pantalla completa.
             void loadTvPrefs().then((p) => {
               if (p.startFull === 'on') setFull(true);
@@ -418,7 +329,11 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
           }
         }
       })
-      .catch(() => setChannels([]));
+      .catch(() => {
+        if (!alive) return;
+        setChannels([]);
+        setShownGroup(group.id);
+      });
     return () => {
       alive = false;
     };
@@ -632,13 +547,11 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     setLayer('none');
     if (!playing || !channel) return;
     // La guía vuelve al grupo y al canal que se está viendo.
-    if (playing.groupId && playing.groupId !== group?.id) {
-      const g = allGroups.find((x) => x.id === playing.groupId);
-      if (g) setGroup(g);
-    }
-    aimRow(channel.key);
-    const i = channels.findIndex((c) => c.key === channel.key);
-    if (i >= 0) setTimeout(() => grid.current?.scrollToIndex({ index: i, viewPosition: 0.4, animated: false }), 50);
+    const g = playing.groupId && playing.groupId !== group?.id ? allGroups.find((x) => x.id === playing.groupId) : undefined;
+    if (g) setGroup(g);
+    onRow.current = true;
+    onGroup.current = null;
+    aimRow(channel.key, g?.id);
   };
 
   const openList = () => {
@@ -648,8 +561,11 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     setLayer('list');
   };
 
+  const listTurn = useRef(0);
   const pickListGroup = async (g: GroupItem) => {
+    const turn = ++listTurn.current;
     const chs = ordered(g.id, visibleChannels(await channelsIn(g.id, null).catch(() => [])));
+    if (turn !== listTurn.current || !st.current.full) return; // ya se eligió otro grupo, o se salió
     setListChannels(chs);
     setListGroupId(g.id);
     setLayer('list');
@@ -657,11 +573,9 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
 
   /** Entrar a un grupo: si ya está abierto, al primer canal ya; si no, se abre y se entra al llegar sus canales. */
   const enterGroup = (g: GroupItem) => {
-    if (groupTimer.current) clearTimeout(groupTimer.current);
-    const list = channelsRef.current;
-    if (groupRef.current?.id === g.id && list.length > 0) {
-      aimRow(list[0]!.key);
-      grid.current?.scrollToOffset({ offset: 0, animated: false });
+    cancelPreview();
+    if (groupRef.current?.id === g.id && shownGroupRef.current === g.id) {
+      if (channelsRef.current.length > 0) aimRow('', g.id); // vacío: la selección se queda en el grupo
       return;
     }
     pendingEnter.current = g.id;
@@ -669,8 +583,13 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   };
 
   const pickGuideGroup = (g: GroupItem) => {
-    if (groupTimer.current) clearTimeout(groupTimer.current);
-    groupTimer.current = setTimeout(() => setGroup(g), 400);
+    cancelPreview(); // también al regresar al grupo abierto: el de en medio ya no se abre
+    if (pendingEnter.current !== g.id) pendingEnter.current = null;
+    if (g.id === groupRef.current?.id) return;
+    groupTimer.current = setTimeout(() => {
+      groupTimer.current = null;
+      if (groupFocus.current?.id === g.id) setGroup(g);
+    }, 80);
   };
 
   const onRowPress = (item: ChannelItem, i: number) => {
@@ -730,10 +649,6 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     };
     void run();
   }, []);
-  const onViewable = useRef(({ viewableItems }: { viewableItems: { item: ChannelItem }[] }) => {
-    wantEpg(viewableItems.map((v) => v.item));
-  }).current;
-
   // ---------- programación, recordatorios y programas pasados ----------
   const openProgs = async (c: ChannelItem) => {
     setGuideMenu(null);
@@ -833,10 +748,8 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
       if (i < 0 || j < 0 || j >= cur.length) return cur;
       const list = cur.slice();
       [list[i], list[j]] = [list[j]!, list[i]!];
-      grid.current?.scrollToIndex({ index: j, viewPosition: 0.4, animated: false });
       return list;
     });
-    aimRow(key);
   };
   const stepGroup = (id: string, d: number) => {
     setSections((all) => all.map((sec) => {
@@ -847,7 +760,6 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
       [groups[i], groups[j]] = [groups[j]!, groups[i]!];
       return { ...sec, groups };
     }));
-    setGroupAim(id);
   };
   /** Soltar: se guarda el orden nuevo (y ese grupo, o esa lista de grupos, queda en orden manual). */
   const finishMove = async () => {
@@ -870,7 +782,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
         await saveManualOrder(sec.sourceId, sec.groups.map((g) => g.source_group_id!)).catch(() => {});
         await setGroupSortMode(sec.sourceId, 'manual').catch(() => {});
       }
-      setGroupAim(m.id);
+      aimGroup(`g:${m.id}`);
       flash(`${m.name}: listo`);
     }
   };
@@ -893,7 +805,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
       aimRow(r.c.key);
     } else {
       await renameGroup(r.g.source_id!, r.g.source_group_id!, name).catch(() => {});
-      setGroupAim(r.g.id);
+      aimGroup(`g:${r.g.id}`);
       setVersion((v) => v + 1);
     }
     flash(name?.trim() ? 'Nombre guardado' : 'Se usa otra vez el nombre de la lista');
@@ -919,41 +831,17 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     } else {
       play(channels, i, group?.id ?? null);
       aimRow(channels[i]!.key);
-      grid.current?.scrollToIndex({ index: i, viewPosition: 0.4, animated: false });
     }
   };
 
   // ---------- control remoto ----------
-  const act = useRef({ fullOk: () => {}, guideOk: () => {}, guideLong: () => {}, rowPress: (_c: ChannelItem, _i: number) => {} });
+  const act = useRef({ fullOk: () => {} });
   act.current.fullOk = () => {
     setTech(video.current?.info() ?? null);
     setBadges(video.current?.badges() ?? []);
     setSheet(null);
     setLayer('menu');
   };
-  act.current.guideOk = () => {
-    if (onGroup.current) {
-      enterGroup(onGroup.current);
-      return;
-    }
-    if (!focused) return;
-    // Recorriendo la programación: OK actúa sobre el programa elegido (ahora = ver; después = aviso/grabar).
-    if (cursorRef.current !== null) {
-      const t = cursorRef.current;
-      const p = (progs.get(focused.key) ?? extra.get(focused.key) ?? []).find((x) => x.start <= t && x.end > t);
-      if (p) {
-        void onProg(focused, p);
-        return;
-      }
-    }
-    const i = channels.findIndex((c) => c.key === focused.key);
-    if (i >= 0) onRowPress(focused, i);
-  };
-  act.current.guideLong = () => {
-    if (onGroup.current) setGroupMenu(onGroup.current);
-    else if (focused) setGuideMenu(focused);
-  };
-  act.current.rowPress = onRowPress;
   // OK y "mantener OK" se deciden al soltar la tecla.
   // En pantalla completa, menús y listas se esconden solos tras 8 s sin tocar el control.
   const lastKeyAt = useRef(Date.now());
@@ -979,7 +867,6 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     return () => clearInterval(t);
   }, [full, layer, sheet]);
   const holdFull = useMemo(() => makeHold(() => act.current.fullOk(), () => act.current.fullOk()), []);
-  const holdGuide = useMemo(() => makeHold(() => act.current.guideOk(), () => act.current.guideLong()), []);
 
   useRemote((e: RemoteEvent) => {
     lastKeyAt.current = Date.now();
@@ -1009,69 +896,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
 
     if (!full) {
       if (guideMenu || groupMenu || progCh) return;
-      if (e.key === 'select') {
-        if (onRow.current || onGroup.current) holdGuide(e); // en íconos y encabezados, OK lo maneja Android
-        return;
-      }
-      if (!first) return;
-      // → / ← sobre un canal: recorrer su programación ahí mismo (sin abrir otro cuadro).
-      if ((e.key === 'right' || e.key === 'left') && onRow.current && focused) {
-        const ps = (progs.get(focused.key) ?? extra.get(focused.key) ?? []).slice().sort((a, b) => a.start - b.start);
-        const t = Date.now();
-        const span = winEnd - winStart;
-        const base = Math.floor(t / HALF) * HALF;
-        const moveTo = (T: number) => {
-          setCursorT(T);
-          cursorRef.current = T;
-          applyCapture();
-          if (T > winStart + span - 20 * MIN || T < winStart) setWinShift(Math.max(0, Math.floor((T - 30 * MIN) / HALF) * HALF - base));
-        };
-        if (e.key === 'right') {
-          if (ps.length === 0) return;
-          const from = cursorT ?? t;
-          const cur = ps.find((x) => x.start <= from && x.end > from);
-          moveTo((cur ? cur.end : from + 30 * MIN) + 1000);
-        } else if (cursorT !== null) {
-          const cur = ps.find((x) => x.start <= cursorT && x.end > cursorT);
-          if (!cur || cur.start <= t) {
-            // Ya estaba en lo que pasa ahora: se vuelve al canal (otra ← = grupos).
-            setCursorT(null);
-            cursorRef.current = null;
-            setWinShift(0);
-            applyCapture();
-          } else moveTo(Math.max(t, cur.start - 1000));
-        }
-        return;
-      }
-      // Listas circulares: abajo en el último vuelve al primero, arriba en el primero va al último.
-      if ((e.key === 'down' || e.key === 'up') && onRow.current && focused && channels.length > 1) {
-        const i = channels.findIndex((c) => c.key === focused.key);
-        const j = e.key === 'down' && i === channels.length - 1 ? 0 : e.key === 'up' && i === 0 ? channels.length - 1 : -1;
-        if (j >= 0) {
-          aimRow(channels[j]!.key);
-          grid.current?.scrollToIndex({ index: j, viewPosition: j === 0 ? 0 : 1, animated: false });
-          return;
-        }
-      }
-      if ((e.key === 'down' || e.key === 'up') && groupFocus.current) {
-        // Lista circular, contando TODO lo que hay en la columna (también el nombre de una lista cerrada): antes
-        // solo contaba grupos, así que ↓ en "Recientes" con la lista cerrada debajo saltaba a "Favoritos" y la
-        // lista ya no se podía volver a abrir. Solo se da la vuelta si de verdad es la primera o la última fila.
-        const all = groupEntries;
-        const i = all.findIndex((x) => x.kind === 'group' && x.g.id === groupFocus.current!.id);
-        const first = all[0];
-        const last = all[all.length - 1];
-        const to = e.key === 'down' && i === all.length - 1 ? first : e.key === 'up' && i === 0 ? last : undefined;
-        if (to && to.kind === 'group' && all.length > 1) {
-          const j = to === first ? 0 : 1;
-          const target = to.g.id;
-          setGroupAim(target);
-          // Sin medidas fijas en esta lista: al principio o al final se llega desplazando todo.
-          if (j === 0) groupsList.current?.scrollToOffset({ offset: 0, animated: false });
-          else groupsList.current?.scrollToEnd({ animated: false });
-          return;
-        }
-      }
+      if (!first) return; // flechas y OK: las listas nativas
       if (e.key === 'menu' && onGroup.current) setGroupMenu(onGroup.current);
       else if (e.key === 'menu' && focused && onRow.current) setGuideMenu(focused);
       else if (e.key === 'chUp') zap(1);
@@ -1093,18 +918,6 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     if (e.key === 'guide') return exitFull();
     if (e.key === 'menu' && layer !== 'menu') return act.current.fullOk();
 
-    if ((layer === 'list' || layer === 'groups') && (e.key === 'down' || e.key === 'up')) {
-      const n = layer === 'list' ? listChannels.length : groupEntries.length;
-      const i = sideIdx.current;
-      const j = e.key === 'down' && i === n - 1 ? 0 : e.key === 'up' && i === 0 ? n - 1 : -1;
-      if (j >= 0 && n > 1) {
-        setSideAim(j);
-        sideFocus.arm();
-        if (j === 0) sideList.current?.scrollToOffset({ offset: 0, animated: false });
-        else sideList.current?.scrollToEnd({ animated: false });
-        return;
-      }
-    }
     if (free) {
       if (e.key === 'up') zap(-1);
       else if (e.key === 'down') zap(1);
@@ -1178,45 +991,36 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     return () => sub.remove();
   });
 
-  // ---------- lista de la guía (callbacks estables para que mover la selección no redibuje todo) ----------
-  const onFocusRow = useCallback(
-    (c: ChannelItem) => {
-      // Si la selección llega desde un grupo (→), ese grupo se abre y la selección entra a su primer canal.
-      const g = groupFocus.current;
+  // ---------- lo que avisan las listas nativas ----------
+  const byKey = useMemo(() => {
+    const m = new Map<string, number>();
+    channels.forEach((c, i) => m.set(c.key, i));
+    return m;
+  }, [channels]);
+  const onGuide = (e: ListAction) => {
+    if (e.list !== shownGroup) return; // aviso atrasado de otro grupo
+    const i = byKey.get(e.id);
+    const c = i === undefined ? undefined : channels[i];
+    if (!c || i === undefined) return;
+    if (e.kind === 'focus') {
+      cancelPreview();
       groupFocus.current = null;
-      const opening = !!g && g.id !== groupRef.current?.id;
-      if (groupTimer.current) clearTimeout(groupTimer.current);
-      if (opening) {
-        pendingEnter.current = g.id;
-        setGroup(g);
-      }
+      onRow.current = true;
+      onGroup.current = null;
       setFocused(c);
       setHint(null);
-      if (!opening) setArmed(false);
-      if (!onRow.current) {
-        onRow.current = true;
-        onGroup.current = null;
-        applyCapture();
-      }
-    },
-    [applyCapture],
-  );
-  const onPressRow = useCallback((c: ChannelItem, i: number) => act.current.rowPress(c, i), []);
-  const playingKey = channel?.key ?? null;
-  // Al entrar a los canales desde los grupos (→), la selección cae siempre en el primer canal del grupo.
-  const homeKey = channels[0]?.key ?? null;
-  const renderRow = useCallback(
-    ({ item, index }: { item: ChannelItem; index: number }) => (
-      <GuideRow item={item} index={index} ps={progs.get(item.key) ?? extra.get(item.key)} on={item.key === playingKey} fav={favs[item.key] ?? item.favorite}
-        preferred={armed && (focusKey ? item.key === focusKey : index === 0)} now={now} winStart={winStart} lineW={lineW}
-        sel={item.key === focused?.key ? cursorT : null}
-        onFocusRow={onFocusRow} onPressRow={onPressRow} num={numOf(item, index)} anchor={item.key === homeKey ? setRowNode : undefined} />
-    ),
-    [progs, extra, playingKey, favs, focusKey, armed, now, winStart, lineW, onFocusRow, onPressRow, homeKey, prefs?.numbering, cursorT, focused?.key],
-  );
+    } else if (e.kind === 'longPress') setGuideMenu(c);
+    else if (e.kind === 'press') {
+      // Recorriendo la programación: OK actúa sobre el programa elegido (ahora = ver; después = aviso/grabar).
+      const t = e.t;
+      const p = t === null ? undefined : (progs.get(c.key) ?? extra.get(c.key) ?? []).find((x) => x.start <= t && x.end > t);
+      if (p) void onProg(c, p);
+      else onRowPress(c, i);
+    }
+  };
 
   const groupEntries = useMemo<GroupEntry[]>(() => {
-    const out: GroupEntry[] = pinned.map((g) => ({ kind: 'group', g, indent: false }));
+    const out: GroupEntry[] = pinned.map((g) => ({ kind: 'group', g, indent: false, pin: true }));
     for (const s of sections) {
       const open = !!openSrc[s.sourceId];
       out.push({ kind: 'source', id: s.sourceId, name: s.sourceName, open });
@@ -1224,51 +1028,65 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     }
     return out;
   }, [pinned, sections, openSrc]);
+  const entryOf = (id: string) => groupEntries.find((e) => entryId(e) === id);
+  /** Fila de un grupo en la columna ('' si no se ve). */
+  const rowOfGroup = (id: string | null | undefined) => {
+    const e = id ? groupEntries.find((x) => x.kind === 'group' && x.g.id === id) : undefined;
+    return e ? entryId(e) : '';
+  };
+  const toggleSource = (id: string) => setOpenSrc((o) => ({ ...o, [id]: !o[id] }));
+  const onGroups = (a: ListAction) => {
+    const e = entryOf(a.id);
+    if (!e) return;
+    if (e.kind === 'source') {
+      if (a.kind === 'focus') railFocus(e.open ? 'OK = cerrar esta lista' : 'OK = ver los grupos de esta lista');
+      else if (a.kind !== 'enter') {
+        toggleSource(e.id);
+        setHint(e.open ? 'OK = ver los grupos de esta lista' : 'OK = cerrar esta lista');
+      }
+      return;
+    }
+    // Los grupos de una lista se pueden ocultar y mover (mantener OK); Favoritos/Recientes no.
+    const own = !e.g.special && !!e.g.source_id;
+    if (a.kind === 'focus') {
+      leaveRows();
+      groupFocus.current = e.g;
+      pickGuideGroup(e.g);
+      if (own) onGroup.current = e.g;
+      setHint(own ? '→ u OK = entrar a los canales · Mantener OK = ocultar o mover' : '→ u OK = entrar a los canales');
+    } else if (a.kind === 'longPress' && own) {
+      cancelPreview();
+      setGroupMenu(e.g);
+    } else enterGroup(e.g);
+  };
+  // El grupo se quedó sin canales con la selección ahí (se ocultó el último): se regresa a su grupo.
+  useEffect(() => {
+    if (channels.length || !onRow.current || full || !shownGroup) return;
+    onRow.current = false;
+    aimGroup(rowOfGroup(shownGroup));
+  }, [channels.length === 0]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Fila de la columna de grupos (memorizada: mover la selección en la guía no la vuelve a dibujar).
-  const curGroupId = group?.id;
-  const renderGroup = useCallback(
-    ({ item: e }: { item: GroupEntry }) =>
-              e.kind === 'source' ? (
-                <Pressable onFocus={() => railFocus(e.open ? 'OK = cerrar esta lista' : 'OK = ver los grupos de esta lista')}
-                  onPress={() => setOpenSrc((o) => ({ ...o, [e.id]: !o[e.id] }))}
-                  style={({ focused: f }) => [styles.gRow, { marginTop: 6 }, f && styles.focus]}>
-                  {({ focused: f }) => (
-                    <>
-                      <T kind="label" weight="bold" lines={1} style={{ flex: 1 }} color={f ? colors.onAccent : colors.text}>{e.name}</T>
-                      <Icon name={e.open ? 'chevronDown' : 'chevron'} size={14} color={f ? colors.onAccent : colors.textSecondary} />
-                    </>
-                  )}
-                </Pressable>
-              ) : (
-                <Pressable
-                  ref={e.g.id === curGroupId ? (setGroupNode as never) : undefined}
-                  hasTVPreferredFocus={groupAim === e.g.id}
-                  onFocus={() => {
-                    if (groupAim) setGroupAim(null);
-                    leaveRows();
-                    groupFocus.current = e.g;
-                    // Pasar por un grupo lo abre (al detenerse un momento en él).
-                    if (e.g.id !== curGroupId) pickGuideGroup(e.g);
-                    // Los grupos de una lista se pueden ocultar y mover (mantener OK); Favoritos/Recientes/Todos no.
-                    if (!e.g.special && e.g.source_id) {
-                      onGroup.current = e.g;
-                      applyCapture();
-                      setHint('→ u OK = entrar a los canales · Mantener OK = ocultar o mover');
-                    } else setHint('→ u OK = entrar a los canales');
-                  }}
-                  onPress={() => enterGroup(e.g)}
-                  style={({ focused: f }) => [styles.gRow, e.indent && { paddingLeft: 14 }, f && styles.focus, !f && curGroupId === e.g.id && styles.on]}>
-                  {({ focused: f }) => (
-                    <>
-                      <T kind="label" weight="semibold" lines={1} style={{ flex: 1 }} color={f ? colors.onAccent : colors.text}>{e.g.name}</T>
-                      <T kind="caption" color={f ? colors.onAccent : colors.textTertiary}>{e.g.count}</T>
-                    </>
-                  )}
-                </Pressable>
-              ),
-    [curGroupId, groupAim], // eslint-disable-line react-hooks/exhaustive-deps
-  );
+  // Lo que se le manda a cada lista (solo se vuelve a armar si cambian sus datos: mover la selección no lo toca).
+  const isFavRow = (c: ChannelItem) => favs[c.key] ?? c.favorite;
+  const guideRows = useMemo(() => channelRows(channels, numOf, isFavRow), [channels, favs, prefs?.numbering]); // eslint-disable-line react-hooks/exhaustive-deps
+  const guideProgs = useMemo(() => programmeRows(channels, progs, extra), [channels, progs, extra]);
+  const groupsData = useMemo(() => groupRows(groupEntries), [groupEntries]);
+  const sideOpen = full && (layer === 'list' || layer === 'groups');
+  const sideRows = useMemo(() => (sideOpen ? channelRows(listChannels, numOf, isFavRow) : ''), [sideOpen, listChannels, favs, prefs?.numbering]); // eslint-disable-line react-hooks/exhaustive-deps
+  const sideProgs = useMemo(() => (sideOpen ? programmeRows(listChannels, listProgs, extra) : ''), [sideOpen, listChannels, listProgs, extra]);
+  const onSide = (a: ListAction) => {
+    if (a.kind !== 'press' && a.kind !== 'longPress') return;
+    const i = listChannels.findIndex((c) => c.key === a.id);
+    if (i < 0) return;
+    play(listChannels, i, listGroupId);
+    showInfo();
+  };
+  const onSideGroups = (a: ListAction) => {
+    if (a.kind !== 'press' && a.kind !== 'longPress') return;
+    const e = entryOf(a.id);
+    if (e?.kind === 'source') toggleSource(e.id);
+    else if (e) void pickListGroup(e.g);
+  };
 
   // ---------- pantalla ----------
   if (sources === null) return null;
@@ -1281,12 +1099,6 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   const cur = nowOf(curProgs);
   const next = curProgs.filter((p) => p.start >= (cur?.end ?? now)).slice(0, 3);
   const pct = (p?: ProgrammeRow) => (p ? Math.min(100, Math.max(0, ((now - p.start) / (p.end - p.start)) * 100)) : 0);
-  const listIdx = channel ? listChannels.findIndex((c) => c.key === channel.key) : -1;
-  const focusIdx = focusKey ? channels.findIndex((c) => c.key === focusKey) : -1;
-  const sideStart = Math.max(0, groupEntries.findIndex((e) => e.kind === 'group' && e.g.id === listGroupId));
-  const nowX = TV.chanW + ((now - winStart) / MIN) * TV.pxPerMin;
-  const marks: number[] = [];
-  for (let t = winStart; t < winEnd; t += HALF) marks.push(t);
   const groupSource = group?.source_id ? sections.find((s) => s.sourceId === group.source_id)?.sourceName : null;
 
   const previewRect = {
@@ -1330,15 +1142,9 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
         <TvRail active="live" nav={nav} onFocusItem={railFocus} />
 
         {/* Listas y grupos: cada fuente por separado */}
-        <TrapV target={groupNode} style={[styles.panel, { width: TV.groupsW }]}>
-          <FlatList
-            ref={groupsList}
-            data={groupEntries}
-            onScrollToIndexFailed={() => {}}
-            keyExtractor={(e) => (e.kind === 'source' ? `s:${e.id}` : e.g.id)}
-            renderItem={renderGroup}
-          />
-        </TrapV>
+        <View style={[styles.panel, { width: TV.groupsW }]}>
+          <NativeList kind="groups" listId="grupos" rows={groupsData} activeId={rowOfGroup(group?.id)} aim={groupAim} onAction={onGroups} style={{ flex: 1 }} />
+        </View>
 
         <View style={{ width: rightW }}>
           <View style={[styles.header, { height: TV.headerH }]}>
@@ -1356,7 +1162,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
             <View style={{ flex: 1, gap: 3, paddingTop: 2, overflow: 'hidden' }}>
               {shown ? (
                 <>
-                  <T kind="title" weight="bold" lines={1}>{numOf(shown, Math.max(0, channels.findIndex((c) => c.key === shown.key)))}  {shown.name}{isFav(shown) ? '  ★' : ''}</T>
+                  <T kind="title" weight="bold" lines={1}>{numOf(shown, byKey.get(shown.key) ?? 0)}  {shown.name}{isFav(shown) ? '  ★' : ''}</T>
                   {shownCur ? (
                     <>
                       <T kind="body" weight="semibold" lines={1}>{shownCur.title}</T>
@@ -1383,49 +1189,34 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
             </View>
           </View>
 
-          {/* Guía por horas */}
+          {/* Guía por horas (con sus horas y la raya de "ahora"). ← regresa a los grupos. */}
           <View style={{ flex: 1, marginTop: TV.gap }}>
-            <View style={{ height: TV.timeH, flexDirection: 'row' }}>
-              {marks.map((t) => (
-                <T key={t} kind="caption" color={colors.textSecondary} style={{ position: 'absolute', left: TV.chanW + ((t - winStart) / MIN) * TV.pxPerMin + 4 }}>{hhmm(t)}</T>
-              ))}
-            </View>
-            <TrapV target={rowNode} style={{ flex: 1 }}>
-            <FlatList
-              ref={grid}
-              data={channels}
-              keyExtractor={chKey}
-              renderItem={renderRow}
-              getItemLayout={ROW_LAYOUT}
-              initialScrollIndex={focusIdx > 2 ? focusIdx - 2 : undefined}
-              onScrollToIndexFailed={() => {}}
-              initialNumToRender={12}
-              maxToRenderPerBatch={8}
-              windowSize={5}
-              onViewableItemsChanged={onViewable}
-              viewabilityConfig={VIEWABILITY}
-              ListEmptyComponent={sources.length === 0 ? (
-                <View style={styles.welcome}>
-                  <T kind="title" weight="bold">Todavía no hay listas</T>
-                  <T kind="label" color={colors.textSecondary}>Agrega una lista Xtream, M3U o Stalker cuando quieras:</T>
-                  {phone.ok && phone.ip ? (
-                    <T kind="label" color={colors.textSecondary}>
-                      Desde el celular (mismo Wi-Fi): abre <T kind="label" weight="bold" color={colors.accent}>http://{phone.ip}:8888</T>  ·  PIN <T kind="label" weight="bold" color={colors.text}>{phone.pin}</T>
-                    </T>
-                  ) : null}
-                  <View style={{ flexDirection: 'row', gap: 10, marginTop: 6 }}>
-                    <Pressable hasTVPreferredFocus onFocus={() => railFocus('Agregar lista con el control')} onPress={nav.add} style={({ focused: f }) => [styles.wBtn, f && styles.focus]}>
-                      {({ focused: f }) => <T kind="label" weight="bold" color={f ? colors.onAccent : colors.text}>Agregar con el control</T>}
-                    </Pressable>
-                    <Pressable onFocus={() => railFocus('Ajustes')} onPress={nav.settings} style={({ focused: f }) => [styles.wBtn, f && styles.focus]}>
-                      {({ focused: f }) => <T kind="label" weight="bold" color={f ? colors.onAccent : colors.text}>Ajustes</T>}
-                    </Pressable>
+            <NativeList kind="guide" listId={shownGroup} rows={guideRows} progs={guideProgs} activeId={channel?.key} aim={aim} onAction={onGuide}
+              onVisible={(l, a, b) => { if (l === shownGroup) wantEpg(channels.slice(a, b + 1)); }}
+              onCursor={(t, shift) => { setCursorT(t); setWinShift(shift); }} style={{ flex: 1 }} />
+            {channels.length > 0 ? null : (
+              <View style={[StyleSheet.absoluteFill, { top: TV.timeH }]}>
+                {sources.length === 0 ? (
+                  <View style={styles.welcome}>
+                    <T kind="title" weight="bold">Todavía no hay listas</T>
+                    <T kind="label" color={colors.textSecondary}>Agrega una lista Xtream, M3U o Stalker cuando quieras:</T>
+                    {phone.ok && phone.ip ? (
+                      <T kind="label" color={colors.textSecondary}>
+                        Desde el celular (mismo Wi-Fi): abre <T kind="label" weight="bold" color={colors.accent}>http://{phone.ip}:8888</T>  ·  PIN <T kind="label" weight="bold" color={colors.text}>{phone.pin}</T>
+                      </T>
+                    ) : null}
+                    <View style={{ flexDirection: 'row', gap: 10, marginTop: 6 }}>
+                      <Pressable hasTVPreferredFocus onFocus={() => railFocus('Agregar lista con el control')} onPress={nav.add} style={({ focused: f }) => [styles.wBtn, f && styles.focus]}>
+                        {({ focused: f }) => <T kind="label" weight="bold" color={f ? colors.onAccent : colors.text}>Agregar con el control</T>}
+                      </Pressable>
+                      <Pressable onFocus={() => railFocus('Ajustes')} onPress={nav.settings} style={({ focused: f }) => [styles.wBtn, f && styles.focus]}>
+                        {({ focused: f }) => <T kind="label" weight="bold" color={f ? colors.onAccent : colors.text}>Ajustes</T>}
+                      </Pressable>
+                    </View>
                   </View>
-                </View>
-              ) : EMPTY}
-            />
-            </TrapV>
-            {nowX > TV.chanW && <View pointerEvents="none" style={[styles.nowLine, { left: nowX, top: TV.timeH - 4 }]} />}
+                ) : EMPTY}
+              </View>
+            )}
           </View>
         </View>
       </View>
@@ -1599,83 +1390,17 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
           {layer === 'groups' && (
             <View style={styles.col}>
               <T kind="caption" weight="bold" color={colors.textSecondary} style={styles.colHead}>GRUPOS · → canales · Atrás = cerrar</T>
-              <FlatList
-                ref={sideList as never}
-                style={{ height: H - 44 - 48 }} // altura fija: con flex la lista no se dibujaba en la TV
-                // Igual que en la guía: cada lista con su encabezado (OK = abrir/cerrar) y sus grupos debajo.
-                data={groupEntries}
-                keyExtractor={(e) => (e.kind === 'source' ? `s:${e.id}` : e.g.id)}
-                getItemLayout={SIDE_LAYOUT}
-                // Se abre ya colocada en el grupo del que saliste (si no, esa fila aún no existe y la
-                // selección se iba a la primera).
-                initialScrollIndex={sideStart > 3 ? sideStart - 3 : undefined}
-                onScrollToIndexFailed={() => {}}
-                renderItem={({ item: e, index: i }) => {
-                  const aimed = sideFocus.armed && (sideAim !== null ? i === sideAim : i === sideStart);
-                  const onFocus = () => { sideFocus.disarm(); sideIdx.current = i; };
-                  return e.kind === 'source' ? (
-                    <Pressable hasTVPreferredFocus={aimed} onFocus={onFocus} onPress={() => setOpenSrc((o) => ({ ...o, [e.id]: !o[e.id] }))}
-                      style={({ focused: f }) => [styles.sRow, f && styles.focus]}>
-                      {({ focused: f }) => (
-                        <>
-                          <T kind="label" weight="bold" lines={1} style={{ flex: 1 }} color={f ? colors.onAccent : colors.text}>{e.name}</T>
-                          <Icon name={e.open ? 'chevronDown' : 'chevron'} size={14} color={f ? colors.onAccent : colors.textSecondary} />
-                        </>
-                      )}
-                    </Pressable>
-                  ) : (
-                    <Pressable hasTVPreferredFocus={aimed} onFocus={onFocus} onPress={() => void pickListGroup(e.g)}
-                      style={({ focused: f }) => [styles.sRow, e.indent && { paddingLeft: 18 }, f && styles.focus, !f && e.g.id === listGroupId && styles.on]}>
-                      {({ focused: f }) => (
-                        <>
-                          <T kind="label" weight="semibold" lines={1} style={{ flex: 1 }} color={f ? colors.onAccent : colors.text}>{e.g.name}</T>
-                          <T kind="caption" color={f ? colors.onAccent : colors.textTertiary}>{e.g.count}</T>
-                        </>
-                      )}
-                    </Pressable>
-                  );
-                }}
-              />
+              {/* Igual que en la guía: cada lista con su encabezado (OK = abrir/cerrar) y sus grupos debajo. Se abre en el grupo del que saliste. */}
+              <NativeList kind="sideGroups" listId="grupos" rows={groupsData} activeId={rowOfGroup(listGroupId)} aim={{ seq: 1, list: '', id: rowOfGroup(listGroupId) }}
+                onAction={onSideGroups} style={{ height: H - 44 - 48 }} />
             </View>
           )}
           {layer === 'list' && (<View style={styles.col}>
             <T kind="caption" weight="bold" color={colors.textSecondary} style={styles.colHead} lines={1}>
               {(allGroups.find((g) => g.id === listGroupId)?.name ?? 'CANALES').toUpperCase()} · ← grupos
             </T>
-            <FlatList
-              ref={sideList as never}
-              style={{ height: H - 44 - 48 }} // altura fija: con flex la lista no se dibujaba en la TV
-              data={listChannels}
-              keyExtractor={chKey}
-              initialScrollIndex={listIdx > 3 ? listIdx - 3 : undefined}
-              getItemLayout={LIST_LAYOUT}
-              onScrollToIndexFailed={() => {}}
-              extraData={[listProgs, extra]}
-              onViewableItemsChanged={onViewable}
-              viewabilityConfig={VIEWABILITY}
-              windowSize={5}
-              renderItem={({ item, index: i }) => {
-                const p = nowOf(listProgs.get(item.key) ?? extra.get(item.key) ?? []);
-                const on = item.key === channel?.key;
-                return (
-                  <Pressable focusable={layer === 'list'} hasTVPreferredFocus={sideFocus.armed && layer === 'list' && (sideAim !== null ? i === sideAim : listIdx >= 0 ? i === listIdx : i === 0)} onFocus={() => { sideFocus.disarm(); sideIdx.current = i; }}
-                    onPress={() => { play(listChannels, i, listGroupId); showInfo(); }}
-                    style={({ focused: f }) => [styles.lRow, f && styles.focus]}>
-                    {({ focused: f }) => (
-                      <>
-                        <T kind="caption" color={f ? colors.onAccent : colors.textSecondary} style={{ width: 30, textAlign: 'right' }}>{numOf(item, i)}</T>
-                        {/* Logo del canal (de la lista o, si no trae, de la guía), igual que en la guía. */}
-                        {item.logo ? <Image source={{ uri: item.logo }} style={styles.logo} resizeMode="contain" /> : <View style={styles.logo} />}
-                        <View style={{ flex: 1 }}>
-                          <T kind="label" weight="bold" lines={1} color={f ? colors.onAccent : on ? colors.accent : colors.text}>{item.name}</T>
-                          <T kind="caption" lines={1} color={f ? colors.onAccent : colors.textSecondary}>{p ? `${hhmm(p.start)} · ${p.title}` : 'Sin guía'}</T>
-                        </View>
-                      </>
-                    )}
-                  </Pressable>
-                );
-              }}
-            />
+            <NativeList kind="sideChannels" listId={listGroupId ?? 'canales'} rows={sideRows} progs={sideProgs} activeId={channel?.key} aim={{ seq: 1, list: '', id: channel?.key ?? '' }}
+              onAction={onSide} onVisible={(_l, a, b) => wantEpg(listChannels.slice(a, b + 1))} style={{ height: H - 44 - 48 }} />
           </View>)}
         </FocusTrap>
       )}
@@ -1784,32 +1509,18 @@ const EMPTY = <T kind="label" color={colors.textSecondary} style={{ padding: 12 
 const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   panel: { backgroundColor: colors.panel, borderRadius: radius.md, padding: 4 },
-  rail: { width: 36, height: 36, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
-  railOn: { backgroundColor: colors.raised },
-  gRow: { minHeight: 32, borderRadius: radius.sm, paddingHorizontal: 10, paddingVertical: 4, flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 1 },
-  sRow: { height: SIDE_ROW - 2, borderRadius: radius.sm, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 2 },
-  lRow: { height: 42, borderRadius: radius.sm, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 2 },
   pRow: { height: 44, borderRadius: radius.sm, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 2 },
   mRow: { minHeight: 34, borderRadius: radius.sm, paddingHorizontal: 12, paddingVertical: 6, justifyContent: 'center', marginBottom: 1 },
   focus: { backgroundColor: colors.accent },
-  on: { backgroundColor: colors.raised },
   preview: { backgroundColor: '#000', borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
   previewVideo: { position: 'absolute', borderRadius: radius.md, overflow: 'hidden', backgroundColor: '#000' },
-  gridRow: { height: TV.rowH, flexDirection: 'row', paddingVertical: 2 },
-  chCell: { width: TV.chanW - 4, height: '100%', borderRadius: radius.sm, flexDirection: 'row', alignItems: 'center', gap: 6, paddingRight: 6, backgroundColor: colors.panel, marginRight: 4 },
-  logo: { width: 30, height: 22 },
   bannerLogo: { width: 64, height: 40 },
-  cell: { position: 'absolute', top: 0, bottom: 0, borderRadius: 3, backgroundColor: colors.panel, justifyContent: 'center', paddingHorizontal: 6 },
-  cellLive: { backgroundColor: colors.raised },
-  cellFocus: { borderWidth: 1.5, borderColor: colors.accent },
-  nowLine: { position: 'absolute', bottom: 0, width: 2, backgroundColor: colors.accent, opacity: 0.8 },
   center: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
   msg: { maxWidth: 560, padding: 14, borderRadius: radius.lg, backgroundColor: colors.overlayPanel },
   banner: { position: 'absolute', left: 48, width: 560, bottom: 24, gap: 3 },
   ctlRow: { position: 'absolute', left: 48, right: 48, bottom: 18, flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'center', gap: 4 },
   welcome: { margin: 8, padding: 18, gap: 6, borderRadius: radius.lg, backgroundColor: colors.panel },
   wBtn: { height: 32, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: colors.raised, justifyContent: 'center' },
-  chip: { height: 34, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: colors.raised, justifyContent: 'center' },
   leftPanel: { position: 'absolute', left: 18, top: 18, width: 300, borderRadius: radius.lg, backgroundColor: '#0D0F12F2', padding: 12, gap: 2 },
   // Menús de la guía: panel a la derecha, de arriba abajo, con lo de atrás oscurecido.
   backdrop: { ...StyleSheet.absoluteFill, backgroundColor: '#00000066' },

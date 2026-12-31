@@ -14,6 +14,17 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - El botón **App Android TV (T-Max TV)** solo compila para probar; ya no le avisa a la TV.
 - Los flujos de Android reintentan una vez si Gradle falla por la red.
 
+## Estado (1.14.0)
+
+- **Listas nativas en TV en vivo** (grupos, canales, guía y las dos listas de pantalla completa): las dibuja Android con Kotlin y
+  Jetpack Compose (`modules/tmax-tv/…/lists`), no JavaScript. Para el sistema cada lista es una sola pieza que recibe las teclas y mueve su
+  propia selección (`TmaxListView.kt`); a JavaScript solo se le avisa dónde quedó y qué se pidió (`src/NativeList.tsx`). Así responde aunque
+  JavaScript esté ocupado y la selección no puede saltar a otra columna.
+  - Reglas (vueltas en las orillas, conservar la fila al actualizar, recorrer la programación): `ListModel.kt`, sin Android, con pruebas en `src/test`.
+  - Los datos viajan en un solo texto por lista (`src/nativeListData.ts`), solo con lo que se ve.
+  - Los logos usan el cargador que ya trae React Native (Fresco), guardados del tamaño en que se dibujan.
+  - Pasar por un grupo lo abre a los 80 ms (antes 400) y se cancela al regresar.
+
 ## Estado (1.13.0)
 
 - **Plugins** (`src/TvPlugins.tsx`): la barra muestra "Plugins" solo si hay alguno encendido. Filas con "Ver más" al
