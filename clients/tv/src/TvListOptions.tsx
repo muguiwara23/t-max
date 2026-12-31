@@ -5,7 +5,9 @@ import { Alert, BackHandler, Dimensions, FlatList, Pressable, ScrollView, StyleS
 
 import { invalidatePlaybackCache } from '@shared/data/playback';
 import { getGroupSortMode, listGroups, saveManualOrder, setGroupHidden, setGroupSortMode, type GroupItem } from '@shared/data/queries';
-import { deleteSource, getSecrets, saveSource, saveSourceSettings, setSourceEnabled, sourceSettings, type Source } from '@shared/data/sources';
+import { jellyfinShares, saveJellyfin, setJellyfinShare } from '@shared/data/jellyfin';
+import { JELLYFIN_LIMITS, limitLabel } from '@shared/data/settings-model';
+import { deleteSource, getSecrets, listSources, saveSource, saveSourceSettings, setSourceEnabled, sourceSettings, type Source } from '@shared/data/sources';
 import { listVodCategories } from '@shared/data/vod';
 import { colors, font, radius } from '@shared/theme';
 import { T } from '@shared/ui/kit';
@@ -49,6 +51,8 @@ export default function TvListOptions({ source, onClose, onChanged, onRefresh, a
   const [, setLockV] = useState(0);
   useEffect(() => onLocks(() => setLockV((v) => v + 1)), []);
   const [conn, setConn] = useState({ server: source.config.server ?? '', user: source.config.username ?? '', pass: '', url: '', mac: '' });
+  const [limit, setLimit] = useState(sourceSettings(source).maxMbps ?? 0);
+  const [share, setShare] = useState(jellyfinShares(source));
   const [msg, setMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -153,8 +157,9 @@ export default function TvListOptions({ source, onClose, onChanged, onRefresh, a
   };
 
   // ---------- ajustes de la lista ----------
-  const saveSettings = async (patch: { userAgent?: string; autoRefreshHours?: number; format?: Fmt }) => {
-    const cur = sourceSettings(source);
+  const saveSettings = async (patch: { userAgent?: string; autoRefreshHours?: number; format?: Fmt; maxMbps?: number }) => {
+    // De la base, no de cuando se abrió esta pantalla: pudo cambiar otro ajuste mientras tanto.
+    const cur = sourceSettings((await listSources()).find((s) => s.id === source.id) ?? source);
     const next = { ...cur, ...patch };
     if (patch.userAgent !== undefined && !patch.userAgent) delete next.userAgent;
     if ('autoRefreshHours' in patch && patch.autoRefreshHours === undefined) delete next.autoRefreshHours;
@@ -164,6 +169,17 @@ export default function TvListOptions({ source, onClose, onChanged, onRefresh, a
   };
 
   const saveConn = async () => {
+    if (source.type === 'jellyfin') {
+      flash('Entrando a Jellyfin…');
+      try {
+        await saveJellyfin({ id: source.id, name: source.name, server: conn.server, username: conn.user, password: conn.pass });
+      } catch (e) {
+        return flash(e instanceof Error ? e.message : String(e));
+      }
+      flash('Guardado. Actualizando la lista…');
+      await onRefresh(source);
+      return setPage('main');
+    }
     const secrets = await getSecrets(source.id);
     const config = { ...source.config };
     if (source.type === 'xtream' || source.type === 'stalker') config.server = conn.server.trim() || config.server;
@@ -188,6 +204,7 @@ export default function TvListOptions({ source, onClose, onChanged, onRefresh, a
     ]);
 
   // ---------- pantalla ----------
+  const jelly = source.type === 'jellyfin';
   const title = page === 'main' ? source.name : page === 'groups' ? 'Manejar grupos' : page === 'conn' ? 'Datos de conexión' : `Grupos · ${KIND_LABEL[page]}`;
 
   return (
@@ -204,9 +221,9 @@ export default function TvListOptions({ source, onClose, onChanged, onRefresh, a
           <Section label="Actualización" />
           <Item label="Actualizar sola" value={hoursLabel(hours)} onPress={() => { const n = HOURS[(HOURS.indexOf(hours) + 1) % HOURS.length]; setHours(n); void saveSettings({ autoRefreshHours: n }); }} />
           <Item label="Actualizar al abrir la app" value={prefs.onStart ? 'Sí' : 'No'} onPress={() => void setListPrefs(source.id, { onStart: !prefs.onStart }).then(setPrefs)} />
-          <Item label="Actualizar ahora" value="Canales, guía, películas y series" onPress={() => { flash('Actualizando…'); void onRefresh(source).then(() => flash('Lista actualizada')); }} />
-          <Section label="Reproducción y guía" />
-          {source.type !== 'stalker' ? (
+          <Item label="Actualizar ahora" value={jelly ? 'Películas y series' : 'Canales, guía, películas y series'} onPress={() => { flash('Actualizando…'); void onRefresh(source).then(() => flash('Lista actualizada')); }} />
+          <Section label={jelly ? 'Reproducción' : 'Reproducción y guía'} />
+          {source.type !== 'stalker' && !jelly ? (
             // Formato de los canales en vivo: TS (un solo flujo) o HLS/.m3u8 (en pedacitos). Algunos servidores, como
             // Dispatcharr, entregan los dos; con HLS el servidor suele mandar el canal más ordenado.
             <Item label="Formato de los canales" value={FORMAT_LABEL[fmt]}
@@ -217,14 +234,22 @@ export default function TvListOptions({ source, onClose, onChanged, onRefresh, a
               }} />
           ) : null}
           <Field label="User-Agent (vacío = el normal)" value={ua} onChange={setUa} onSave={() => void saveSettings({ userAgent: ua.trim() }).then(() => flash('User-Agent guardado'))} />
-          <Field label="Guía externa XMLTV (vacío = la de la lista)" value={epg} onChange={setEpg}
+          {jelly ? null : <Field label="Guía externa XMLTV (vacío = la de la lista)" value={epg} onChange={setEpg}
             onSave={async () => {
               const url = epg.trim();
               if (url && !/^https?:\/\//i.test(url)) return flash('La dirección debe empezar con http:// o https://');
               await saveSource({ id: source.id, type: source.type, name: source.name, config: { ...source.config, epgUrl: url || undefined }, secrets: await getSecrets(source.id) });
               flash('Guía guardada. Actualizando…');
               await onRefresh(source);
-            }} />
+            }} />}
+          {jelly ? (
+            <>
+              <Item label="Calidad máxima" value={`${limitLabel(limit)}${limit ? ' · lo que lo pase lo convierte tu servidor' : ''}`}
+                onPress={() => { const n = JELLYFIN_LIMITS[(JELLYFIN_LIMITS.indexOf(limit) + 1) % JELLYFIN_LIMITS.length]!; setLimit(n); void saveSettings({ maxMbps: n }); }} />
+              <Item label="Compartir lo visto con Jellyfin" value={share ? 'Sí: avance y favoritos, de ida y vuelta, con este perfil' : 'No: lo que veas se queda en esta TV'}
+                onPress={() => { const on = !share; setShare(on); void setJellyfinShare(source.id, on).then(onChanged); }} />
+            </>
+          ) : null}
           {source.type === 'xtream' ? (
             <Item label="Programas pasados" value={prefs.catchup ? 'Sí, en los canales que los guardan' : 'No'} onPress={() => void setListPrefs(source.id, { catchup: !prefs.catchup }).then(setPrefs)} />
           ) : null}
@@ -239,8 +264,8 @@ export default function TvListOptions({ source, onClose, onChanged, onRefresh, a
 
       {page === 'groups' && prefs && (
         <View>
-          <Item first label="TV en vivo" value="Grupos de canales" onPress={() => openKind('tv')} />
-          <Item label="Películas" value="Categorías de películas" onPress={() => openKind('movie')} />
+          {source.type === 'jellyfin' ? null : <Item first label="TV en vivo" value="Grupos de canales" onPress={() => openKind('tv')} />}
+          <Item first={source.type === 'jellyfin'} label="Películas" value="Categorías de películas" onPress={() => openKind('movie')} />
           <Item label="Series" value="Categorías de series" onPress={() => openKind('series')} />
           <Item label="Mostrar grupos nuevos" value={prefs.showNew ? 'Sí: los que aparezcan al actualizar se ven' : 'No: llegan ocultos'}
             onPress={() => void setListPrefs(source.id, { showNew: !prefs.showNew }).then(setPrefs)} />
@@ -290,8 +315,8 @@ export default function TvListOptions({ source, onClose, onChanged, onRefresh, a
       {page === 'conn' && (
         <ScrollView style={{ height: H - 90 }}>
           {source.type !== 'm3u' ? <Field label={source.type === 'stalker' ? 'URL del portal' : 'Servidor'} value={conn.server} onChange={(v) => setConn({ ...conn, server: v })} /> : null}
-          {source.type === 'xtream' ? <Field label="Usuario" value={conn.user} onChange={(v) => setConn({ ...conn, user: v })} /> : null}
-          {source.type === 'xtream' ? <Field label="Contraseña nueva (vacío = la misma)" value={conn.pass} secure onChange={(v) => setConn({ ...conn, pass: v })} /> : null}
+          {source.type === 'xtream' || jelly ? <Field label="Usuario" value={conn.user} onChange={(v) => setConn({ ...conn, user: v })} /> : null}
+          {source.type === 'xtream' || jelly ? <Field label="Contraseña nueva (vacío = la misma)" value={conn.pass} secure onChange={(v) => setConn({ ...conn, pass: v })} /> : null}
           {source.type === 'm3u' ? <Field label="URL de la lista nueva (vacío = la misma)" value={conn.url} onChange={(v) => setConn({ ...conn, url: v })} /> : null}
           {source.type === 'stalker' ? <Field label="MAC nueva (vacío = la misma)" value={conn.mac} onChange={(v) => setConn({ ...conn, mac: v })} /> : null}
           <Chip label="Guardar y actualizar" onPress={() => void saveConn()} />

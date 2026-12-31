@@ -6,6 +6,7 @@ import type { Episode, PluginSubtitle, SeriesDetail, StalkerVodItem, StalkerVodM
 
 import { getDb } from './db';
 import { settingsFor } from './prefs';
+import { jellyfinPlay } from './jellyfin';
 import { getSecrets, listSources, type Source } from './sources';
 import { stalkerFor } from './stalker-session';
 import { playUrl, userVodFor, type VodCategory, type VodItem, type VodPlayItem } from './vod';
@@ -189,6 +190,7 @@ export async function resolveVod(it: VodPlayItem): Promise<{ uri: string; header
     const link = await (await client(it.sourceId)).vodLink(ref);
     return { uri: link.url, headers: link.headers };
   }
+  if (source?.type === 'jellyfin') return jellyfinPlay(source, it.streamId);
   // Xtream / M3U: se manda el User-Agent propio de la lista, si tiene (algunos servidores lo exigen).
   const uri = await playUrl(it);
   const ua = (await settingsFor(it.sourceId).catch(() => null))?.userAgent;

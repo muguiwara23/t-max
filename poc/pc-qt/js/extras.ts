@@ -74,7 +74,7 @@ export async function saltos(it: V.VodPlayItem): Promise<{ modo: string; partes:
   const modo = await getSkipMode();
   if (modo === 'off' || (it.kind === 'episode' && (it.season == null || it.episode == null))) return { modo, partes: [] };
   const ep = it.kind === 'episode';
-  return { modo, partes: await fetchSkips({ tmdb: await tmdbDe(it), season: ep ? it.season : null, episode: ep ? it.episode : null, durationSec: it.durationSec }) };
+  return { modo, partes: await fetchSkips({ tmdb: await tmdbDe(it), season: ep ? it.season : null, episode: ep ? it.episode : null, durationSec: it.durationSec, item: it }) };
 }
 export async function trakt(que: 'start' | 'pause' | 'stop', it: V.VodPlayItem, pct: number): Promise<void> {
   if ((await T.traktStatus()).connected) await T.traktScrobble(que, { kind: it.kind, tmdb: await tmdbDe(it), season: it.season, episode: it.episode }, pct);

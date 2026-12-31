@@ -351,7 +351,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   useEffect(() => {
     (async () => {
       markTime('grupos: inicio');
-      const src = await listSources();
+      const src = (await listSources()).filter((x) => x.type !== 'jellyfin'); // Jellyfin no tiene canales
       setSources(src);
       const g0 = await listGroups(null);
       markTime(`grupos: listos (${g0.sections.reduce((n, x) => n + x.groups.length, 0)})`);
@@ -1406,7 +1406,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
               viewabilityConfig={VIEWABILITY}
               ListEmptyComponent={sources.length === 0 ? (
                 <View style={styles.welcome}>
-                  <T kind="title" weight="bold">Todavía no hay listas</T>
+                  <T kind="title" weight="bold">Todavía no hay listas con canales</T>
                   <T kind="label" color={colors.textSecondary}>Agrega una lista Xtream, M3U o Stalker cuando quieras:</T>
                   {phone.ok && phone.ip ? (
                     <T kind="label" color={colors.textSecondary}>

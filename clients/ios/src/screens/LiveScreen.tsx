@@ -161,7 +161,7 @@ export default function LiveScreen({ dataVersion, previewEnabled, onFullscreen, 
 
   useEffect(() => {
     (async () => {
-      const list = (await listSources()).filter((x) => x.enabled);
+      const list = (await listSources()).filter((x) => x.enabled && x.type !== 'jellyfin'); // Jellyfin no tiene canales
       setSources(list);
       const saved = await getSetting('liveSource');
       // Siempre se trabaja sobre UNA lista (nunca todas revueltas): la última que se usó, o la primera.
@@ -388,7 +388,7 @@ export default function LiveScreen({ dataVersion, previewEnabled, onFullscreen, 
             <T kind="title" weight="bold">Preparando tus canales…</T>
           ) : (
             <>
-              <T kind="title" weight="bold">Agrega tu primera fuente</T>
+              <T kind="title" weight="bold">Todavía no hay listas con canales</T>
               <T color={colors.textSecondary} style={{ marginTop: 6, marginBottom: 16, textAlign: 'center' }}>
                 Xtream, lista M3U o portal Stalker. Todo se guarda solo en este {DEVICE}.
               </T>

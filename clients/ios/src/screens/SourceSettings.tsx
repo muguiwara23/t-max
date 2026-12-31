@@ -5,7 +5,8 @@ import { KeyboardAvoidingView, Platform, Modal, ScrollView, StyleSheet, TextInpu
 import { invalidatePlaybackCache } from '../data/playback';
 import { getGlobalSubStyle } from '../data/prefs';
 import { saveSourceSettings, sourceSettings, type Source } from '../data/sources';
-import { DEFAULT_SUB_STYLE, SUB_BG_LABEL, SUB_COLOR, SUB_COLOR_LABEL, SUB_OPACITIES, SUB_SIZES, SUB_SIZE_LABEL, type SourceSettings, type SubStyle } from '../data/settings-model';
+import { DEFAULT_SUB_STYLE, JELLYFIN_LIMITS, SUB_BG_LABEL, SUB_COLOR, SUB_COLOR_LABEL, SUB_OPACITIES, SUB_SIZES, SUB_SIZE_LABEL, limitLabel, type SourceSettings, type SubStyle } from '../data/settings-model';
+import { jellyfinShares, setJellyfinShare } from '../data/jellyfin';
 import { colors, font, radius } from '../theme';
 import { Button, Chip, Switch, T } from '../ui/kit';
 import { useIsCompact, useIsPhone } from '../ui/layout';
@@ -68,6 +69,7 @@ function Row({ label, children, narrow }: { label: string; children: React.React
 
 export function SourceSettingsModal({ source, onClose, onSaved }: { source: Source | null; onClose: () => void; onSaved: () => void }) {
   const [st, setSt] = useState<SourceSettings>({});
+  const [share, setShare] = useState(false);
   const [ownSubs, setOwnSubs] = useState(false);
   const [subs, setSubs] = useState<SubStyle>(DEFAULT_SUB_STYLE);
   const compact = useIsCompact() || useIsPhone();
@@ -76,6 +78,7 @@ export function SourceSettingsModal({ source, onClose, onSaved }: { source: Sour
     if (!source) return;
     const s = sourceSettings(source);
     setSt(s);
+    setShare(jellyfinShares(source));
     setOwnSubs(!!s.subStyle);
     if (s.subStyle) setSubs(s.subStyle);
     else getGlobalSubStyle().then(setSubs).catch(() => {});
@@ -86,6 +89,7 @@ export function SourceSettingsModal({ source, onClose, onSaved }: { source: Sour
 
   const save = async () => {
     await saveSourceSettings(source.id, { ...st, subStyle: ownSubs ? subs : null });
+    if (source.type === 'jellyfin' && share !== jellyfinShares(source)) await setJellyfinShare(source.id, share);
     invalidatePlaybackCache();
     onSaved();
   };
@@ -103,6 +107,21 @@ export function SourceSettingsModal({ source, onClose, onSaved }: { source: Sour
           </View>
           <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={{ gap: 16, paddingVertical: 4 }}
             keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
+            {source.type === 'jellyfin' && (
+              <>
+                <Section title="Compartir lo visto con Jellyfin" hint="Lo que veas, dónde te quedaste y tus favoritos se mandan a tu servidor, y se traen los de tus otros aparatos. Solo con el perfil que usas ahora.">
+                  <View style={{ flexDirection: 'row' }}>
+                    <Chip label="Encendido" active={share} onPress={() => setShare(true)} />
+                    <Chip label="Apagado" active={!share} onPress={() => setShare(false)} />
+                  </View>
+                </Section>
+                <Section title="Calidad máxima" hint="Fuera de casa puedes ponerle un tope. Lo que lo pase lo convierte tu servidor (le cuesta trabajo); lo demás se manda tal como está.">
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+                    {JELLYFIN_LIMITS.map((n) => <Chip key={n} label={limitLabel(n)} active={(st.maxMbps ?? 0) === n} onPress={() => set({ maxMbps: n })} />)}
+                  </View>
+                </Section>
+              </>
+            )}
             {source.type === 'xtream' && (
               <Section title="Formato de canales en vivo">
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
@@ -118,7 +137,7 @@ export function SourceSettingsModal({ source, onClose, onSaved }: { source: Sour
                   autoCapitalize="none" autoCorrect={false} returnKeyType="done" submitBehavior="blurAndSubmit" style={styles.input} />
               </Section>
             )}
-            {source.type !== 'stalker' && (
+            {source.type !== 'stalker' && source.type !== 'jellyfin' && (
               <Section title="Corregir hora de la guía" hint="Si la guía va adelantada o atrasada respecto al canal. Se aplica al actualizar la fuente.">
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                   <Button compact label="−½ h" onPress={() => set({ epgOffsetHours: (st.epgOffsetHours ?? 0) - 0.5 })} />

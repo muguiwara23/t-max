@@ -25,6 +25,7 @@ import {
   isStalkerCat, isStalkerItem, rememberStalkerItem, stalkerCategories, stalkerEpisodeStream, stalkerInfo, stalkerItems,
   stalkerMovieStream, stalkerSeriesDetail, stalkerVodSources,
 } from './stalkerVod';
+import { getVersion, setVersion } from '@shared/data/jellyfin';
 import TvVodHome from './TvVodHome';
 import TvVodPlayer from './TvVodPlayer';
 import { FocusTrap, TrapV, TvRail, useFirstFocus, type Nav } from './ui';
@@ -404,6 +405,13 @@ export function MovieDetail({ item, onPlay, onChanged }: { item: VodItem; onPlay
   const [fav, setFav] = useState(item.favorite);
   const [u, setU] = useState<UserVod | null>(null);
 
+  const [cut, setCut] = useState(''); // Jellyfin: cuál versión del título se ve
+  const versions = d?.versions ?? [];
+  const cutAt = Math.max(0, versions.findIndex((v) => v.id === cut));
+  useEffect(() => {
+    if (d?.versions) getVersion(item.source_item_id).then(setCut).catch(() => {});
+  }, [d]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const stk = stalkerInfo(item);
   useEffect(() => {
     if (stk) {
@@ -453,6 +461,9 @@ export function MovieDetail({ item, onPlay, onChanged }: { item: VodItem; onPlay
             void traktHistory(on, [{ kind: 'movie', tmdb: item.tmdb ?? d?.tmdbId }]);
             void setWatched(item.key, 'movie', on, { title, poster }).then(() => userVodFor([item.key])).then((m) => { setU(m.get(item.key) ?? null); onChanged(); }).catch(() => {});
           }} />
+          {versions.length > 1 ? (
+            <Btn label={`Versión: ${versions[cutAt]!.label}`} onPress={() => { const v = versions[(cutAt + 1) % versions.length]!; setCut(v.id); void setVersion(item.source_item_id, v.id); }} />
+          ) : null}
         </View>
         {d?.synopsis ? <T kind="body" color={colors.textSecondary} lines={7}>{d.synopsis}</T> : null}
         {d?.director ? <T kind="caption" color={colors.textTertiary} lines={1}>Dirección: {d.director}</T> : null}

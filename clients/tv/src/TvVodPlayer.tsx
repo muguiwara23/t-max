@@ -144,7 +144,7 @@ export default function TvVodPlayer({ req, onClose }: { req: VodPlayRequest; onC
     (async () => {
       const tmdb = await tmdbFor(item);
       if (item.kind === 'episode' && (item.season == null || item.episode == null)) return;
-      const list = await fetchSkips({ tmdb, season: item.kind === 'episode' ? item.season : null, episode: item.kind === 'episode' ? item.episode : null, durationSec: item.durationSec });
+      const list = await fetchSkips({ tmdb, season: item.kind === 'episode' ? item.season : null, episode: item.kind === 'episode' ? item.episode : null, durationSec: item.durationSec, item });
       if (alive) setSegs(list);
     })();
     return () => {

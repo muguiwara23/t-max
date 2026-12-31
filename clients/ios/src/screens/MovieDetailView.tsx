@@ -8,6 +8,7 @@ import { stalkerInfo, stalkerMovieStream } from '../data/stalkerVod';
 import { traktHistory } from '../data/trakt';
 import { movieDetail, setWatched, toggleVodFavorite, userVodFor, type UserVod, type VodItem, type VodPlayRequest } from '../data/vod';
 import { clock, humanDuration, resumeFrom } from '../data/vod-mapping';
+import { getVersion, setVersion as setVersion_ } from '../data/jellyfin';
 import { colors, radius } from '../theme';
 import Poster, { TONES } from '../ui/Poster';
 import { Button, T } from '../ui/kit';
@@ -26,6 +27,7 @@ export default function MovieDetailView({ item, dataVersion, onBack, onPlay }: P
   const [u, setU] = useState<UserVod | null>(null);
   const [fav, setFav] = useState(item.favorite);
   const [version, setVersion] = useState(0);
+  const [cut, setCut] = useState(''); // Jellyfin: cuál versión del título se ve
   const phone = useIsPhone();
   const compact = useIsCompact();
 
@@ -51,6 +53,17 @@ export default function MovieDetailView({ item, dataVersion, onBack, onPlay }: P
       if (r) setFav(r.favorite);
     }).catch(() => {});
   }, [item.key, dataVersion, version]);
+
+  useEffect(() => {
+    if (d?.versions) getVersion(item.source_item_id).then(setCut).catch(() => {});
+  }, [d]); // eslint-disable-line react-hooks/exhaustive-deps
+  const versions = d?.versions ?? [];
+  const cutAt = Math.max(0, versions.findIndex((v) => v.id === cut));
+  const nextCut = () => {
+    const v = versions[(cutAt + 1) % versions.length]!;
+    setCut(v.id);
+    void setVersion_(item.source_item_id, v.id);
+  };
 
   const title = d?.title ?? item.title;
   const poster = d?.poster ?? item.poster;
@@ -112,6 +125,7 @@ export default function MovieDetailView({ item, dataVersion, onBack, onPlay }: P
               )}
               <Button icon={fav ? 'starFilled' : 'star'} label={fav ? 'En favoritos' : 'Favorito'} onPress={toggleFav} />
               <Button icon="check" label={u?.completed ? 'Vista' : 'Marcar vista'} onPress={toggleWatched} />
+              {versions.length > 1 ? <Button icon="settings" label={`Versión: ${versions[cutAt]!.label}`} onPress={nextCut} /> : null}
             </View>
             {err ? <T color={colors.danger}>No se pudo cargar la ficha: {err}. Aún puedes reproducirla.</T> : null}
             {!d && !err ? <T color={colors.textTertiary}>Cargando ficha…</T> : null}

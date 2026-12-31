@@ -3,6 +3,7 @@ import { XtreamClient, type SeriesDetail, type VodMovieDetail } from '@tmax/core
 
 import { fetchHttp } from '../platform/http';
 import { getDb } from './db';
+import { freshJellyfin, jellyfinMovie, jellyfinNote, jellyfinSeries } from './jellyfin';
 import { getSecrets, listSources, sourceSettings, type Source } from './sources';
 import { isCompleted, type VodItemRow, type VodKind } from './vod-mapping';
 
@@ -148,6 +149,8 @@ export async function localRecommendations(kind: VodKind, limit = 20): Promise<V
  */
 export async function continueWatching(kind: VodKind, sourceId: string | null, max = 20): Promise<UserVod[]> {
   const db = await getDb();
+  const sources = await listSources();
+  await freshJellyfin(sourceId ? sources.filter((s) => s.id === sourceId) : sources).catch(() => {});
   const prefix = sourceId ? `${sourceId.replace(/[%_\\]/g, '\\$&')}:%` : '%';
   const rows = await db.getAllAsync<UserVodDb>(
     `SELECT u.* FROM user_vod u
@@ -155,7 +158,7 @@ export async function continueWatching(kind: VodKind, sourceId: string | null, m
       ORDER BY u.updated DESC LIMIT 200`,
     [kind === 'movie' ? 'movie' : 'episode', prefix],
   );
-  const enabled = new Set((await listSources()).filter((s) => s.enabled).map((s) => s.id));
+  const enabled = new Set(sources.filter((s) => s.enabled).map((s) => s.id));
   const out: UserVod[] = [];
   const seen = new Set<string>();
   for (const r of rows.map(fromUser)) {
@@ -211,6 +214,7 @@ export async function saveProgress(p: ProgressInput): Promise<void> {
        poster = COALESCE(excluded.poster, user_vod.poster), extra = COALESCE(excluded.extra, user_vod.extra)`,
     [p.key, p.kind, p.position, p.duration, completed, Date.now(), p.parentKey ?? null, p.title, p.subtitle ?? null, p.poster ?? null, p.extra ?? null],
   );
+  void jellyfinNote([p.key], completed ? { played: true } : { pos: p.position }).catch(() => {});
 }
 
 /** Marcar como visto / no visto a mano. */
@@ -222,6 +226,7 @@ export async function setWatched(key: string, kind: 'movie' | 'episode', watched
      ON CONFLICT(key) DO UPDATE SET completed = excluded.completed, position = 0, updated = excluded.updated`,
     [key, kind, watched ? 1 : 0, watched ? Date.now() : 0, info.parentKey ?? null, info.title, info.subtitle ?? null, info.poster ?? null, info.extra ?? null],
   );
+  void jellyfinNote([key], { played: watched }).catch(() => {});
 }
 
 /** Quitar de "Continuar viendo" sin borrar favoritos. */
@@ -229,6 +234,7 @@ export async function forgetProgress(keys: string[]): Promise<void> {
   if (keys.length === 0) return;
   const db = await getDb();
   await db.runAsync(`UPDATE user_vod SET position = 0, updated = 0 WHERE key IN (${keys.map(() => '?').join(',')})`, keys);
+  void jellyfinNote(keys, { pos: 0 }).catch(() => {});
 }
 
 export async function toggleVodFavorite(item: Pick<VodItemRow, 'key' | 'kind' | 'title' | 'poster'>, on: boolean): Promise<void> {
@@ -238,6 +244,7 @@ export async function toggleVodFavorite(item: Pick<VodItemRow, 'key' | 'kind' | 
      ON CONFLICT(key) DO UPDATE SET favorite = excluded.favorite`,
     [item.key, item.kind, on ? 1 : 0, item.title, item.poster],
   );
+  void jellyfinNote([item.key], { fav: on }).catch(() => {});
 }
 
 // ---- Fichas y URLs: directo contra el servidor Xtream del usuario ----
@@ -255,15 +262,19 @@ async function clientFor(sourceId: string): Promise<XtreamClient> {
 const movieCache = new Map<string, VodMovieDetail>();
 const seriesCache = new Map<string, { at: number; detail: SeriesDetail }>();
 
-/** ¿La fuente es una lista M3U? (sus películas y series no tienen ficha en un servidor). */
-async function isM3uSource(sourceId: string): Promise<boolean> {
-  return (await listSources()).find((s) => s.id === sourceId)?.type === 'm3u';
-}
+const typeOf = async (sourceId: string) => (await listSources()).find((s) => s.id === sourceId)?.type;
 
 export async function movieDetail(item: Pick<VodItemRow, 'key' | 'source_id' | 'source_item_id'>): Promise<VodMovieDetail> {
   const hit = movieCache.get(item.key);
   if (hit) return hit;
-  if (await isM3uSource(item.source_id)) {
+  const type = await typeOf(item.source_id);
+  if (type === 'jellyfin') {
+    const d = await jellyfinMovie(item.source_id, item.source_item_id);
+    movieCache.set(item.key, d);
+    return d;
+  }
+  // Las películas y series de una lista M3U no tienen ficha en un servidor.
+  if (type === 'm3u') {
     // Lista M3U: solo hay título, póster y enlace (guardado en `ext`).
     const db = await getDb();
     const row = await db.getFirstAsync<{ title: string; poster: string | null; year: number | null; ext: string | null; category_id: string | null }>(
@@ -284,7 +295,13 @@ export async function movieDetail(item: Pick<VodItemRow, 'key' | 'source_id' | '
 export async function seriesDetail(item: Pick<VodItemRow, 'key' | 'source_id' | 'source_item_id'>): Promise<SeriesDetail> {
   const hit = seriesCache.get(item.key);
   if (hit && Date.now() - hit.at < 30 * 60000) return hit.detail;
-  if (await isM3uSource(item.source_id)) {
+  const type = await typeOf(item.source_id);
+  if (type === 'jellyfin') {
+    const d = await jellyfinSeries(item.source_id, item.source_item_id);
+    seriesCache.set(item.key, { at: Date.now(), detail: d });
+    return d;
+  }
+  if (type === 'm3u') {
     // Lista M3U: los episodios se guardaron con la serie al actualizar; el enlace va en `containerExtension`.
     const db = await getDb();
     const row = await db.getFirstAsync<{ title: string; poster: string | null; category_id: string | null; extra: string | null }>(
