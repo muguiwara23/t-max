@@ -1,4 +1,4 @@
-// Ajustes → Películas y series → Subtítulos: tamaño, fuente, color, fondo, opacidad y posición, con vista
+// Ajustes → Subtítulos: tamaño, fuente, color, fondo, opacidad y posición, con vista
 // previa dibujada por el mismo pintor nativo que usa el reproductor (así se ve exactamente igual).
 // Cada fila se cambia con ← → (como en el diseño); ↑ ↓ pasan de una fila a otra.
 import { useEffect, useRef, useState } from 'react';
@@ -100,7 +100,7 @@ export default function TvSubSettings() {
 
   return (
     <View style={styles.card}>
-      <T kind="title" weight="bold">Subtítulos</T>
+      <T kind="title" weight="bold">Cómo se ven en películas y series</T>
       <T kind="caption" color={colors.textSecondary}>
         Se guardan para este perfil. ← → cambia el valor; la vista previa se ve igual que en las películas.
       </T>
@@ -113,7 +113,7 @@ export default function TvSubSettings() {
           </Pressable>
           {howTo ? (
             <T kind="caption" color={colors.textSecondary} style={{ paddingHorizontal: 6 }}>
-              En tu celular abre {ip ? `http://${ip}:${PHONE_PORT}/control` : 'la página del control remoto'} (Ajustes → Configurar desde el celular)
+              En tu celular abre {ip ? `http://${ip}:${PHONE_PORT}/control` : 'la página del control remoto'} (Ajustes → Desde el celular)
               y toca «Enviar fuente para subtítulos». Elige un archivo .ttf u .otf: llega a la TV y queda elegida.
             </T>
           ) : null}

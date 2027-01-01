@@ -1,6 +1,7 @@
 // "Configurar desde el celular": página que sirve el módulo nativo en la red local (con PIN)
 // y lo que se hace con el formulario que llega. Nunca se muestran datos ya guardados.
 import { getSetting, setSetting } from '@shared/data/db';
+import { saveJellyfin } from '@shared/data/jellyfin';
 import { IS_PRO } from '@shared/edition';
 import { listSources, saveSource, type SourceType } from '@shared/data/sources';
 import { installPlugin } from '@shared/data/plugins';
@@ -34,11 +35,12 @@ for(const a of document.querySelectorAll('.tabs a'))a.className=a.dataset.k==k?'
 <h1>T-Max TV</h1><small>Agrega fuentes a tu TV desde el celular. Los datos viajan solo por tu red local, directo a la TV.</small>
 {{MSG}}
 <div class="card"><form method="post" action="/add" autocomplete="off"><input type="hidden" id="type" name="type" value="xtream">
-<div class="tabs"><a href="#" data-k="xtream" onclick="t('xtream');return false">Xtream</a><a href="#" data-k="m3u" onclick="t('m3u');return false">Lista M3U</a><a href="#" data-k="stalker" onclick="t('stalker');return false">Stalker</a><a href="#" data-k="plugin" onclick="t('plugin');return false">Plugin</a></div>
-<div data-t="xtream,m3u,stalker"><label>Nombre</label><input name="name" placeholder="Ej. Mi servidor"></div>
+<div class="tabs"><a href="#" data-k="xtream" onclick="t('xtream');return false">Xtream</a><a href="#" data-k="m3u" onclick="t('m3u');return false">Lista M3U</a><a href="#" data-k="stalker" onclick="t('stalker');return false">Stalker</a><a href="#" data-k="jellyfin" onclick="t('jellyfin');return false">Jellyfin</a><a href="#" data-k="plugin" onclick="t('plugin');return false">Plugin</a></div>
+<div data-t="xtream,m3u,stalker,jellyfin"><label>Nombre</label><input name="name" placeholder="Ej. Mi servidor"></div>
 <div data-t="plugin"><label>Dirección del manifiesto del plugin</label><input name="plugin" inputmode="url" autocapitalize="off" placeholder="https://.../manifest.json"><br><small>Aparece en la pestaña Plugins de la TV. Instala solo plugins de quien confíes.</small></div>
-<div data-t="xtream,stalker"><label>Servidor (o URL del portal)</label><input name="server" inputmode="url" autocapitalize="off" placeholder="http://servidor:puerto"></div>
-<div data-t="xtream"><label>Usuario</label><input name="user" autocapitalize="off"><label>Contraseña</label><input name="pass" type="password"></div>
+<div data-t="xtream,stalker,jellyfin"><label>Servidor (o URL del portal)</label><input name="server" inputmode="url" autocapitalize="off" placeholder="http://servidor:puerto"></div>
+<div data-t="xtream,jellyfin"><label>Usuario</label><input name="user" autocapitalize="off"><label>Contraseña</label><input name="pass" type="password"></div>
+<div data-t="jellyfin"><label>Compartir lo visto con Jellyfin</label><select name="share"><option value="">No</option><option value="1">Sí</option></select><br><small>Lo que veas, dónde te quedaste y tus favoritos se mandan a tu servidor, y se traen los de tus otros aparatos. La contraseña se usa una vez y no se guarda.</small></div>
 <div data-t="m3u"><label>URL de la lista M3U</label><input name="url" inputmode="url" autocapitalize="off" placeholder="https://.../lista.m3u"></div>
 <div data-t="stalker"><label>MAC</label><input name="mac" autocapitalize="characters" placeholder="00:1A:79:XX:XX:XX"></div>
 <div data-t="xtream,m3u"><label>Guía XMLTV (opcional)</label><input name="epg" inputmode="url" autocapitalize="off" placeholder="Vacío = la que indique la fuente"></div>
@@ -62,7 +64,7 @@ b:active,button:active{background:#3A3F48}.ok{background:#D7F36A;color:#0A0B0D;b
 #st{min-height:20px;color:#A4AAB4;margin:6px 0}a{color:#D7F36A}
 </style></head><body><main>
 <h1>Control T-Max TV</h1><div id="st"></div>
-<div class="card" id="pinbox"><small>Vincula este celular una sola vez con el PIN que se ve en la TV (Ajustes → Configurar desde el celular)</small><br><br>
+<div class="card" id="pinbox"><small>Vincula este celular una sola vez con el PIN que se ve en la TV (Ajustes → Desde el celular)</small><br><br>
 <input id="pin" inputmode="numeric" maxlength="4" placeholder="PIN"><button id="pair" style="width:100%;margin-top:10px;font-size:17px">Vincular</button></div>
 <div class="card"><div class="g g3">
 <b class="x"></b><b data-k="up">▲</b><b class="x"></b>
@@ -83,7 +85,7 @@ b:active,button:active{background:#3A3F48}.ok{background:#D7F36A;color:#0A0B0D;b
 <button id="bk" style="width:100%;font-size:17px">Descargar respaldo</button><br>
 <small>Restaurar (reemplaza lo de la TV y la app se reinicia):</small><br><br>
 <input id="rf" type="file" accept=".json,application/json" style="padding:8px"></div>
-<div class="card"><small>Fuente para los subtítulos (archivo .ttf u .otf). Llega a la TV y queda elegida en Ajustes → Películas y series → Subtítulos.</small><br><br>
+<div class="card"><small>Fuente para los subtítulos (archivo .ttf u .otf). Llega a la TV y queda elegida en Ajustes → Subtítulos.</small><br><br>
 <input id="ff" type="file" accept=".ttf,.otf,font/ttf,font/otf" style="padding:8px"></div>
 <small><a href="/">← Agregar fuentes</a></small>
 <script>
@@ -213,8 +215,16 @@ export async function handlePhoneForm(f: Record<string, string>, progress: (m: s
   if (type === 'xtream' && (!server || !f.user || !f.pass)) return 'Desde el celular: faltan servidor, usuario o contraseña.';
   if (type === 'm3u' && !/^https?:\/\//i.test(f.url ?? '')) return 'Desde el celular: la URL de la lista debe empezar con http:// o https://';
   if (type === 'stalker' && (!server || !/^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/.test((f.mac ?? '').trim()))) return 'Desde el celular: falta la URL del portal o la MAC no tiene el formato correcto.';
-  if (type !== 'xtream' && type !== 'm3u' && type !== 'stalker') return 'Desde el celular: tipo de fuente desconocido.';
-  const id = await saveSource({
+  if (type !== 'xtream' && type !== 'm3u' && type !== 'stalker' && type !== 'jellyfin') return 'Desde el celular: tipo de fuente desconocido.';
+  let id: string;
+  if (type === 'jellyfin') {
+    progress('Entrando a Jellyfin…');
+    try {
+      id = await saveJellyfin({ name, server, username: f.user ?? '', password: f.pass ?? '', share: f.share === '1' });
+    } catch (e) {
+      return `Desde el celular: ${e instanceof Error ? e.message : String(e)}`;
+    }
+  } else id = await saveSource({
     type,
     name: name || (type === 'xtream' ? 'Xtream' : type === 'm3u' ? 'Lista M3U' : 'Portal Stalker'),
     config: { server: server || undefined, username: (f.user ?? '').trim() || undefined, epgUrl: (f.epg ?? '').trim() || undefined },

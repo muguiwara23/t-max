@@ -19,7 +19,7 @@ import { askPin } from '../ui/PinHost';
 import { ensureParentalPin, withParental } from '../ui/family';
 import { Button, Chip, T } from '../ui/kit';
 
-export default function FamilySettings({ onPickProfile }: { onPickProfile: () => void }) {
+export default function FamilySettings({ only, onPickProfile }: { only: 'profiles' | 'parental'; onPickProfile: () => void }) {
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [cur, setCur] = useState(currentProfile());
   const [hasPin, setHasPin] = useState(false);
@@ -102,9 +102,8 @@ export default function FamilySettings({ onPickProfile }: { onPickProfile: () =>
     if (await withParental('Lo bloqueado se verá hasta cerrar la app')) setUnlocked(true);
   };
 
-  return (
+  return only === 'profiles' ? (
     <>
-      <T kind="title" weight="bold">Perfiles</T>
       <View style={styles.card}>
         <T color={colors.textSecondary}>
           Ahora: <T weight="bold" color={colors.accent}>{cur.name}</T>{cur.kid ? ' (infantil)' : ''}. Cada perfil tiene sus favoritos, recientes, avance de películas y series, e idioma.
@@ -131,8 +130,9 @@ export default function FamilySettings({ onPickProfile }: { onPickProfile: () =>
       <T kind="caption" color={colors.textSecondary}>
         «El último perfil» se salta la pregunta al abrir (si ese perfil tiene PIN, igual lo pide). Un perfil infantil no ve nada bloqueado y pide el PIN de control parental para entrar a Ajustes o salir de él.
       </T>
-
-      <T kind="title" weight="bold" style={{ marginTop: 8 }}>Control parental</T>
+    </>
+  ) : (
+    <>
       <View style={styles.card}>
         <T color={colors.textSecondary}>
           PIN: <T weight="bold">{hasPin ? 'creado' : 'sin crear'}</T> · Bloqueados: <T weight="bold">{lockCount()}</T>{isUnlocked() ? ' · se están mostrando' : ''}

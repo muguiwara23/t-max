@@ -268,7 +268,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   useEffect(() => {
     (async () => {
       markTime('grupos: inicio');
-      const src = await listSources();
+      const src = (await listSources()).filter((x) => x.type !== 'jellyfin'); // Jellyfin no tiene canales
       setSources(src);
       const g0 = await listGroups(null);
       markTime(`grupos: listos (${g0.sections.reduce((n, x) => n + x.groups.length, 0)})`);
@@ -731,7 +731,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     setGuideMenu(null);
     await setChannelHidden(c.key, true).catch(() => {});
     setChannels((l) => l.filter((x) => x.key !== c.key));
-    flash(`${c.name} oculto · se vuelve a mostrar en Ajustes → Ocultos`);
+    flash(`${c.name} oculto · se vuelve a mostrar en Ajustes → Canales y grupos`);
   };
 
   // ---------- modo Mover ----------
@@ -814,7 +814,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   const hideGroup = async (g: GroupItem) => {
     setGroupMenu(null);
     await setGroupHidden(g.source_id!, g.source_group_id!, true).catch(() => {});
-    flash(`Grupo ${g.name} oculto · se vuelve a mostrar en Ajustes → Ocultos`);
+    flash(`Grupo ${g.name} oculto · se vuelve a mostrar en Ajustes → Canales y grupos`);
     setVersion((v) => v + 1);
   };
 
@@ -1198,7 +1198,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
               <View style={[StyleSheet.absoluteFill, { top: TV.timeH }]}>
                 {sources.length === 0 ? (
                   <View style={styles.welcome}>
-                    <T kind="title" weight="bold">Todavía no hay listas</T>
+                    <T kind="title" weight="bold">Todavía no hay listas con canales</T>
                     <T kind="label" color={colors.textSecondary}>Agrega una lista Xtream, M3U o Stalker cuando quieras:</T>
                     {phone.ok && phone.ip ? (
                       <T kind="label" color={colors.textSecondary}>

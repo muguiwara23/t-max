@@ -91,7 +91,8 @@ Window {
         if (abierta) cerebro.abrirGuia(abierta);
         leerGrupos(true);
         pantallaVod.lista = abierta;
-        if (seccion !== "vivo") pantallaVod.reiniciar();
+        if (laLista && laLista.tipo === "jellyfin" && seccion === "vivo" && enCasa) cambiarSeccion("peliculas"); // no trae canales
+        else if (seccion !== "vivo") pantallaVod.reiniciar();
     }
     function abrirLista_(id) { if (id === abierta) return; cerebro.pedir("abrirLista", [id], () => r.leerListas(), falla); }
     function leerGrupos(primera) {
@@ -259,7 +260,7 @@ Window {
 
     // ---------- Menús ----------
     function menuListas(x, y) {
-        menu.abrir("Mis listas", listas.filter((l) => l.activa).map((l) => ({ texto: l.nombre, sub: l.actualizando ? "Actualizando…" : l.cuentas ? Number(l.cuentas.channels).toLocaleString(Qt.locale("es_MX"), "f", 0) + " canales" : "", puesta: l.id === abierta, icono: "list", hace: () => r.abrirLista_(l.id) }))
+        menu.abrir("Mis listas", listas.filter((l) => l.activa).map((l) => ({ texto: l.nombre, sub: l.actualizando ? "Actualizando…" : l.cuentas && l.tipo === "jellyfin" ? "Películas y series" : l.cuentas ? Number(l.cuentas.channels).toLocaleString(Qt.locale("es_MX"), "f", 0) + " canales" : "", puesta: l.id === abierta, icono: "list", hace: () => r.abrirLista_(l.id) }))
             .concat([laLista && { texto: "Actualizar esta lista", icono: "restart", hace: () => cerebro.pedir("actualizar", [abierta]) }, { texto: "Administrar listas", icono: "settings", hace: () => r.capa = "listas" }]), x, y);
     }
     function menuOrden(x, y) {
@@ -702,10 +703,10 @@ Window {
         Column {
             visible: gruposM.cuantos <= 2 && lista.zona === "grupos" && r.listo
             anchors.centerIn: parent; spacing: 16
-            Letra { width: 340; wrapMode: Text.Wrap; horizontalAlignment: Text.AlignHCenter; color: "#A4AAB4"; text: !r.laLista ? "Agrega tu lista, o importa el respaldo de tu otra T-Max." : r.progreso[r.abierta] || r.laLista.error || "Esta lista todavía no tiene canales." }
+            Letra { width: 340; wrapMode: Text.Wrap; horizontalAlignment: Text.AlignHCenter; color: "#A4AAB4"; text: !r.laLista ? "Agrega tu lista, o importa el respaldo de tu otra T-Max." : r.laLista.tipo === "jellyfin" ? "Esta lista es de tu Jellyfin: solo trae películas y series. Para ver canales, abre otra lista." : r.progreso[r.abierta] || r.laLista.error || "Esta lista todavía no tiene canales." }
             Boton { anchors.horizontalCenter: parent.horizontalCenter; visible: !r.laLista; texto: "Agregar lista"; icono: "plus"; marcado: true; onTocado: r.agregarLista() }
             Boton { anchors.horizontalCenter: parent.horizontalCenter; visible: !r.laLista; texto: "Importar respaldo"; icono: "descarga"; onTocado: r.pedirArchivo("importar") }
-            Boton { anchors.horizontalCenter: parent.horizontalCenter; visible: !!r.laLista && !r.progreso[r.abierta]; texto: "Actualizar"; icono: "restart"; onTocado: cerebro.pedir("actualizar", [r.abierta]) }
+            Boton { anchors.horizontalCenter: parent.horizontalCenter; visible: !!r.laLista && r.laLista.tipo !== "jellyfin" && !r.progreso[r.abierta]; texto: "Actualizar"; icono: "restart"; onTocado: cerebro.pedir("actualizar", [r.abierta]) }
         }
     }
     Letra { visible: r.enVivo; x: marco.x; y: 30; width: marco.width; font.pixelSize: 26; font.weight: Font.Bold; text: r.canal ? r.canal.numero + " · " + r.canal.nombre : "TV en vivo" }
@@ -844,7 +845,7 @@ Window {
     PantallaAjustes {
         id: pantallaAjustes
         anchors.fill: parent; visible: r.capa === "ajustes"
-        aj: r.ajustes; lista: r.abierta
+        aj: r.ajustes; lista: r.abierta; cuantasListas: r.listas.length
         onSalir: { r.capa = ""; r.zona = "lista"; }
         onAjustes: (a) => r.ajustes = a
         onCambio: r.releer()

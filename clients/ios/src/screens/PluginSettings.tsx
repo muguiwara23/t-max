@@ -74,7 +74,6 @@ export default function PluginSettings() {
 
   return (
     <>
-      <T kind="title" weight="bold">Plugins</T>
       <T color={colors.textSecondary}>
         {IS_PRO
           ? 'Estos plugins vienen integrados en esta app.'

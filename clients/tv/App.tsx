@@ -38,6 +38,7 @@ import { refreshSource, setEpgWindow } from '@shared/data/sync';
 import TvSettings from './src/TvSettings';
 
 import { TV_VERSION } from './src/version';
+import { setJellyfinDevice } from '@shared/data/jellyfin';
 import { checkTvUpdate, installTvUpdate, type TvUpdate } from './src/tvUpdate';
 import { setCapture } from './src/remote';
 import { onSleep, setSleep, sleepUntil } from './src/sleep';
@@ -52,6 +53,8 @@ import { Pressable } from 'react-native';
 import { FocusTrap } from './src/ui';
 
 export { TV_VERSION };
+
+setJellyfinDevice('T-Max (TV)', TV_VERSION);
 
 type Fatal = { message: string; stack?: string };
 
