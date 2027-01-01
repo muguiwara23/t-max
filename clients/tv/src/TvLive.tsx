@@ -571,24 +571,27 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     setLayer('list');
   };
 
+  // Se compara con lo último que se pidió, no con lo último que se dibujó: al regresar justo cuando se abría otro, manda este.
+  const openGroup = (g: GroupItem) => setGroup((cur) => (cur?.id === g.id ? cur : g));
+
   /** Entrar a un grupo: si ya está abierto, al primer canal ya; si no, se abre y se entra al llegar sus canales. */
   const enterGroup = (g: GroupItem) => {
     cancelPreview();
     if (groupRef.current?.id === g.id && shownGroupRef.current === g.id) {
+      openGroup(g); // por si el de en medio ya se había pedido y todavía no se dibujaba
       if (channelsRef.current.length > 0) aimRow('', g.id); // vacío: la selección se queda en el grupo
       return;
     }
     pendingEnter.current = g.id;
-    setGroup(g);
+    openGroup(g);
   };
 
   const pickGuideGroup = (g: GroupItem) => {
     cancelPreview(); // también al regresar al grupo abierto: el de en medio ya no se abre
     if (pendingEnter.current !== g.id) pendingEnter.current = null;
-    if (g.id === groupRef.current?.id) return;
     groupTimer.current = setTimeout(() => {
       groupTimer.current = null;
-      if (groupFocus.current?.id === g.id) setGroup(g);
+      if (groupFocus.current?.id === g.id) openGroup(g);
     }, 80);
   };
 
