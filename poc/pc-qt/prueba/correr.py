@@ -1,6 +1,8 @@
 # Prueba automática: sirve un canal inventado en esta misma máquina, abre la app y deja que se recorra sola
 # (qml/PruebaAuto.qml). Uso: python correr.py <programa> <carpeta con c.m3u8>
 import functools, gzip, http.server, json, os, pathlib, struct, subprocess, sys, threading, time, urllib.parse, zlib
+sys.dont_write_bytecode = True
+import jellyfin
 
 app, videos = pathlib.Path(sys.argv[1]).resolve(), pathlib.Path(sys.argv[2]).resolve()
 
@@ -95,8 +97,11 @@ class Callado(http.server.SimpleHTTPRequestHandler):
     def do_POST(self):
         self.do_GET()
 
+    do_DELETE = do_POST
+
     def do_GET(self):
         u = urllib.parse.urlsplit(self.path)
+        if u.path.startswith('/jf/'): return jellyfin.atender(self, videos, cartel)
         b = None
         if self.path.startswith('/otro/'):
             r = otro(self.path[6:], self.command, self.rfile.read(int(self.headers.get('Content-Length') or 0)).decode())
@@ -198,5 +203,7 @@ pasos = datos / 'T-Max' / 'T-Max Qt (prueba automatica)' / 'pasos.txt'
 if code != 0 and pasos.exists():
     print('--- últimos pasos ---', *pasos.read_text(encoding='utf-8', errors='replace').splitlines()[-25:], sep='\n')
 print('Trakt recibió:', [(r, x.get('progress'), (x.get('movie') or {}).get('ids')) for r, x in trakt])
+print('Jellyfin recibió:', jellyfin.avisos)
+if jellyfin.quejas: print('Jellyfin rechazó:', jellyfin.quejas[:5])
 if falta: print('el portal rechazó:', falta[:5])
 sys.exit(0 if code == 0 and r.exists() and r.read_text(encoding='utf-8').startswith('OK') else 1)

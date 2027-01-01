@@ -1,7 +1,7 @@
 // Quita credenciales de URLs, cabeceras y textos antes de registrarlos o mostrarlos.
 
 const PATH_CREDS = /\/(live|movie|series|timeshift)\/[^/\s?#]+\/[^/\s?#]+\//gi;
-const QUERY_CREDS = /([?&](?:username|password|user|pass|token|play_token|mac|sn|device_id|device_id2|signature|api_key)=)[^&\s#]+/gi;
+const QUERY_CREDS = /([?&](?:username|password|user|pass|token|play_token|mac|sn|device_id|device_id2|signature|api_?key)=)[^&\s#]+/gi;
 const USERINFO = /(\/\/)[^/\s:@]+:[^/\s@]+@/g;
 const MAC = /\b([0-9A-Fa-f]{2})[:-]([0-9A-Fa-f]{2})[:-]([0-9A-Fa-f]{2})[:-][0-9A-Fa-f]{2}[:-][0-9A-Fa-f]{2}[:-][0-9A-Fa-f]{2}\b/g;
 const MAC_ENCODED = /\b([0-9A-Fa-f]{2})%3A([0-9A-Fa-f]{2})%3A([0-9A-Fa-f]{2})(?:%3A[0-9A-Fa-f]{2}){3}\b/gi;

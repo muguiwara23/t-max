@@ -3,7 +3,7 @@
 Reproductor IPTV multiplataforma, local-first, para uso personal y familiar.
 
 - **Sin cuenta, sin backend, sin nube, sin telemetría.** La app solo habla con las fuentes que el usuario configura.
-- **Fuentes:** Xtream Codes, M3U/M3U8 y portales Stalker/Ministra, más guías XMLTV.
+- **Fuentes:** Xtream Codes, M3U/M3U8 y portales Stalker/Ministra, más guías XMLTV. Y tu propio servidor Jellyfin (películas y series; ver `docs/jellyfin.md`).
 - **No incluye contenido.** No trae canales, listas ni credenciales.
 
 ## Plataformas

@@ -1,4 +1,4 @@
-// Estilo de los subtítulos de T-Max TV (Ajustes → Películas y series → Subtítulos).
+// Estilo de los subtítulos de T-Max TV (Ajustes → Subtítulos).
 // Se guarda por perfil (ajuste "tvSubStyle") y se manda a la capa nativa que dibuja los subtítulos
 // (modules/tmax-tv/…/TmaxSubs.kt). Todas las medidas son fracciones de la altura del video.
 import { getSetting, setSetting } from '@shared/data/db';

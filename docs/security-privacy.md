@@ -8,7 +8,7 @@
 
 ## Secretos
 
-Se consideran secretos: contraseñas Xtream, MACs y tokens de Stalker, URLs con credenciales embebidas y cabeceras de autenticación.
+Se consideran secretos: contraseñas Xtream, MACs y tokens de Stalker, permisos (tokens) de Jellyfin, URLs con credenciales embebidas y cabeceras de autenticación.
 
 | Plataforma | Almacenamiento seguro |
 |---|---|

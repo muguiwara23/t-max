@@ -36,12 +36,12 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: 'apk-${{ matrix.v }}', path: clients/tv/android/app/build/outputs/apk/release/app-release.apk, retention-days: 3 }
   tv:
-    name: Recorrer la TV (${{ matrix.v }})
+    name: Recorrer la TV (${{ matrix.n || matrix.v }})
     needs: apk
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    strategy: { fail-fast: false, matrix: { include: [ { v: nueva, m: '' }, { v: anterior, m: medir } ] } }
+    strategy: { fail-fast: false, matrix: { include: [ { v: nueva, m: '' }, { v: anterior, m: medir }, { v: nueva, m: ajustes, n: ajustes } ] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -63,4 +63,4 @@ jobs:
           script: python3 -u prueba-tv/correr.py apk/app-release.apk video salida ${{ matrix.m }}
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: 'salida-${{ matrix.v }}', path: salida, retention-days: 5 }
+        with: { name: 'salida-${{ matrix.n || matrix.v }}', path: salida, retention-days: 5 }

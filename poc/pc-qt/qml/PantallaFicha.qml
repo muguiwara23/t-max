@@ -20,12 +20,15 @@ Rectangle {
     /** Qué toca ver: la regla es la misma de iPad y TV. Un episodio que apenas se abrió no cuenta: si no, se saltaría al que sigue. */
     readonly property var toca: tipo === "s" && episodios.length ? V.Vod.continueEpisode(episodios, (a) => a.fecha && (a.visto || V.Vod.resumeFrom(a.pos, a.dur) !== null) ? { position: a.pos || 0, duration: a.dur || 0, completed: !!a.visto, updated: a.fecha } : undefined) : null
     readonly property var desde: V.Vod.resumeFrom(visto.pos, visto.dur)
+    readonly property int versionPuesta: Math.max(0, (f.versiones || []).findIndex((v) => v.id === f.version))
     readonly property bool enLista: !!f.favorita
     readonly property var botones: {
         const r = [];
         if (tipo === "m") {
             r.push({ icono: "play", texto: desde ? "Continuar en " + V.Vod.clock(desde) : "Ver", hace: "ver" });
             if (desde) r.push({ icono: "restart", texto: "Desde el inicio", hace: "inicio" });
+            const v = f.versiones || [];
+            if (v.length > 1) r.push({ icono: "settings", texto: "Versión: " + v[versionPuesta].label, hace: "version" });
             r.push({ icono: "check", texto: visto.visto ? "Ya la vi" : "Marcar como vista", hace: "visto", puesto: !!visto.visto });
         } else if (toca) r.push({ icono: "play", texto: (toca.resume ? "Continuar " : "Ver ") + V.Vod.episodeLabel(toca.episode), hace: "ver" });
         if (!f.plugin) r.push({ icono: "star", texto: enLista ? "En mi lista" : "Mi lista", hace: "lista", puesto: enLista });
@@ -58,6 +61,7 @@ Rectangle {
     function marcar(e) { cerebro.pedir("marcarVisto", [e.key, "episode", !e.visto, { title: t.titulo, parentKey: t.id, subtitle: dato(e).sub, poster: dato(e).poster, temporada: e.season, episodio: e.episode }], () => { p.leer(false); p.cambio(); }); }
     function tocar(h) {
         if (h === "lista") return cerebro.pedir("miLista", [clave, !enLista], () => { p.leer(false); p.cambio(); });
+        if (h === "version") return cerebro.pedir("elegirVersion", [clave, f.versiones[(versionPuesta + 1) % f.versiones.length].id], () => p.leer(false));
         if (h === "visto") return cerebro.pedir("marcarVisto", [clave, "movie", !visto.visto, { title: t.titulo, poster: f.poster || "" }], () => { p.leer(false); p.cambio(); });
         if (tipo === "s") return verEpisodio(toca.episode);
         if (f.direccion) reproducir({ clave: clave, tipo: "m", titulo: t.titulo, sub: "", poster: f.poster || t.poster || "", direccion: f.direccion, dur: f.duracion || f.dur || 0, desde: h === "inicio" ? 0 : desde || 0 }, [], 0);

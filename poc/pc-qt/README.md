@@ -28,6 +28,8 @@ clic pausa. La pantalla se acomoda sola a lo último que se usó: mouse, o tecla
 | M / Menú | Menú. En **Ajustes → Control remoto**: ver qué manda cada botón del control y asignarlo |
 | F, A, S, Espacio, + − | Pantalla completa, audio, subtítulos, pausa, volumen |
 
+**Ajustes** es un mosaico de 15 cuadros: clic, flechas y OK, o el control; Esc o Atrás regresa al mismo cuadro y después sale.
+
 ## Cómo está hecha
 - **Usa la misma parte de datos de iPad y TV, sin cambiarla**: `clients/ios/src/data` (listas, grupos, canales, películas,
   portales, respaldos, perfiles, control parental, avisos) y, de la TV, sus opciones por lista y su respaldo. `js/cerebro.ts`
@@ -62,7 +64,7 @@ clic pausa. La pantalla se acomoda sola a lo último que se usó: mouse, o tecla
 - Stalker: muchos portales dejan ver un solo canal a la vez por MAC, así que
   «4 canales» puede no servir ahí.
 - Las películas de una lista M3U no traen sinopsis ni reparto: se ve lo que trae la lista.
-- El avance no se comparte solo con iPad ni TV: se lleva y se trae con el respaldo.
+- El avance no se comparte solo con iPad ni TV: se lleva y se trae con el respaldo. Solo las listas de Jellyfin lo comparten, si se enciende (`docs/jellyfin.md`).
 - Los avisos de programas salen solo con T-Max abierta.
 - Guía: no lee guías `.xz`; si la lista M3U trae varias, usa la primera.
 - La lista y su contraseña (o MAC) se guardan sin cifrar en esta computadora, igual que en T-Max PC.

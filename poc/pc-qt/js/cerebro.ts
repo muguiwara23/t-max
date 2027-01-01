@@ -31,6 +31,7 @@ import { needsAutoRefresh, type SourceSettings, type SubStyle } from '../../../c
 import { episodeKey, orderEpisodes, type VodKind } from '../../../clients/ios/src/data/vod-mapping.ts';
 import type { GroupSortMode, ProgrammeRow } from '../../../clients/ios/src/data/mapping.ts';
 import { deriveStalkerDeviceIds, redact } from '../../../packages/core/src/index.ts';
+import * as JF from '../../../clients/ios/src/data/jellyfin.ts';
 import * as PL from '../../../clients/ios/src/data/plugins.ts';
 import * as M from '../../../clients/ios/src/data/meta.ts';
 import * as T from '../../../clients/ios/src/data/trakt.ts';
@@ -57,6 +58,7 @@ setEpgReader((url, headers, _pedazo, progreso) => new Promise((ok, mal) => {
   });
 }));
 setCatchupOff(LP.catchupOff);
+JF.setJellyfinDevice('T-Max (computadora)', 'PC');
 
 // ---------- Listas ----------
 let actualizando = '';
@@ -74,7 +76,7 @@ async function listas() {
   const out = [];
   for (const s of l) {
     out.push({ id: s.id, tipo: s.type, nombre: s.name, activa: s.enabled, cuando: s.lastRefresh, resultado: s.lastResult, error: s.lastError, cuentas: s.stats, conexiones: s.account?.maxConnections ?? null,
-      actualizando: actualizando === s.id || pendientes.includes(s.id), ajustes: S.sourceSettings(s), opciones: await LP.getListPrefs(s.id) });
+      actualizando: actualizando === s.id || pendientes.includes(s.id), ajustes: S.sourceSettings(s), comparte: JF.jellyfinShares(s), opciones: await LP.getListPrefs(s.id) });
   }
   const activas = out.filter((x) => x.activa);
   return { listas: out, abierta: (activas.find((x) => x.id === abierta) ?? activas[0])?.id ?? '' };
@@ -106,9 +108,10 @@ function actualizar(id: string): void {
   void sigue();
 }
 
-interface DatosLista { id?: string; tipo: S.SourceType; nombre: string; servidor?: string; usuario?: string; clave?: string; m3u?: string; guia?: string; zona?: string; mac?: string; serie?: string; aparato1?: string; aparato2?: string; firma1?: string; firma2?: string; portalUsuario?: string; portalClave?: string }
+interface DatosLista { id?: string; tipo: S.SourceType; nombre: string; servidor?: string; usuario?: string; clave?: string; m3u?: string; guia?: string; zona?: string; mac?: string; serie?: string; aparato1?: string; aparato2?: string; firma1?: string; firma2?: string; portalUsuario?: string; portalClave?: string; compartir?: boolean }
 
 async function guardarLista(d: DatosLista): Promise<string> {
+  if (d.tipo === 'jellyfin') return JF.saveJellyfin({ id: d.id, name: d.nombre, server: d.servidor ?? '', username: d.usuario ?? '', password: d.clave ?? '', share: d.compartir });
   const viejo = d.id ? await lista(d.id) : null;
   const secrets: S.SourceSecrets = d.tipo === 'xtream' ? { password: d.clave } : d.tipo === 'm3u' ? { m3uUrl: d.m3u, epgUrlSecret: d.guia || undefined }
     : { mac: d.mac, serialNumber: d.serie || undefined, deviceId1: d.aparato1 || undefined, deviceId2: d.aparato2 || undefined, signature: d.firma1 || undefined, signature2: d.firma2 || undefined, portalLogin: d.portalUsuario || undefined, portalPassword: d.portalClave || undefined };
@@ -272,13 +275,14 @@ const jugar = (x: V.VodPlayItem) => `tmax:v:${encodeURIComponent(JSON.stringify(
 async function ficha(key: string) {
   if (X.esPlugin(key)) return X.ficha(key, jugar);
   const x = await titulo(key), info = SV.stalkerInfo(x), stk = (await esStalker(x.source_id)) ;
+  const de = !stk && x.kind === 'movie' ? await V.movieDetail(x).catch(() => null) : null; // antes que el avance: Jellyfin trae el suyo con la ficha
   const u = (await V.userVodFor([key])).get(key);
   const base = { key, titulo: x.title, poster: x.poster ?? '', anio: x.year, calificacion: x.rating, favorita: !!u?.favorite, pos: u?.position ?? 0, dur: u?.duration ?? 0, visto: !!u?.completed, serie: x.kind === 'series' };
   if (x.kind === 'movie') {
-    const de = stk ? null : await V.movieDetail(x).catch(() => null);
     const s = stk ? SV.stalkerMovieStream(x) : { streamId: x.source_item_id, ext: de?.containerExtension ?? x.ext };
     const durationSec = de?.durationSec ?? (info?.durationMin ? info.durationMin * 60 : null);
     return { ...base, poster: x.poster || de?.poster || '', fondo: de?.backdrop ?? '', sinopsis: de?.synopsis ?? info?.description ?? '', duracion: durationSec, generos: de?.genres ?? [], reparto: de?.cast ?? (info?.actors ?? '').split(/,\s*/).filter((a) => a), director: de?.director ?? info?.director ?? '', anio: de?.year ?? x.year, calificacion: de?.rating ?? x.rating,
+      versiones: de?.versions ?? [], version: de?.versions ? await JF.getVersion(x.source_item_id) : '',
       direccion: jugar({ key, kind: 'movie', sourceId: x.source_id, ...s, title: x.title, poster: x.poster, durationSec, tmdb: x.tmdb ?? de?.tmdbId ?? null }) };
   }
   const d = stk ? await SV.stalkerSeriesDetail(x) : await V.seriesDetail(x);
@@ -317,7 +321,7 @@ const api: Record<string, (...a: never[]) => unknown> = {
   /** Con contraseñas: solo para llenar el formulario al editar. */
   async datosLista(id: string): Promise<DatosLista> {
     const s = await lista(id), k = await S.getSecrets(id);
-    return { id, tipo: s.type, nombre: s.name, servidor: s.config.server ?? '', usuario: s.config.username ?? '', clave: k.password ?? '', m3u: k.m3uUrl ?? '', guia: s.config.epgUrl ?? k.epgUrlSecret ?? '', zona: s.config.timezone ?? '', mac: k.mac ?? '', serie: k.serialNumber ?? '', aparato1: k.deviceId1 ?? '', aparato2: k.deviceId2 ?? '', firma1: k.signature ?? '', firma2: k.signature2 ?? '', portalUsuario: k.portalLogin ?? '', portalClave: k.portalPassword ?? '' };
+    return { id, tipo: s.type, nombre: s.name, servidor: s.config.server ?? '', usuario: s.config.username ?? '', clave: k.password ?? '', m3u: k.m3uUrl ?? '', guia: s.config.epgUrl ?? k.epgUrlSecret ?? '', zona: s.config.timezone ?? '', mac: k.mac ?? '', serie: k.serialNumber ?? '', aparato1: k.deviceId1 ?? '', aparato2: k.deviceId2 ?? '', firma1: k.signature ?? '', firma2: k.signature2 ?? '', portalUsuario: k.portalLogin ?? '', portalClave: k.portalPassword ?? '', compartir: JF.jellyfinShares(s) };
   },
   async guardarLista(d: DatosLista) {
     const id = await guardarLista(d);
@@ -335,6 +339,9 @@ const api: Record<string, (...a: never[]) => unknown> = {
   async activarLista(id: string, si: boolean) { await S.setSourceEnabled(id, si); invalidatePlaybackCache(); return listas(); },
   async ordenarListas(ids: string[]) { const db = await getDb(); for (let i = 0; i < ids.length; i++) await db.runAsync('UPDATE sources SET sort = ? WHERE id = ?', [i, ids[i]!]); return listas(); },
   async ajustarLista(id: string, a: SourceSettings | null, o: Partial<LP.ListPrefs> | null) { if (a) await S.saveSourceSettings(id, { ...S.sourceSettings(await lista(id)), ...a }); if (o) await LP.setListPrefs(id, o); invalidatePlaybackCache(); return listas(); },
+  /** Jellyfin: avance y favoritos de ida y vuelta con el servidor. */
+  async compartirLista(id: string, si: boolean) { await JF.setJellyfinShare(id, si); if (si) void JF.pullJellyfin(await lista(id)); return listas(); },
+  async elegirVersion(key: string, version: string) { await JF.setVersion((await titulo(key)).source_item_id, version); },
   aparatos: (mac: string) => deriveStalkerDeviceIds(mac),
 
   grupos, canales,

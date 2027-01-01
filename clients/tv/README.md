@@ -24,6 +24,14 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
   - Los datos viajan en un solo texto por lista (`src/nativeListData.ts`), solo con lo que se ve.
   - Los logos usan el cargador que ya trae React Native (Fresco), guardados del tamaño en que se dibujan.
   - Pasar por un grupo lo abre a los 80 ms (antes 400) y se cancela al regresar.
+## Estado (1.15.0)
+
+- **Ajustes en mosaico** (`src/TvSettings.tsx`, piezas en `src/TvOptions.tsx`): 15 cuadros con ícono, nombre y cómo está
+  puesto hoy. Cada uno abre su pantalla; Atrás regresa al mismo cuadro. Las opciones son las mismas de antes.
+- Las de elegir un valor son filas «‹ valor ›»: ← → cambia, OK pasa al siguiente y a la derecha se explica para qué sirve.
+- Cambió de lugar: los subtítulos (idioma y estilo) tienen su cuadro; «Listas y app» se repartió en Listas, Canales y
+  grupos, Guía, Apariencia, Desde el celular, Al encender y Espacio. Lo oculto está en Canales y grupos.
+- Sin probar todavía en dispositivo.
 
 ## Estado (1.13.0)
 

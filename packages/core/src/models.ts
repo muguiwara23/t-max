@@ -92,6 +92,8 @@ export interface VodMovieDetail extends VodMovie {
   cast: string[];
   director: string | null;
   backdrop: string | null;
+  /** Jellyfin: las versiones del mismo título (4K, 1080p, montaje del director…), si hay más de una. */
+  versions?: { id: string; label: string }[];
 }
 
 export interface SeriesSummary {

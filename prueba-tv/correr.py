@@ -2,7 +2,7 @@
 `medir` = solo la parte que sirve para comparar con la versión anterior."""
 import functools, http.server, os, pathlib, re, struct, subprocess, sys, threading, time, urllib.parse, urllib.request, zlib
 import xml.etree.ElementTree as ET
-apk, video, out = sys.argv[1], pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3]); medir = 'medir' in sys.argv[4:]
+apk, video, out = sys.argv[1], pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3]); medir = 'medir' in sys.argv[4:]; ajustes = 'ajustes' in sys.argv[4:]
 out.mkdir(parents=True, exist_ok=True)
 PKG, N = 'com.muguiwara23.tmax.tv', 1500
 UP, DOWN, LEFT, RIGHT, OK, BACK, MENU = 19, 20, 21, 22, 23, 4, 82
@@ -97,6 +97,30 @@ r, t, e = espera('pin', lambda t, e: re.search(r'PIN\s*(\d{4})', ' '.join(t)), 9
 if not r: print('no abrió', t, sh('logcat -d -t 200 *:E')); sys.exit(1)
 base = 'http://10.0.2.2:%d' % srv.server_address[1]
 urllib.request.urlopen('http://127.0.0.1:8888/add', urllib.parse.urlencode({'type': 'm3u', 'name': 'Casa', 'url': base + '/lista.m3u', 'epg': base + '/guia.xml', 'pin': r[1]}).encode()).read()
+if ajustes:
+    espera('la lista', lambda t, e: e and any('Este grupo no tiene canales' in x for x in t), 120); time.sleep(8)
+    for _ in range(12):
+        if elegida() == 'Ajustes': break
+        key(DOWN)
+    key(OK); paso('se abre en el primer cuadro', lambda t, e: e == 'Listas' and 'Acerca de' in t and 'Al encender' in t); foto('a-cuadros')
+    key(RIGHT, RIGHT, RIGHT); paso('→ tres cuadros', lambda t, e: e == 'Reproducción'); key(DOWN, DOWN); paso('↓ dos filas', lambda t, e: e == 'Diagnóstico'); key(UP, UP)
+    key(OK); paso('Reproducción: primera fila elegida', lambda t, e: e == 'Motor de video: Automático' and 'Buffer' in t); foto('a-reproduccion')
+    key(RIGHT); paso('→ cambia el valor', lambda t, e: e == 'Motor de video: ExoPlayer'); key(LEFT); paso('← lo regresa', lambda t, e: e == 'Motor de video: Automático')
+    key(DOWN); paso('↓ otra fila y su explicación', lambda t, e: (e or '').startswith('Buffer:') and any(x.startswith('Más buffer') for x in t))
+    antes = elegida(); key(OK); paso('OK pasa al siguiente', lambda t, e: (e or '').startswith('Buffer:') and e != antes); foto('a-buffer')
+    key(BACK); paso('Atrás: el mismo cuadro', lambda t, e: e == 'Reproducción' and 'Acerca de' in t)
+    orden = ['Listas', 'Canales y grupos', 'Guía', 'Reproducción', 'Subtítulos', 'Películas y series', 'Perfiles', 'Control parental', 'Plugins', 'Apariencia', 'Desde el celular', 'Al encender', 'Espacio', 'Diagnóstico', 'Acerca de']
+    for i, c in enumerate(orden):
+        for _ in range(8):
+            en = elegida(); j = orden.index(en) if en in orden else 0
+            if j == i: break
+            key(DOWN if i // 5 > j // 5 else UP if i // 5 < j // 5 else RIGHT if i % 5 > j % 5 else LEFT)
+        key(OK); paso(f'{c}: abre con algo elegido', lambda t, e: e and e not in orden and c in t and not ('Listas' in t and 'Espacio' in t)); foto(f'a-{i:02}-{re.sub("[^a-z]", "", c.lower())}')
+        key(DOWN); time.sleep(.3); key(BACK); paso(f'{c}: regresa a su cuadro', lambda t, e: e == c)
+    key(BACK); paso('Atrás otra vez: sale de Ajustes', lambda t, e: any('Elige un canal' in x for x in t)); foto('a-fuera')
+    c = sh('logcat -d'); (out / 'registro.txt').write_text(c)
+    if 'FATAL EXCEPTION' in c or 'Fatal signal' in c: fallas.append('se cerró'); anota(c[c.find('FATAL EXCEPTION') - 200:][:4000])
+    anota(f'{n - len(fallas)} de {n} bien'); sys.exit(1 if fallas else 0)
 # La lista recién agregada aparece cerrada y la app se para en los íconos: se abre y se entra a Cine con el control.
 r, t, e = espera('la lista', lambda t, e: e and any('Este grupo no tiene canales' in x for x in t), 120); time.sleep(12); foto('01-inicio')
 key(RIGHT); time.sleep(1); key(DOWN, DOWN); time.sleep(1); foto('01-casa'); key(OK); time.sleep(3); key(DOWN); time.sleep(3); foto('01-cine'); key(RIGHT); time.sleep(3); foto('01-guia')

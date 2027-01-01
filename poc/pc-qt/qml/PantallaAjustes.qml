@@ -23,14 +23,41 @@ Rectangle {
     property string trakt // código que hay que escribir en su página
     property bool ocupado: false
     readonly property var colores: [["Lima", "#D7F36A"], ["Azul", "#6CB8FF"], ["Naranja", "#FFA24C"], ["Rosa", "#FF7DB8"], ["Morado", "#B79BFF"], ["Turquesa", "#4FDCCB"]]
-    function irA(id) { seccion = secciones.findIndex((s) => s.id === id); }
+    property int cuantasListas: 0
+    property bool directo: false
+    readonly property int porFila: 5
+    function irA(id) { seccion = secciones.findIndex((s) => s.id === id); if (visible) dentro = true; else directo = true; op.alInicio(); } // se puede llamar antes de mostrar la pantalla
+    function abrir(i) { seccion = i; if (cual === "listas" || cual === "control") return ir(cual); dentro = true; op.alInicio(); }
     function leerPlugins() { cerebro.pedir("plugins", [], (r) => p.plugins = r, (e) => p.aviso(e)); cerebro.pedir("ajustes", [], (r) => p.ajustes(r)); }
     color: "#0A0B0D"
-    readonly property var secciones: [{ id: "canales", t: "Canales", i: "live" }, { id: "video", t: "Video y sonido", i: "pistas" }, { id: "subs", t: "Subtítulos", i: "subtitles" }, { id: "vod", t: "Películas y series", i: "movies" }, { id: "plugins", t: "Plugins", i: "plugins" }, { id: "color", t: "Color", i: "color" }, { id: "ocultos", t: "Ocultos", i: "noojo" }, { id: "programas", t: "Mis programas", i: "campana" },
-        { id: "perfiles", t: "Perfiles", i: "persona" }, { id: "padres", t: "Control parental", i: "candado" }, { id: "respaldo", t: "Respaldo", i: "descarga" }, { id: "diag", t: "Diagnóstico", i: "info" }]
+    // Cada cuadro abre su propia pantalla. «n» es como está puesto hoy.
+    readonly property var secciones: {
+        const a = aj, v = a.vista, hoy = (n, uno, varios) => n + " " + (n === 1 ? uno : varios), oc = ocultos.grupos.length + ocultos.canales.length;
+        const color = colores.find((c) => c[1].toLowerCase() === String(tema.acento).toLowerCase());
+        const letra = { xsmall: "Muy chico", small: "Chico", medium: "Normal", large: "Grande", xlarge: "Muy grande" };
+        const idi = { auto: "el del canal", es: "español", en: "inglés" };
+        return [{ id: "listas", t: "Mis listas", i: "list", n: cuantasListas ? hoy(cuantasListas, "lista", "listas") : "Agrega tu lista" },
+            { id: "canales", t: "Canales", i: "live", n: v ? (v.numbering === "group" ? "Número por grupo" : "Número de la lista") : "Número y orden" },
+            { id: "ocultos", t: "Ocultos", i: "noojo", n: oc ? hoy(ocultos.grupos.length, "grupo", "grupos") + " · " + hoy(ocultos.canales.length, "canal", "canales") : "Nada oculto" },
+            { id: "video", t: "Video y sonido", i: "pistas", n: a.idiomas ? "Audio: " + (idi[a.idiomas.audio] || "") : "Audio y formato" },
+            { id: "subs", t: "Subtítulos", i: "subtitles", n: a.subtitulos ? (letra[a.subtitulos.size] || "Tamaño") + " · color y fondo" : "Tamaño, color y fondo" },
+            { id: "vod", t: "Películas y series", i: "movies", n: "Inicio, Trakt y saltar intro" },
+            { id: "perfiles", t: "Perfiles", i: "persona", n: a.perfil ? "Viendo: " + a.perfil.name : "Quién está viendo" },
+            { id: "padres", t: "Control parental", i: "candado", n: a.hayPin ? "PIN puesto · " + hoy(a.bloqueos, "bloqueo", "bloqueos") : "Sin PIN" },
+            { id: "plugins", t: "Plugins", i: "plugins", n: a.plugins && a.plugins.length ? hoy(a.plugins.length, "encendido", "encendidos") : "Agregar contenido" },
+            { id: "color", t: "Color", i: "color", n: color ? color[0] : "El de T-Max" },
+            { id: "programas", t: "Mis programas", i: "campana", n: recordatorios.length ? hoy(recordatorios.length, "aviso guardado", "avisos guardados") : "Sin avisos" },
+            { id: "control", t: "Control remoto", i: "control", n: "Botones y teclas" },
+            { id: "respaldo", t: "Respaldo", i: "descarga", n: "Guardar y pasar a la TV" },
+            { id: "diag", t: "Diagnóstico", i: "pulso", n: "Registro de lo que pasó" },
+            { id: "acerca", t: "Acerca de", i: "info", n: "Versión " + Qt.application.version }];
+    }
     readonly property string cual: secciones[seccion].id
     readonly property var si: [{ v: true, t: "Sí" }, { v: false, t: "No" }]
-    onVisibleChanged: if (visible) { dentro = false; leer(); }
+    onVisibleChanged: if (visible) { dentro = directo; directo = false; leer(); leerCuadros(); }
+    onDentroChanged: if (!dentro && visible) leerCuadros()
+    function leerOcultos() { if (lista) cerebro.pedir("grupos", [lista, true], (g) => cerebro.pedir("ocultos", [], (c) => p.ocultos = { grupos: g.grupos.filter((x) => x.oculto), canales: c })); }
+    function leerCuadros() { cerebro.pedir("recordatorios", [], (r) => p.recordatorios = r); leerOcultos(); }
     onCualChanged: leer()
     function leer() {
         cerebro.pedir("ajustes", [], (r) => p.ajustes(r));
@@ -38,43 +65,57 @@ Rectangle {
         if (cual === "perfiles") cerebro.pedir("perfiles", [], (r) => p.perfiles = r);
         if (cual === "programas") cerebro.pedir("recordatorios", [], (r) => p.recordatorios = r);
         if (cual === "diag") cerebro.pedir("registro", [], (r) => p.registroTexto = r);
-        if (cual === "ocultos" && lista) cerebro.pedir("grupos", [lista, true], (g) => cerebro.pedir("ocultos", [], (c) => p.ocultos = { grupos: g.grupos.filter((x) => x.oculto), canales: c }));
+        if (cual === "ocultos") leerOcultos();
     }
     function manda(n, a, despues) { cerebro.pedir(n, a, () => { cerebro.pedir("ajustes", [], (r) => p.ajustes(r)); if (despues) despues(); }, (e) => p.aviso(e)); }
     function sub(que) { const s = Object.assign({}, aj.subtitulos, que); cerebro.pedir("subtitulos", [s], (r) => { p.pistas(r); cerebro.pedir("ajustes", [], (x) => p.ajustes(x)); }); }
     function idioma(que) { manda("idiomas", [Object.assign({}, aj.idiomas, que)]); }
     function accion(a) {
         if (dentro) return op.accion(a);
-        if (a === "arriba") seccion = Math.max(0, seccion - 1); else if (a === "abajo") seccion = Math.min(secciones.length - 1, seccion + 1);
-        else if (a === "ok" || a === "derecha") { dentro = true; op.alInicio(); } else if (a === "atras" || a === "izquierda") salir();
+        const n = secciones.length, c = seccion % porFila;
+        if (a === "arriba") { if (seccion >= porFila) seccion -= porFila; } else if (a === "abajo") { if (seccion + porFila < n) seccion += porFila; }
+        else if (a === "izquierda") { if (c > 0) seccion--; } else if (a === "derecha") { if (c < porFila - 1 && seccion < n - 1) seccion++; }
+        else if (a === "ok") abrir(seccion); else if (a === "atras") salir();
     }
     function pin(titulo, texto, alSi) { pregunta({ titulo: titulo, texto: texto, campo: true, oculto: true, numeros: true, si: "Listo" }, alSi); }
     function hora(ms) { return new Date(ms).toLocaleString(Qt.locale("es_MX"), "ddd d, h:mm ap"); }
     MouseArea { anchors.fill: parent; hoverEnabled: true; onWheel: {} }
-    Boton { x: 24; y: 24; icono: "back"; onTocado: p.salir() }
-    Letra { x: 96; y: 30; font.pixelSize: 30; font.weight: Font.Bold; text: "Ajustes" }
-    Column {
-        x: 24; y: 92; width: 270; spacing: 2
+    Boton { x: 48; y: 24; icono: "back"; onTocado: if (p.dentro) p.dentro = false; else p.salir() }
+    Row {
+        x: 120; y: 51 - height / 2; spacing: 14
+        Icono { visible: p.dentro; nombre: p.secciones[p.seccion].i; lado: 30; color: tema.acento; anchors.verticalCenter: parent.verticalCenter }
+        Letra { font.pixelSize: 30; font.weight: Font.Bold; text: p.dentro ? p.secciones[p.seccion].t : "Ajustes" }
+    }
+    Grid {
+        id: cuadros
+        readonly property int filas: Math.ceil(p.secciones.length / p.porFila)
+        readonly property real alto: Math.max(96, Math.min(250, (p.height - y - 60 - (filas - 1) * spacing) / filas))
+        visible: !p.dentro
+        x: 48; y: 104; width: Math.min(1900, p.width - 96); columns: p.porFila; spacing: 16
         Repeater {
-            model: p.secciones
+            model: p.secciones.length
             Rectangle {
-                required property var modelData
+                id: cu
                 required property int index
-                readonly property bool actual: index === p.seccion
-                width: 270; height: 42; radius: 12; color: rs.containsMouse ? "#2B3038" : actual ? "#252930" : "transparent"; border { width: actual && !p.dentro && !control.conMouse ? 2 : 0; color: tema.acento }
-                Icono { x: 16; anchors.verticalCenter: parent.verticalCenter; nombre: modelData.i; lado: 20; color: actual ? tema.acento : "#A4AAB4" }
-                Letra { x: 50; anchors.verticalCenter: parent.verticalCenter; font.weight: actual ? Font.DemiBold : Font.Normal; text: modelData.t }
-                MouseArea { id: rs; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { p.seccion = index; p.dentro = true; op.alInicio(); } }
+                readonly property var cuadro: p.secciones[index] || ({})
+                readonly property bool actual: index === p.seccion && !control.conMouse
+                width: (cuadros.width - (p.porFila - 1) * cuadros.spacing) / p.porFila; height: cuadros.alto; radius: 18
+                color: actual ? tema.acento : rs.containsMouse && control.conMouse ? "#252930" : "#14161A"
+                Icono { x: 20; y: 18; nombre: cu.cuadro.i || ""; lado: cuadros.alto < 130 ? 26 : 34; color: cu.actual ? "#0A0B0D" : tema.acento }
+                Column {
+                    x: 20; width: parent.width - 32; anchors { bottom: parent.bottom; bottomMargin: 16 } spacing: 2
+                    Letra { width: parent.width; font.pixelSize: cuadros.alto > 210 ? 22 : 19; font.weight: Font.Bold; text: cu.cuadro.t || ""; color: cu.actual ? "#0A0B0D" : "#F4F5F7" }
+                    Letra { width: parent.width; font.pixelSize: cuadros.alto > 210 ? 15 : 13; text: cu.cuadro.n || ""; color: cu.actual ? "#2E3412" : "#A4AAB4" }
+                }
+                MouseArea { id: rs; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: p.abrir(cu.index) }
             }
         }
-        Item { width: 1; height: 8 }
-        Boton { x: 4; texto: "Mis listas"; icono: "list"; onTocado: p.ir("listas") }
-        Item { width: 1; height: 4 }
-        Boton { x: 4; texto: "Control remoto"; icono: "control"; onTocado: p.ir("control") }
     }
+    Letra { visible: !p.dentro; x: 48; y: cuadros.y + cuadros.height + 18; font.pixelSize: 14; color: "#8A909A"; text: "Clic, flechas o control. Esc o Atrás para salir." }
     Opciones {
         id: op
-        x: 326; y: 96; width: Math.min(940, parent.width - 350); height: parent.height - y - 24 - (p.cual === "diag" ? 300 : 0)
+        visible: p.dentro
+        x: 48; y: 104; width: Math.min(1100, parent.width - 96); height: parent.height - y - 24 - (p.cual === "diag" ? 300 : 0)
         activa: p.dentro
         onSalir: p.dentro = false
         filas: {
@@ -126,7 +167,10 @@ Rectangle {
                 { texto: "Importar respaldo", sub: "De T-Max de iPad, iPhone, Android, TV o PC. Trae listas, favoritos, grupos y canales acomodados, ocultos, perfiles y avance.", boton: "Elegir archivo", al: () => p.ir("importar") },
                 { texto: "Exportar respaldo", sub: "Para iPad, iPhone, Android o esta PC. Lleva tus contraseñas tal cual: guárdalo bien.", boton: "Guardar", al: () => p.ir("exportar") },
                 { texto: "Exportar para T-Max TV", sub: "Se sube desde la página del celular en la tele.", boton: "Guardar", al: () => p.ir("exportar-tv") }];
-            case "diag": return [{ texto: "T-Max " + Qt.application.version, sub: "Se revisa sola una vez al día.", boton: "Buscar versión nueva", al: () => p.revisarVersion() }, { texto: "Registro", sub: "Lo que ha pasado con los canales y las listas. No lleva direcciones ni contraseñas.", opciones: [{ v: "g", t: "Guardar" }, { v: "a", t: "Actualizar" }, { v: "b", t: "Borrar" }], valor: "", al: (v) => { if (v === "g") p.ir("guardar-registro"); else if (v === "a") p.leer(); else cerebro.pedir("borrarRegistro", [], p.leer); } }];
+            case "diag": return [{ texto: "Registro", sub: "Lo que ha pasado con los canales y las listas. No lleva direcciones ni contraseñas.", opciones: [{ v: "g", t: "Guardar" }, { v: "a", t: "Actualizar" }, { v: "b", t: "Borrar" }], valor: "", al: (v) => { if (v === "g") p.ir("guardar-registro"); else if (v === "a") p.leer(); else cerebro.pedir("borrarRegistro", [], p.leer); } }];
+            case "acerca": return [{ texto: "T-Max " + Qt.application.version, sub: "Se revisa sola una vez al día.", boton: "Buscar versión nueva", al: () => p.revisarVersion() },
+                { texto: "Software libre (GPL-3.0)", sub: "github.com/muguiwara23/t-max  ·  Todo corre en esta computadora: sin cuentas, sin servidores de T-Max y sin telemetría." },
+                { texto: "T-Max es solo un reproductor", sub: "No incluye canales ni contenido. Usa únicamente listas que tengas derecho a ver." }];
             }
             return [];
         }
@@ -166,8 +210,8 @@ Rectangle {
         if (aj.hayPin) pin("PIN actual", "", nuevo); else nuevo("");
     }
     Rectangle {
-        visible: p.cual === "diag"
-        x: 326; y: parent.height - 320; width: op.width - 14; height: 296; radius: 14; color: "#14161A"
+        visible: p.dentro && p.cual === "diag"
+        x: 48; y: parent.height - 320; width: op.width - 14; height: 296; radius: 14; color: "#14161A"
         Flickable {
             id: fr
             anchors { fill: parent; margins: 16 } clip: true; contentHeight: rt.implicitHeight; boundsBehavior: Flickable.StopAtBounds
