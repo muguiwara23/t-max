@@ -95,14 +95,15 @@ def manten(cod, seg):
     def por_teclas(s): # sin soltar no se puede: muchas pulsaciones seguidas
         fin = time.time() + s
         while time.time() < fin: key(*[tecla] * 40)
+    formas = {c.__name__: c for c in (por_evento, por_consola, por_teclas)}
     if not COMO:
         for c in ([por_evento] if d else []) + [por_consola, por_teclas]:
             donde = lambda: (lambda t, e: (e, num(t)))(*ver())
             a = donde(); c(1); time.sleep(.5)
-            if donde() != a: COMO = c; break
-        anota('flecha apretada:', COMO and COMO.__name__, 'teclado', d, 'permiso', sh(f'id; ls -l {d}').strip()[:200])
+            if donde() != a: COMO = c.__name__; break
+        anota('flecha apretada:', COMO, 'teclado', d, 'permiso', sh(f'id; ls -l {d}').strip()[:200])
         return
-    COMO(seg)
+    formas[COMO](seg)
 def num(t):
     """Número de canal en la información de arriba (igual en la versión anterior y en la nueva)."""
     for x in t:
@@ -193,7 +194,13 @@ anota(f'MEDIDA {"anterior" if medir else "nueva"}: de {a} a {num(t2)} en 10 s ·
 anota('memoria', re.findall(r'TOTAL PSS:\s+(\d+)', sh(f'dumpsys meminfo {PKG}'))[:1], 'KB')
 if not medir:
     paso('al soltar no sigue avanzando', lambda t, e: num(t1) == num(t2) and num(t2) and num(t2) > 60 and e2 == f'{num(t2)} Canal {num(t2):04}', 1)
-    manten(103, 3); b = num(ver()[0]); time.sleep(.5); paso('y de regreso igual', lambda t, e: num(t) == b < num(t2) and e == f'{b} Canal {b:04}', 3)
+    manten(103, 3); time.sleep(1); b = num(ver()[0]); time.sleep(.5); paso('y de regreso igual', lambda t, e: num(t) == b < num(t2) and e == f'{b} Canal {b:04}', 3)
+    for _ in range(12): # la guía inventada llega hasta el canal 300: al detenerse ahí debe aparecer
+        b = num(ver()[0])
+        if b < 290: break
+        key(*[UP] * 20); time.sleep(1)
+    if b % 5 == 0: key(UP)
+    paso('al detenerse aparece la guía de esos canales', lambda t, e: num(t) < 290 and any(x.startswith('Programa ') and x.endswith(f'del {num(t)}') for x in t)); foto('21-guia-lejos')
 c = sh('logcat -d'); (out / 'registro.txt').write_text(c)
 if 'FATAL EXCEPTION' in c or 'Fatal signal' in c: fallas.append('se cerró'); anota(c[c.find('FATAL EXCEPTION') - 200:][:4000])
 anota(f'{n - len(fallas)} de {n} bien'); sys.exit(1 if fallas else 0)
