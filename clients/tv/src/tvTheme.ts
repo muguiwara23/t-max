@@ -12,7 +12,7 @@ const tv: Record<string, [number, number]> = {
   caption: [11, 14],
 };
 
-// "Letra grande" (Ajustes → Colores y letra): la marca el arranque antes de cargar esta pantalla.
+// "Letra grande" (Ajustes → Apariencia): la marca el arranque antes de cargar esta pantalla.
 const big = (globalThis as { __tmaxLargeText?: boolean }).__tmaxLargeText === true;
 const k = big ? 1.15 : 1;
 

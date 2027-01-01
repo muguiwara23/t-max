@@ -4,7 +4,9 @@ export type IconName =
   | 'live' | 'movies' | 'series' | 'bell' | 'dvr' | 'settings' | 'search' | 'guide' | 'star' | 'starFilled'
   | 'play' | 'pause' | 'prev' | 'next' | 'back' | 'chevron' | 'chevronDown' | 'subtitles' | 'audio' | 'list'
   | 'expand' | 'collapse' | 'close' | 'plus' | 'refresh' | 'trash' | 'edit' | 'replay' | 'forward' | 'check' | 'restart' | 'skipNext'
-  | 'speed' | 'multi' | 'aspect' | 'puzzle';
+  | 'speed' | 'multi' | 'aspect' | 'puzzle'
+  // Los cuadros de Ajustes
+  | 'playCircle' | 'person' | 'lock' | 'paint' | 'phone' | 'power' | 'box' | 'pulse' | 'info' | 'backup' | 'keyboard' | 'send';
 
 interface Props {
   name: IconName;
@@ -52,6 +54,18 @@ export default function Icon({ name, size = 22, color = '#F4F5F7' }: Props) {
     case 'speed': body = <><Path d="M4.5 17a8.5 8.5 0 1 1 15 0" {...s} /><Path d="m12 13 4-4" {...s} /><Circle cx={12} cy={13} r={1.3} {...f} /></>; break;
     case 'multi': body = <><Rect x={3} y={5} width={8} height={6} rx={1} {...s} /><Rect x={13} y={5} width={8} height={6} rx={1} {...s} /><Rect x={3} y={13} width={8} height={6} rx={1} {...s} /><Rect x={13} y={13} width={8} height={6} rx={1} {...s} /></>; break;
     case 'puzzle': body = <Path d="M4 8h4a2.2 2.2 0 1 1 4.4 0H16v4.2a2.2 2.2 0 1 1 0 4.4V20H4z" {...s} />; break;
+    case 'playCircle': body = <><Circle cx={12} cy={12} r={9} {...s} /><Path d="m10 8.5 5.5 3.5-5.5 3.5z" {...s} /></>; break;
+    case 'person': body = <><Circle cx={12} cy={8} r={4} {...s} /><Path d="M4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5" {...s} /></>; break;
+    case 'lock': body = <><Rect x={5} y={11} width={14} height={10} rx={2} {...s} /><Path d="M8 11V7.5a4 4 0 0 1 8 0V11" {...s} /></>; break;
+    case 'paint': body = <><Path d="M12 3s6.5 6.8 6.5 11.2a6.5 6.5 0 0 1-13 0C5.5 9.8 12 3 12 3z" {...s} /><Path d="M12 17.5a3.3 3.3 0 0 1-3.3-3.3" {...s} /></>; break;
+    case 'phone': body = <><Rect x={7} y={2.5} width={10} height={19} rx={2.5} {...s} /><Path d="M11 18.5h2" {...s} /></>; break;
+    case 'power': body = <><Path d="M12 3v8" {...s} /><Path d="M6.6 6.6a7.6 7.6 0 1 0 10.8 0" {...s} /></>; break;
+    case 'box': body = <><Path d="M4 8h16v11a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19z" {...s} /><Path d="M3 4h18v4H3zM10 12h4" {...s} /></>; break;
+    case 'pulse': body = <Path d="M3 12h4l2.5-6 5 12 2.5-6h4" {...s} />; break;
+    case 'info': body = <><Circle cx={12} cy={12} r={9} {...s} /><Path d="M12 11v5.5M12 7.5h.01" {...s} /></>; break;
+    case 'backup': body = <><Path d="M12 3v12M7.5 10.5 12 15l4.5-4.5" {...s} /><Path d="M4 17v3h16v-3" {...s} /></>; break;
+    case 'keyboard': body = <><Rect x={2.5} y={6} width={19} height={12} rx={2} {...s} /><Path d="M6.5 10h.01M10 10h.01M14 10h.01M17.5 10h.01M8 14h8" {...s} /></>; break;
+    case 'send': body = <><Path d="M12 15V4M8 8l4-4 4 4" {...s} /><Rect x={3} y={15} width={18} height={6} rx={2} {...s} /></>; break;
     case 'aspect': body = <><Rect x={3} y={5} width={18} height={14} rx={2} {...s} /><Path d="M7 9h3M7 9v3M17 15h-3M17 15v-3" {...s} /></>; break;
   }
   return (

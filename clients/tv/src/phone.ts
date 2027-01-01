@@ -64,7 +64,7 @@ b:active,button:active{background:#3A3F48}.ok{background:#D7F36A;color:#0A0B0D;b
 #st{min-height:20px;color:#A4AAB4;margin:6px 0}a{color:#D7F36A}
 </style></head><body><main>
 <h1>Control T-Max TV</h1><div id="st"></div>
-<div class="card" id="pinbox"><small>Vincula este celular una sola vez con el PIN que se ve en la TV (Ajustes → Configurar desde el celular)</small><br><br>
+<div class="card" id="pinbox"><small>Vincula este celular una sola vez con el PIN que se ve en la TV (Ajustes → Desde el celular)</small><br><br>
 <input id="pin" inputmode="numeric" maxlength="4" placeholder="PIN"><button id="pair" style="width:100%;margin-top:10px;font-size:17px">Vincular</button></div>
 <div class="card"><div class="g g3">
 <b class="x"></b><b data-k="up">▲</b><b class="x"></b>
@@ -85,7 +85,7 @@ b:active,button:active{background:#3A3F48}.ok{background:#D7F36A;color:#0A0B0D;b
 <button id="bk" style="width:100%;font-size:17px">Descargar respaldo</button><br>
 <small>Restaurar (reemplaza lo de la TV y la app se reinicia):</small><br><br>
 <input id="rf" type="file" accept=".json,application/json" style="padding:8px"></div>
-<div class="card"><small>Fuente para los subtítulos (archivo .ttf u .otf). Llega a la TV y queda elegida en Ajustes → Películas y series → Subtítulos.</small><br><br>
+<div class="card"><small>Fuente para los subtítulos (archivo .ttf u .otf). Llega a la TV y queda elegida en Ajustes → Subtítulos.</small><br><br>
 <input id="ff" type="file" accept=".ttf,.otf,font/ttf,font/otf" style="padding:8px"></div>
 <small><a href="/">← Agregar fuentes</a></small>
 <script>

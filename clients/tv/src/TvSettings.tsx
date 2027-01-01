@@ -1,5 +1,4 @@
-// Ajustes de T-Max TV: reproducción (motor, buffer, orden), fuentes con su estado, configurar desde
-// el celular y acerca de.
+// Ajustes de T-Max TV: un mosaico de cuadros; cada uno abre su propia pantalla (Atrás regresa al mismo cuadro).
 import { useEffect, useState } from 'react';
 import { Alert, BackHandler, Dimensions, FlatList, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
@@ -11,21 +10,27 @@ import { deleteSource, getSecrets, listSources, saveSource, setSourceEnabled, so
 import { refreshSource } from '@shared/data/sync';
 import { hiddenChannels, listGroups, setChannelHidden, setGroupHidden, type ChannelItem, type GroupItem } from '@shared/data/queries';
 import { colors, font, radius } from '@shared/theme';
+import Icon from '@shared/ui/Icon';
 import { T } from '@shared/ui/kit';
 
 import { PHONE_PORT, forgetRemotes } from './phone';
+import { lockCount, onLocks, parentalPin } from './parental';
+import { currentProfile, onProfile } from './profiles';
+import { listPlugins, onPluginsChanged } from '@shared/data/plugins';
 import { displayModes } from './afr';
 import PinPad from './PinPad';
 import TvDiag from './TvDiag';
 import TvFamily from './TvFamily';
+import { FocusStart, ON_OFF, TvOptions, TvTiles, labelled, type OptionRow, type Tile } from './TvOptions';
 import TvListOptions from './TvListOptions';
+import TvSubSettings from './TvSubSettings';
 import TvVodSettings from './TvVodSettings';
 import { TmaxTv } from '../modules/tmax-tv';
 import { bootAllowed, getBootLaunch, getWatchNext, homeSupported, setBootLaunch, setWatchNext } from './homeScreen';
 import { FocusTrap, useFirstFocus } from './ui';
 import { afterRefresh } from './listPrefs';
 import { clearCache, compactData, storageInfo, type StorageInfo } from './storage';
-import { ACCENT_HEX, ACCENT_LABEL, AHEAD_LABEL, AUDIO_LABEL, AUTO_LABEL, BACK_LABEL, BUFFER_LABEL, ENGINE_LABEL, ENGINE_SHORT, REMIND_LABEL, SORT_LABEL, SUB_LABEL, loadTvPrefs, onTvPrefs, options, setTvPref, type TvPrefs } from './tvPrefs';
+import { ACCENT_HEX, ACCENT_LABEL, AHEAD_LABEL, AUDIO_LABEL, AUTO_LABEL, BACK_LABEL, BUFFER_LABEL, ENGINE_SHORT, REMIND_LABEL, SORT_LABEL, SUB_LABEL, loadTvPrefs, onTvPrefs, options, setTvPref, type TvPrefs } from './tvPrefs';
 
 function ago(ms: number | null): string {
   if (!ms) return 'nunca';
@@ -44,6 +49,35 @@ function Opt({ label, on, onPress, first, onFocus }: { label: string; on?: boole
   );
 }
 
+type Sec = 'lists' | 'channels' | 'guide' | 'play' | 'subs' | 'vod' | 'profiles' | 'parental' | 'plugins' | 'look' | 'phone' | 'boot' | 'storage' | 'diag' | 'about';
+const WITH_ROWS: Sec[] = ['channels', 'guide', 'play', 'subs', 'look', 'boot'];
+/** Pantalla a la que se regresa después de salir a «Agregar lista». */
+let comeBack: Sec | null = null;
+const LANG_HELP = ['Al abrir un canal, película o episodio se elige solo el audio y los subtítulos en ese idioma, si los trae.', 'Siempre puedes cambiarlos en el menú del video.'];
+const LOOK_HELP = ['El color y el tamaño de letra nuevos se ven completos la próxima vez que abras T-Max TV.'];
+
+/** Quién está viendo y cuánto hay bloqueado (para los cuadros). */
+function useFamily() {
+  const [v, setV] = useState({ name: currentProfile().name, pin: false, locks: lockCount() });
+  useEffect(() => {
+    const read = () => void parentalPin().then((x) => setV({ name: currentProfile().name, pin: !!x, locks: lockCount() })).catch(() => {});
+    read();
+    const a = onLocks(read);
+    const b = onProfile(read);
+    return () => { a(); b(); };
+  }, []);
+  return v;
+}
+function usePluginCount() {
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    const read = () => void listPlugins().then((l) => setN(l.length)).catch(() => {});
+    read();
+    return onPluginsChanged(read);
+  }, []);
+  return n;
+}
+
 export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, onChanged, onCheckUpdate, onPickProfile, aimUpdate, onUpdateAimed }: {
   onCheckUpdate: () => void;
   /** Regresar la selección a "Buscar actualización" (al cerrar el aviso de versión nueva). */
@@ -59,10 +93,13 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
 }) {
   const [prefs, setPrefs] = useState<TvPrefs | null>(null);
   const hiddenFocus = useFirstFocus();
-  // Ajustes por secciones: solo una abierta a la vez; se abren con OK.
-  const [sec, setSec] = useState<'family' | 'play' | 'vod' | 'plugins' | 'lists' | 'diag' | null>(null);
-  const [headAim, setHeadAim] = useState<string | null>(null);
-  const toggle = (x: 'family' | 'play' | 'vod' | 'plugins' | 'lists' | 'diag') => setSec((c) => (c === x ? null : x));
+  // Cada cuadro abre su pantalla; al regresar, la selección vuelve al mismo cuadro.
+  const [sec, setSec] = useState<Sec | null>(() => (aimUpdate ? 'about' : comeBack));
+  const [aim, setAim] = useState<Sec | null>(null);
+  useEffect(() => { comeBack = null; }, []);
+  const open = (id: Sec) => { setAim(id); setSec(id); };
+  const family = useFamily();
+  const plugins = usePluginCount();
   const [pad, setPad] = useState<{ title: string; hint?: string; check: (pin: string) => boolean | Promise<boolean> } | null>(null);
   const [sources, setSources] = useState<Source[]>([]);
   const [busy, setBusy] = useState<Record<string, string>>({});
@@ -96,8 +133,7 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (showHiddenC) setShowHiddenC(false);
       else if (sec) {
-        // Atrás con una sección abierta: se cierra y la selección vuelve a su encabezado.
-        setHeadAim(sec);
+        setAim(sec);
         setSec(null);
       } else onBack();
       return true;
@@ -124,192 +160,63 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
       { text: 'Borrar', style: 'destructive', onPress: async () => { await deleteSource(s.id); invalidatePlaybackCache(); setSources(await listSources()); onChanged(); } },
     ]);
 
-  return (
-    <View style={{ flex: 1 }}>
-    {/* Con un panel abierto, los ajustes de atrás se esconden: así el foco no se escapa ni se encima nada. */}
-    <ScrollView style={[{ flex: 1 }, (showHiddenC || optFor || pad) && { display: 'none' }]} contentContainerStyle={styles.wrap}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-        <T kind="display" weight="bold" style={{ flex: 1 }}>Ajustes</T>
-        <Opt label="← Volver" onPress={onBack} />
+  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  const bad = sources.filter((x) => x.enabled && x.lastResult === 'error').length;
+  const hidden = hiddenG.length + hiddenC.length;
+  const tiles: Tile<Sec>[] = ([
+    { id: 'lists', icon: 'list', title: 'Listas', sub: `${plural(sources.length, 'lista', 'listas')}${prefs ? ` · ${prefs.auto === 'manual' ? 'a mano' : `cada ${prefs.auto} h`}` : ''}` },
+    { id: 'channels', icon: 'live', title: 'Canales y grupos', sub: hidden ? `Número, orden · ${plural(hidden, 'oculto', 'ocultos')}` : 'Número, orden y ocultos' },
+    { id: 'guide', icon: 'guide', title: 'Guía', sub: prefs ? `${AHEAD_LABEL[prefs.guideAhead]} · aviso ${REMIND_LABEL[prefs.remindBefore].toLowerCase()}` : 'Días y recordatorios' },
+    { id: 'play', icon: 'playCircle', title: 'Reproducción', sub: prefs ? `${ENGINE_SHORT[prefs.engine]} · ${prefs.buffer === 'none' ? 'sin buffer' : `buffer ${BUFFER_LABEL[prefs.buffer].toLowerCase()}`}` : 'Motor, buffer y AFR' },
+    { id: 'subs', icon: 'subtitles', title: 'Subtítulos', sub: 'Idioma, tamaño y color' },
+    { id: 'vod', icon: 'movies', title: 'Películas y series', sub: 'Inicio, Top 10 y Trakt' },
+    { id: 'profiles', icon: 'person', title: 'Perfiles', sub: `Viendo: ${family.name}` },
+    { id: 'parental', icon: 'lock', title: 'Control parental', sub: family.pin ? `PIN puesto · ${plural(family.locks, 'bloqueo', 'bloqueos')}` : 'Sin PIN' },
+    { id: 'plugins', icon: 'puzzle', title: 'Plugins', sub: plugins ? plural(plugins, 'instalado', 'instalados') : 'Ninguno todavía' },
+    { id: 'look', icon: 'paint', title: 'Apariencia', sub: prefs ? `${ACCENT_LABEL[prefs.accent]} · letra ${prefs.fontSize === 'large' ? 'grande' : 'normal'}` : 'Color y letra' },
+    { id: 'phone', icon: 'phone', title: 'Desde el celular', sub: IS_PRO ? 'Control remoto' : 'Listas, control y respaldo' },
+    { id: 'boot', icon: 'power', title: 'Al encender', sub: prefs?.startFull === 'on' ? 'Abre en el último canal' : 'Abre en la guía' },
+    { id: 'storage', icon: 'box', title: 'Espacio', sub: store ? `Caché ${store.cacheMB} MB` : 'Calculando…' },
+    { id: 'diag', icon: 'pulse', title: 'Diagnóstico', sub: bad ? plural(bad, 'lista con error', 'listas con error') : sources.length ? 'Las listas están bien' : 'Conexión y avisos' },
+    { id: 'about', icon: 'info', title: 'Acerca de', sub: `Versión ${tvVersion}` },
+  ] as Tile<Sec>[]).filter((t) => t.id !== 'plugins' || !IS_PRO || PRO_PLUGINS.length > 0);
+  const tile = tiles.find((t) => t.id === sec);
+
+  /** Una fila que guarda su preferencia. */
+  const row = <K extends keyof TvPrefs>(p: TvPrefs, id: K, label: string, opts: OptionRow['options'], help: OptionRow['help'], after?: () => void): OptionRow => ({
+    id, label, options: opts, value: String(p[id]), help,
+    onPick: (v) => void setTvPref(id, v as TvPrefs[K]).then(() => after?.()),
+  });
+
+  const body = (id: Sec) => {
+    if (id === 'profiles' || id === 'parental') return <TvFamily only={id} askPin={(title, hint, check) => setPad({ title, hint, check })} onPickProfile={onPickProfile} />;
+    if (id === 'vod') return <TvVodSettings onChanged={onChanged} />;
+    if (id === 'plugins') return <TvPluginSettings />;
+    if (id === 'diag') return <TvDiag />;
+    if (id === 'about') return (
+      <View style={styles.card}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <T color={colors.textSecondary} style={{ flex: 1 }}>Versión {tvVersion}.{IS_PRO ? ' Las listas vienen incluidas.' : ' Se revisa sola una vez al día si hay una nueva.'}</T>
+          {!IS_PRO && <Opt label="Buscar actualización" first={aimUpdate} onFocus={() => aimUpdate && onUpdateAimed?.()} onPress={onCheckUpdate} />}
+        </View>
+        <T color={colors.textSecondary}>{IS_PRO ? 'T-MaxPro TV' : 'T-Max TV'} {tvVersion} · Software libre (GPL-3.0). Todo corre en esta TV: sin cuentas ni servidores de T-Max.</T>
+      </View>
+    );
+    if (id === 'storage') return (
+      <View style={styles.card}>
+        <T color={colors.textSecondary}>
+          {store ? `Caché (carteles, logotipos): ${store.cacheMB} MB · Listas y guía: ${store.dataMB} MB` : 'Calculando…'}
+        </T>
+        <T kind="caption" color={colors.textSecondary}>La app borra sola los instaladores de actualizaciones y la guía de hace más de 7 días.</T>
+        <View style={styles.rowWrap}>
+          <Opt label="Vaciar caché" onPress={() => void clearCache().then(reloadStore)} />
+          <Opt label="Compactar listas y guía" onPress={() => { setStore(null); void compactData().then(reloadStore); }} />
+        </View>
       </View>
 
-      <Section first title="Perfiles y control parental" summary="Quién está viendo, PIN y bloqueos" open={sec === 'family'} onToggle={() => toggle('family')} aim={headAim === 'family'} onAimed={() => setHeadAim(null)}>
-        <TvFamily askPin={(title, hint, check) => setPad({ title, hint, check })} onPickProfile={onPickProfile} />
-      </Section>
-
-      {prefs && (
-        <Section title="Reproducción, idioma y AFR" summary={`${ENGINE_SHORT[prefs.engine]} · buffer ${BUFFER_LABEL[prefs.buffer].toLowerCase()} · audio ${AUDIO_LABEL[prefs.audioLang].toLowerCase()} · AFR ${prefs.afr === 'on' ? 'encendido' : 'apagado'}`} open={sec === 'play'} onToggle={() => toggle('play')} aim={headAim === 'play'} onAimed={() => setHeadAim(null)}>
-        <View style={styles.card}>
-          <T kind="title" weight="bold">Reproducción</T>
-          <T kind="label" color={colors.textSecondary}>Motor de video</T>
-          <View style={styles.rowWrap}>
-            {(['auto', 'exo', 'mpv'] as const).map((e) => <Opt key={e} label={ENGINE_LABEL[e]} on={prefs.engine === e} onPress={() => void setTvPref('engine', e)} />)}
-          </View>
-          <T kind="caption" color={colors.textSecondary}>ExoPlayer usa el chip de video de la TV (más fluido y con menos memoria). mpv abre más formatos raros. En Automático se intenta ExoPlayer y, si un canal no abre, mpv.</T>
-          <T kind="label" color={colors.textSecondary} style={{ marginTop: 8 }}>mpv tolerante</T>
-          <View style={styles.rowWrap}>
-            <Opt label="Encendido" on={prefs.mpvTolerant !== 'off'} onPress={() => void setTvPref('mpvTolerant', 'on')} />
-            <Opt label="Apagado" on={prefs.mpvTolerant === 'off'} onPress={() => void setTvPref('mpvTolerant', 'off')} />
-          </View>
-          <T kind="caption" color={colors.textSecondary}>Cuando un canal va por mpv: se reconecta solo si el servidor corta, tira los cuadros dañados y corrige los tiempos que llegan mal (como hace VLC). Si notas algo raro, apágalo: el siguiente canal ya abre como antes.</T>
-          <T kind="label" color={colors.textSecondary} style={{ marginTop: 8 }}>Buffer</T>
-          <View style={styles.rowWrap}>
-            {(['none', 'low', 'mid', 'high'] as const).map((b) => <Opt key={b} label={BUFFER_LABEL[b]} on={prefs.buffer === b} onPress={() => void setTvPref('buffer', b)} />)}
-          </View>
-          <T kind="caption" color={colors.textSecondary}>Más buffer = menos cortes cuando la conexión es inestable, pero tarda más en arrancar y usa más memoria. "Sin buffer" arranca más rápido.</T>
-          <T kind="label" color={colors.textSecondary} style={{ marginTop: 8 }}>Audio</T>
-          <View style={styles.rowWrap}>
-            <Opt label="Lo decodifica la TV" on={prefs.decode === 'tv'} onPress={() => void setTvPref('decode', 'tv')} />
-            <Opt label="Siempre por software" on={prefs.decode === 'sw'} onPress={() => void setTvPref('decode', 'sw')} />
-          </View>
-          <T kind="caption" color={colors.textSecondary}>Si un canal no suena o el audio se corta (AC3, E-AC3, DTS), prueba "por software". El video siempre lo hace el chip de la TV. También se puede elegir por canal en su menú.</T>
-          <T kind="label" color={colors.textSecondary} style={{ marginTop: 8 }}>Pausa en vivo</T>
-          <View style={styles.rowWrap}>
-            <Opt label="Encendida" on={prefs.timeshift === 'on'} onPress={() => void setTvPref('timeshift', 'on')} />
-            <Opt label="Apagada" on={prefs.timeshift === 'off'} onPress={() => void setTvPref('timeshift', 'off')} />
-          </View>
-          <T kind="caption" color={colors.textSecondary}>Al pausar un canal se guarda lo que llega (USB o memoria de la TV, máx. 60 min) y al dar Play sigue donde ibas, con ⏪ ⏩ y "Volver al vivo". Se borra al cambiar de canal. Solo con ExoPlayer.</T>
-        </View>
-
-        <View style={styles.card}>
-          <T kind="title" weight="bold">Idioma</T>
-          <T kind="label" color={colors.textSecondary}>Audio</T>
-          <View style={styles.rowWrap}>
-            {options('audioLang').map((a) => <Opt key={a} label={AUDIO_LABEL[a]} on={prefs.audioLang === a} onPress={() => void setTvPref('audioLang', a)} />)}
-          </View>
-          <T kind="label" color={colors.textSecondary} style={{ marginTop: 8 }}>Subtítulos</T>
-          <View style={styles.rowWrap}>
-            {options('subLang').map((a) => <Opt key={a} label={SUB_LABEL[a]} on={prefs.subLang === a} onPress={() => void setTvPref('subLang', a)} />)}
-          </View>
-          <T kind="caption" color={colors.textSecondary}>Al abrir un canal, película o episodio se elige solo el audio y los subtítulos en ese idioma, si los trae. Siempre puedes cambiarlos en el menú del video.</T>
-        </View>
-
-        <View style={styles.card}>
-          <T kind="title" weight="bold">Cuadros automáticos (AFR)</T>
-          <View style={styles.rowWrap}>
-            <Opt label="Apagado" on={prefs.afr === 'off'} onPress={() => void setTvPref('afr', 'off')} />
-            <Opt label="Encendido" on={prefs.afr === 'on'} onPress={() => void setTvPref('afr', 'on')} />
-          </View>
-          <T kind="caption" color={colors.textSecondary}>
-            En pantalla completa la TV cambia a la frecuencia del video (24, 25, 30, 50 o 60 Hz) para que no se vea a tirones; al cambiar, la pantalla parpadea un segundo. Solo funciona con ExoPlayer y si la pantalla ofrece esa frecuencia.
-          </T>
-          <T kind="caption" color={colors.textSecondary}>Frecuencias de esta pantalla: {displayModes().join(' · ') || 'no se pudieron leer'}</T>
-        </View>
-        </Section>
-      )}
-
-      <Section title="Películas y series" summary="Inicio nuevo o clásico · de dónde salen el Top 10 y los fondos (Cinemeta, TMDB o tu servidor)" open={sec === 'vod'} onToggle={() => toggle('vod')} aim={headAim === 'vod'} onAimed={() => setHeadAim(null)}>
-        <TvVodSettings onChanged={onChanged} />
-      </Section>
-
-      {(!IS_PRO || PRO_PLUGINS.length > 0) && (
-        <Section title="Plugins" summary={IS_PRO ? 'Integrados en esta app' : 'Agregar con la dirección del manifiesto · encender, apagar o quitar'} open={sec === 'plugins'} onToggle={() => toggle('plugins')} aim={headAim === 'plugins'} onAimed={() => setHeadAim(null)}>
-          <TvPluginSettings />
-        </Section>
-      )}
-
-      {prefs && (
-        <Section title="Listas y app" summary={`${sources.length} ${sources.length === 1 ? 'lista' : 'listas'} · al abrir: ${prefs.startFull === 'on' ? 'último canal' : 'guía'} · guía, almacenamiento, celular, colores`} open={sec === 'lists'} onToggle={() => toggle('lists')} aim={headAim === 'lists'} onAimed={() => setHeadAim(null)}>
-        <View style={styles.card}>
-          <T kind="title" weight="bold">Al abrir la app</T>
-          <View style={styles.rowWrap}>
-            <Opt label="Mostrar la guía" on={prefs.startFull === 'off'} onPress={() => void setTvPref('startFull', 'off')} />
-            <Opt label="Último canal en pantalla completa" on={prefs.startFull === 'on'} onPress={() => void setTvPref('startFull', 'on')} />
-          </View>
-        </View>
-
-        <HomeScreenCard />
-
+    );
+    if (id === 'phone') return (
       <View style={styles.card}>
-        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-          <T kind="title" weight="bold" style={{ flex: 1 }}>{IS_PRO ? 'Listas' : 'Fuentes'}</T>
-          {!IS_PRO && <Opt label="Agregar con el control" onPress={onAdd} />}
-        </View>
-        {sources.length === 0 && <T color={colors.textSecondary}>Todavía no hay fuentes.</T>}
-        {sources.map((s) => (
-          <View key={s.id}>
-            <View style={styles.src}>
-              <View style={{ flex: 1, gap: 2 }}>
-                <T weight="bold" color={s.enabled ? colors.text : colors.textTertiary}>{s.name}  {!IS_PRO && <T kind="caption" color={colors.textTertiary}>{s.type.toUpperCase()}{s.enabled ? '' : ' · DESACTIVADA'}</T>}</T>
-                <T kind="caption" color={colors.textSecondary}>
-                  {busy[s.id] ?? `Actualizada ${ago(s.lastRefresh)}${s.stats ? ` · ${sourceSummary(s)}` : ''}`}
-                </T>
-                {s.lastError && !busy[s.id] ? <T kind="caption" color={s.lastResult === 'error' ? colors.danger : colors.warning}>{s.lastError}</T> : null}
-                {s.type !== 'jellyfin' && s.stats && s.stats.programmes === 0 && !busy[s.id] ? (
-                  <T kind="caption" color={colors.warning}>
-                    {s.type === 'stalker' ? 'Sin guía XMLTV: la TV pide al portal la guía de cada canal. Puedes poner una guía externa en Opciones.' : 'Sin guía: la lista no indicó una guía XMLTV o no se pudo descargar. Puedes poner una en Opciones.'}
-                  </T>
-                ) : null}
-              </View>
-              {!IS_PRO && <Opt label="Opciones" onPress={() => setOptFor(s)} />}
-              <Opt label="Actualizar" onPress={() => void refresh(s)} />
-            </View>
-          </View>
-        ))}
-      </View>
-
-        <View style={styles.card}>
-          <T kind="title" weight="bold">Canales y actualización</T>
-          <T kind="label" color={colors.textSecondary}>Número de canal</T>
-          <View style={styles.rowWrap}>
-            <Opt label="1, 2, 3… en cada grupo" on={prefs.numbering === 'group'} onPress={() => void setTvPref('numbering', 'group')} />
-            <Opt label="El de la lista (p. ej. 100.1)" on={prefs.numbering === 'list'} onPress={() => void setTvPref('numbering', 'list')} />
-          </View>
-          <T kind="label" color={colors.textSecondary} style={{ marginTop: 8 }}>Orden de canales</T>
-          <View style={styles.rowWrap}>
-            {(['list', 'name', 'number', 'manual'] as const).map((s) => <Opt key={s} label={SORT_LABEL[s]} on={prefs.sort === s} onPress={() => { void setTvPref('sort', s); onChanged(); }} />)}
-          </View>
-          <T kind="caption" color={colors.textSecondary}>Manual: en la guía mantén OK sobre un canal y usa "Mover arriba / abajo".</T>
-          <T kind="label" color={colors.textSecondary} style={{ marginTop: 8 }}>Actualizar listas y guía automáticamente</T>
-          <View style={styles.rowWrap}>
-            {(['manual', '6', '8', '12', '24'] as const).map((a) => <Opt key={a} label={AUTO_LABEL[a]} on={prefs.auto === a} onPress={() => void setTvPref('auto', a)} />)}
-          </View>
-          <T kind="caption" color={colors.textSecondary}>Se revisa al abrir la app y mientras está abierta; solo se actualizan las listas que ya pasaron ese tiempo.</T>
-        </View>
-
-        <View style={styles.card}>
-          <T kind="title" weight="bold">Guía</T>
-          <T kind="label" color={colors.textSecondary}>Guardar programas pasados</T>
-          <View style={styles.rowWrap}>
-            {options('guideBack').map((k) => <Opt key={k} label={BACK_LABEL[k]} on={prefs.guideBack === k} onPress={() => { void setTvPref('guideBack', k).then(() => compactData()).then(reloadStore).catch(() => {}); }} />)}
-          </View>
-          <T kind="label" color={colors.textSecondary} style={{ marginTop: 8 }}>Guardar programación hacia adelante</T>
-          <View style={styles.rowWrap}>
-            {options('guideAhead').map((k) => <Opt key={k} label={AHEAD_LABEL[k]} on={prefs.guideAhead === k} onPress={() => void setTvPref('guideAhead', k)} />)}
-          </View>
-          <T kind="caption" color={colors.textSecondary}>Más días = más espacio en la TV y la guía tarda más en actualizarse. Para ver programas pasados (Xtream) elige los días que guarda tu proveedor. Se aplica en la próxima actualización de las listas.</T>
-          <T kind="label" color={colors.textSecondary} style={{ marginTop: 8 }}>Aviso de recordatorios</T>
-          <View style={styles.rowWrap}>
-            {options('remindBefore').map((r) => <Opt key={r} label={REMIND_LABEL[r]} on={prefs.remindBefore === r} onPress={() => void setTvPref('remindBefore', r)} />)}
-          </View>
-          <T kind="caption" color={colors.textSecondary}>Para poner un recordatorio: en la guía mantén OK sobre un canal → Programación → elige un programa que no ha empezado.</T>
-        </View>
-
-        <View style={styles.card}>
-          <T kind="title" weight="bold">Ocultos</T>
-          <T color={colors.textSecondary}>
-            {hiddenG.length} {hiddenG.length === 1 ? 'grupo oculto' : 'grupos ocultos'} · {hiddenC.length} {hiddenC.length === 1 ? 'canal oculto' : 'canales ocultos'}
-          </T>
-          <T kind="caption" color={colors.textSecondary}>Los grupos se muestran u ocultan en Fuentes → Opciones → Manejar grupos. Para ocultar un canal, mantén OK sobre él en la guía.</T>
-          {hiddenC.length > 0 ? (
-            <View style={styles.rowWrap}><Opt label={`Ver canales ocultos (${hiddenC.length})`} onPress={() => setShowHiddenC(true)} /></View>
-          ) : null}
-        </View>
-
-        <View style={styles.card}>
-          <T kind="title" weight="bold">Almacenamiento</T>
-          <T color={colors.textSecondary}>
-            {store ? `Caché (carteles, logotipos): ${store.cacheMB} MB · Listas y guía: ${store.dataMB} MB` : 'Calculando…'}
-          </T>
-          <T kind="caption" color={colors.textSecondary}>La app borra sola los instaladores de actualizaciones y la guía de hace más de 7 días.</T>
-          <View style={styles.rowWrap}>
-            <Opt label="Vaciar caché" onPress={() => void clearCache().then(reloadStore)} />
-            <Opt label="Compactar listas y guía" onPress={() => { setStore(null); void compactData().then(reloadStore); }} />
-          </View>
-        </View>
-
-      <View style={styles.card}>
-        <T kind="title" weight="bold">Configurar desde el celular</T>
         {phone.ok && phone.ip ? (
           <>
             <T color={colors.textSecondary}>Con el celular en el mismo Wi-Fi que la TV, abre esta dirección en el navegador:</T>
@@ -326,42 +233,146 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
         )}
       </View>
 
+    );
+    const p = prefs;
+    if (!p) return null;
+    if (id === 'play') return (
+      <TvOptions first rows={[
+        row(p, 'engine', 'Motor de video', labelled(['auto', 'exo', 'mpv'] as const, ENGINE_SHORT), [
+          'Quién reproduce los canales y las películas.',
+          'Automático usa ExoPlayer y, si un canal no abre, prueba con mpv y lo recuerda.',
+          'ExoPlayer usa el chip de video de la TV: es el más fluido y el que menos memoria usa.',
+          'mpv abre más formatos raros y aguanta mejor las señales con fallas.',
+        ]),
+        row(p, 'buffer', 'Buffer', labelled(['none', 'low', 'mid', 'high'] as const, BUFFER_LABEL),
+          ['Más buffer = menos cortes cuando la conexión es inestable, pero tarda más en arrancar y usa más memoria.', '«Sin buffer» arranca más rápido.']),
+        row(p, 'mpvTolerant', 'Tolerante a fallas (mpv)', ON_OFF,
+          ['Cuando un canal va por mpv: se reconecta solo si el servidor corta, tira los cuadros dañados y corrige los tiempos que llegan mal.', 'Si notas algo raro, apágalo: el siguiente canal ya abre como antes.']),
+        row(p, 'decode', 'Audio', [{ v: 'tv', label: 'Lo decodifica la TV' }, { v: 'sw', label: 'Siempre por software' }],
+          ['Si un canal no suena o el audio se corta (AC3, E-AC3, DTS), prueba «por software». El video siempre lo hace el chip de la TV.', 'También se puede elegir por canal en su menú.']),
+        row(p, 'timeshift', 'Pausa en vivo', [{ v: 'on', label: 'Encendida' }, { v: 'off', label: 'Apagada' }],
+          ['Al pausar un canal se guarda lo que llega (USB o memoria de la TV, máx. 60 min) y al dar Play sigue donde ibas, con ⏪ ⏩ y «Volver al vivo».', 'Se borra al cambiar de canal. Solo con ExoPlayer.']),
+        row(p, 'afr', 'Cuadros automáticos (AFR)', ON_OFF,
+          ['En pantalla completa la TV cambia a la frecuencia del video (24, 25, 30, 50 o 60 Hz) para que no se vea a tirones; al cambiar, la pantalla parpadea un segundo.', 'Solo funciona con ExoPlayer y si la pantalla ofrece esa frecuencia.', `Frecuencias de esta pantalla: ${displayModes().join(' · ') || 'no se pudieron leer'}`]),
+      ]} />
+    );
+    if (id === 'subs') return (
+      <>
+        <TvOptions first rows={[
+          row(p, 'audioLang', 'Idioma del audio', labelled(options('audioLang'), AUDIO_LABEL), LANG_HELP),
+          row(p, 'subLang', 'Idioma de los subtítulos', labelled(options('subLang'), SUB_LABEL), LANG_HELP),
+        ]} />
+        <TvSubSettings />
+      </>
+    );
+    if (id === 'channels') return (
+      <>
+        <TvOptions first rows={[
+          row(p, 'numbering', 'Número de canal', [{ v: 'group', label: '1, 2, 3… en cada grupo' }, { v: 'list', label: 'El de la lista' }],
+            ['«1, 2, 3…» empieza de nuevo en cada grupo. «El de la lista» usa el que manda tu proveedor (p. ej. 100.1).', 'Con los números del control se salta a ese canal.']),
+          row(p, 'sort', 'Orden de canales', labelled(['list', 'name', 'number', 'manual'] as const, SORT_LABEL),
+            ['Para todos los grupos. Un grupo puede tener el suyo: mantén OK sobre uno de sus canales → «Ordenar este grupo».', 'Manual: mantén OK sobre un canal → «Mover».'], onChanged),
+        ]} />
         <View style={styles.card}>
-          <T kind="title" weight="bold">Colores y letra</T>
-          <T kind="label" color={colors.textSecondary}>Tamaño de letra</T>
-          <View style={styles.rowWrap}>
-            <Opt label="Normal" on={prefs.fontSize === 'normal'} onPress={() => void setTvPref('fontSize', 'normal')} />
-            <Opt label="Grande" on={prefs.fontSize === 'large'} onPress={() => void setTvPref('fontSize', 'large')} />
-          </View>
-          <T kind="label" color={colors.textSecondary}>Color</T>
-          <View style={styles.rowWrap}>
-            {options('accent').map((a) => (
-              <Pressable key={a} onPress={() => void setTvPref('accent', a)} style={({ focused }) => [styles.opt, { flexDirection: 'row', alignItems: 'center', gap: 8 }, focused && { backgroundColor: colors.hover, borderColor: ACCENT_HEX[a], borderWidth: 2 }]}>
-                <View style={{ width: 16, height: 16, borderRadius: 8, backgroundColor: ACCENT_HEX[a] }} />
-                <T weight="bold" color={prefs.accent === a ? ACCENT_HEX[a] : colors.text}>{ACCENT_LABEL[a]}{prefs.accent === a ? '  ✓' : ''}</T>
-              </Pressable>
-            ))}
-          </View>
-          <T kind="caption" color={colors.textSecondary}>El color y el tamaño de letra nuevos se ven completos la próxima vez que abras T-Max TV.</T>
-          <View style={styles.rowWrap}>
-            <Opt label="Cerrar la app ahora para aplicarlo" onPress={() => BackHandler.exitApp()} />
-          </View>
+          <T kind="title" weight="bold">Ocultos</T>
+          <T color={colors.textSecondary}>
+            {hiddenG.length} {hiddenG.length === 1 ? 'grupo oculto' : 'grupos ocultos'} · {hiddenC.length} {hiddenC.length === 1 ? 'canal oculto' : 'canales ocultos'}
+          </T>
+          <T kind="caption" color={colors.textSecondary}>Los grupos se muestran u ocultan en Ajustes → Listas → Opciones → Manejar grupos. Para ocultar un canal, mantén OK sobre él en la guía.</T>
+          {hiddenC.length > 0 ? (
+            <View style={styles.rowWrap}><Opt label={`Ver canales ocultos (${hiddenC.length})`} onPress={() => setShowHiddenC(true)} /></View>
+          ) : null}
         </View>
-        </Section>
+
+      </>
+    );
+    if (id === 'guide') return (
+      <TvOptions first rows={[
+        row(p, 'guideBack', 'Programas pasados', labelled(options('guideBack'), BACK_LABEL),
+          ['Cuánto se guarda de lo que ya pasó. Para ver programas pasados (Xtream) elige los días que guarda tu proveedor.', 'Más días = más espacio en la TV.'],
+          () => void compactData().then(reloadStore).catch(() => {})),
+        row(p, 'guideAhead', 'Programación adelante', labelled(options('guideAhead'), AHEAD_LABEL),
+          ['Cuánto se guarda de lo que viene. Más días = más espacio y la guía tarda más en actualizarse.', 'Se aplica en la próxima actualización de las listas.']),
+        row(p, 'remindBefore', 'Aviso de recordatorios', labelled(options('remindBefore'), REMIND_LABEL),
+          ['Con cuánto tiempo te avisa antes de un programa.', 'Para poner un recordatorio: en la guía mantén OK sobre un canal → Programación → elige un programa que no ha empezado.']),
+      ]} />
+    );
+    if (id === 'look') return (
+      <>
+        <TvOptions first rows={[
+          row(p, 'accent', 'Color', options('accent').map((v) => ({ v, label: ACCENT_LABEL[v], color: ACCENT_HEX[v] })), LOOK_HELP),
+          row(p, 'fontSize', 'Tamaño de letra', [{ v: 'normal', label: 'Normal' }, { v: 'large', label: 'Grande' }], LOOK_HELP),
+        ]} />
+        <View style={styles.rowWrap}><Opt label="Cerrar la app ahora para aplicarlo" onPress={() => BackHandler.exitApp()} /></View>
+      </>
+    );
+    if (id === 'boot') return (
+      <>
+        <TvOptions first rows={[
+          row(p, 'startFull', 'Al abrir la app', [{ v: 'off', label: 'Mostrar la guía' }, { v: 'on', label: 'Último canal' }],
+            ['«Último canal» entra directo a pantalla completa con lo último que viste.']),
+        ]} />
+        <HomeScreenCard />
+      </>
+    );
+    return (
+      <>
+        <View style={styles.card}>
+          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+            <T kind="title" weight="bold" style={{ flex: 1 }}>Tus listas</T>
+            {!IS_PRO && <Opt label="Agregar con el control" onPress={() => { comeBack = 'lists'; onAdd(); }} />}
+          </View>
+          {sources.length === 0 && <T color={colors.textSecondary}>Todavía no hay listas.</T>}
+          {sources.map((s) => (
+            <View key={s.id}>
+              <View style={styles.src}>
+                <View style={{ flex: 1, gap: 2 }}>
+                  <T weight="bold" color={s.enabled ? colors.text : colors.textTertiary}>{s.name}  {!IS_PRO && <T kind="caption" color={colors.textTertiary}>{s.type.toUpperCase()}{s.enabled ? '' : ' · DESACTIVADA'}</T>}</T>
+                  <T kind="caption" color={colors.textSecondary}>
+                    {busy[s.id] ?? `Actualizada ${ago(s.lastRefresh)}${s.stats ? ` · ${sourceSummary(s)}` : ''}`}
+                  </T>
+                  {s.lastError && !busy[s.id] ? <T kind="caption" color={s.lastResult === 'error' ? colors.danger : colors.warning}>{s.lastError}</T> : null}
+                  {s.type !== 'jellyfin' && s.stats && s.stats.programmes === 0 && !busy[s.id] ? (
+                    <T kind="caption" color={colors.warning}>
+                      {s.type === 'stalker' ? 'Sin guía XMLTV: la TV pide al portal la guía de cada canal. Puedes poner una guía externa en Opciones.' : 'Sin guía: la lista no indicó una guía XMLTV o no se pudo descargar. Puedes poner una en Opciones.'}
+                    </T>
+                  ) : null}
+                </View>
+                {!IS_PRO && <Opt label="Opciones" onPress={() => setOptFor(s)} />}
+                <Opt label="Actualizar" onPress={() => void refresh(s)} />
+              </View>
+            </View>
+          ))}
+        </View>
+
+        <TvOptions rows={[
+          row(p, 'auto', 'Actualizar listas y guía', labelled(['manual', '6', '8', '12', '24'] as const, AUTO_LABEL),
+            ['Se revisa al abrir la app y mientras está abierta; solo se actualizan las listas que ya pasaron ese tiempo.']),
+        ]} />
+      </>
+    );
+  };
+
+  return (
+    <View style={{ flex: 1 }}>
+    {/* Con un panel abierto, los ajustes de atrás se esconden: así el foco no se escapa ni se encima nada. */}
+    <ScrollView style={[{ flex: 1 }, (showHiddenC || optFor || pad) && { display: 'none' }]} contentContainerStyle={styles.wrap}>
+      {!tile ? (
+        <>
+          <T kind="display" weight="bold" style={styles.h1}>Ajustes</T>
+          <TvTiles tiles={tiles} aim={aim} onOpen={open} />
+          <T kind="caption" color={colors.textSecondary}>Flechas = moverse · OK = abrir · Atrás = salir</T>
+        </>
+      ) : (
+        <>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+            <Icon name={tile.icon} size={28} color={colors.accent} />
+            <T kind="display" weight="bold" style={styles.h1}>{tile.title}</T>
+          </View>
+          <FocusStart key={tile.id}>{body(tile.id)}</FocusStart>
+          {WITH_ROWS.includes(tile.id) ? <T kind="caption" color={colors.textSecondary}>← → cambia el valor y se guarda solo · Atrás = regresar a los cuadros</T> : null}
+        </>
       )}
-
-      <Section title="Diagnóstico" summary="Estado de las listas, si responde el servidor y últimos errores" open={sec === 'diag'} onToggle={() => toggle('diag')} aim={headAim === 'diag'} onAimed={() => setHeadAim(null)}>
-        <TvDiag />
-      </Section>
-
-      <View style={styles.card}>
-        <T kind="title" weight="bold">Acerca de</T>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          <T color={colors.textSecondary} style={{ flex: 1 }}>Versión {tvVersion}.{IS_PRO ? ' Las listas vienen incluidas.' : ' Se revisa sola una vez al día si hay una nueva.'}</T>
-          {!IS_PRO && <Opt label="Buscar actualización" first={aimUpdate} onFocus={() => aimUpdate && onUpdateAimed?.()} onPress={onCheckUpdate} />}
-        </View>
-        <T color={colors.textSecondary}>{IS_PRO ? 'T-MaxPro TV' : 'T-Max TV'} {tvVersion} · Software libre (GPL-3.0). Todo corre en esta TV: sin cuentas ni servidores de T-Max.</T>
-      </View>
     </ScrollView>
     {showHiddenC && (
       <FocusTrap style={styles.side}>
@@ -408,31 +419,9 @@ export default function TvSettings({ version, phone, tvVersion, onBack, onAdd, o
   );
 }
 
-/** Encabezado de sección que se abre y cierra con OK (lo de adentro no estorba mientras está cerrado). */
-function Section({ title, summary, open, onToggle, first, aim, onAimed, children }: { title: string; summary: string; open: boolean; onToggle: () => void; first?: boolean; aim?: boolean; onAimed?: () => void; children: React.ReactNode }) {
-  return (
-    <View style={styles.sect}>
-      <Pressable hasTVPreferredFocus={first || aim} onFocus={onAimed} onPress={onToggle} style={({ focused }) => [styles.sHead, open && styles.sHeadOpen, focused && styles.optFocus]}>
-        {({ focused }) => (
-          <>
-            <View style={{ flex: 1, gap: 2 }}>
-              <T kind="title" weight="bold" color={focused ? colors.onAccent : colors.text}>{title}</T>
-              <T kind="caption" lines={1} color={focused ? colors.onAccent : colors.textSecondary}>{summary}</T>
-            </View>
-            <T kind="title" weight="bold" color={focused ? colors.onAccent : colors.textSecondary}>{open ? '▴' : '▾'}</T>
-          </>
-        )}
-      </Pressable>
-      {open ? <View style={{ gap: 12 }}>{children}</View> : null}
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
-  sect: { gap: 10 },
-  sHead: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingHorizontal: 18, borderRadius: radius.lg, backgroundColor: colors.panel },
-  sHeadOpen: { borderWidth: 1, borderColor: colors.accent },
-  wrap: { padding: 32, gap: 16, maxWidth: 1100, width: '100%', alignSelf: 'center' },
+  wrap: { paddingHorizontal: 48, paddingVertical: 28, gap: 18 },
+  h1: { fontSize: 26, lineHeight: 32 },
   card: { backgroundColor: colors.panel, borderRadius: radius.xl, padding: 20, gap: 8 },
   rowWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   opt: { height: 42, paddingHorizontal: 18, borderRadius: radius.pill, backgroundColor: colors.raised, justifyContent: 'center' },
