@@ -82,9 +82,27 @@ def paso(que, cond, s=12):
 def teclado():
     for b in re.split(r'(?=add device)', sh('getevent -pl')):
         if 'KEY_DOWN' in b and 'KEY_UP' in b and (m := re.search(r'/dev/input/event\d+', b)): return m[0]
+COMO = None
 def manten(cod, seg):
-    d = teclado(); ev = lambda v: sh(f'sendevent {d} 1 {cod} {v}; sendevent {d} 0 0 0')
-    ev(1); time.sleep(seg); ev(0)
+    """Mantiene apretada una flecha (103 = ↑, 108 = ↓). Se prueba cada camino hasta que la selección se mueva."""
+    global COMO
+    d = teclado(); tecla = {103: UP, 108: DOWN}[cod]
+    def por_evento(s):
+        ev = lambda v: sh(f'sendevent {d} 1 {cod} {v}; sendevent {d} 0 0 0')
+        ev(1); time.sleep(s); ev(0)
+    def por_consola(s):
+        adb('emu', 'event', 'send', f'EV_KEY:{cod}:1', 'EV_SYN:0:0'); time.sleep(s); adb('emu', 'event', 'send', f'EV_KEY:{cod}:0', 'EV_SYN:0:0')
+    def por_teclas(s): # sin soltar no se puede: muchas pulsaciones seguidas
+        fin = time.time() + s
+        while time.time() < fin: key(*[tecla] * 40)
+    if not COMO:
+        for c in ([por_evento] if d else []) + [por_consola, por_teclas]:
+            donde = lambda: (lambda t, e: (e, num(t)))(*ver())
+            a = donde(); c(1); time.sleep(.5)
+            if donde() != a: COMO = c; break
+        anota('flecha apretada:', COMO and COMO.__name__, 'teclado', d, 'permiso', sh(f'id; ls -l {d}').strip()[:200])
+        return
+    COMO(seg)
 def num(t):
     """Número de canal en la información de arriba (igual en la versión anterior y en la nueva)."""
     for x in t:
@@ -140,6 +158,8 @@ if not medir:
     paso('← regresa al canal', lambda t, e: e == '3 Canal 0003')
     key(LEFT); paso('← otra vez: al grupo abierto', lambda t, e: e == f'{N} Cine'); foto('05-grupos')
     key(DOWN, UP); time.sleep(1); paso('Cine → Deportes → Cine rápido: sigue Cine', lambda t, e: e == f'{N} Cine' and num(t) == 3)
+    for i in range(8): # a distintos tiempos: el de en medio alcanza o no a abrirse
+        key(DOWN); time.sleep(i * .03); key(UP); paso(f'otra vez, {i * 30} ms más lento', lambda t, e: e == f'{N} Cine' and num(t) == 3)
     key(RIGHT); paso('→ entra al primer canal', lambda t, e: e == '1 Canal 0001')
     key(LEFT); key(DOWN, RIGHT); paso('↓ y → sin esperar: entra a Deportes', lambda t, e: e == '1 Juego 01'); foto('06-deportes')
     key(DOWN, DOWN); key(LEFT); paso('← al grupo de Deportes', lambda t, e: e == '40 Deportes | MX')
@@ -158,7 +178,7 @@ if not medir:
     largo(OK); time.sleep(1); key(*[DOWN] * 7); foto('15-menu'); key(OK); paso('ocultar: queda la más cercana', lambda t, e: e == '4 Juego 05')
     largo(OK); time.sleep(1); key(*[DOWN] * 5, OK); time.sleep(1); foto('16-mover'); key(UP, UP, OK); paso('mover dos lugares', lambda t, e: e == '2 Juego 05'); foto('17-movido')
     key(LEFT); paso('al grupo', lambda t, e: e and 'Deportes' in e); largo(OK); paso('mantener OK = menú del grupo', lambda t, e: any(x.startswith('Grupo: Deportes') for x in t)); key(BACK); paso('y regresa al grupo', lambda t, e: e and 'Deportes' in e)
-    key(UP, UP); paso('sobre la lista', lambda t, e: e == 'Casa'); key(OK); time.sleep(1); paso('se cierra', lambda t, e: e == 'Casa' and not any(x == 'x' for x in t)); foto('18-cerrada'); key(OK); key(LEFT); paso('← a los íconos', lambda t, e: e == 'TV en vivo'); key(RIGHT); time.sleep(.5); key(RIGHT); paso('y de vuelta a los canales', lambda t, e: e == '1 Juego 01')
+    key(UP, UP); paso('sobre la lista', lambda t, e: e == 'Casa'); key(OK); time.sleep(1); paso('se cierra', lambda t, e: e == 'Casa' and not any(x == 'x' for x in t)); foto('18-cerrada'); key(OK); key(LEFT); paso('← a los íconos', lambda t, e: e == 'TV en vivo'); key(RIGHT); time.sleep(.5); key(RIGHT); paso('y de vuelta a los canales del grupo abierto', lambda t, e: e == '1 Canal 0001')
 
 # Desplazamiento largo, con el video andando: cuánto avanza, si se detiene al soltar y qué tan parejo va.
 for _ in range(4):
@@ -166,7 +186,7 @@ for _ in range(4):
     key(DOWN)
 if not medir: key(LEFT); time.sleep(.6); key(UP); time.sleep(.6); key(RIGHT); paso('en Cine', lambda t, e: e == '1 Canal 0001')
 key(OK); time.sleep(6)
-a = num(ver()[0]); sh(f'dumpsys gfxinfo {PKG} reset')
+manten(108, 1); a = num(ver()[0]); sh(f'dumpsys gfxinfo {PKG} reset')
 manten(108, 10); t1 = ver()[0]; time.sleep(1); t2, e2 = ver(); g = sh(f'dumpsys gfxinfo {PKG}'); foto('20-recorrido')
 v = lambda p: (re.search(p, g) or [0, '?'])[1]
 anota(f'MEDIDA {"anterior" if medir else "nueva"}: de {a} a {num(t2)} en 10 s · cuadros {v(r"Total frames rendered: (.*)")} · tardados {v(r"Janky frames: (.*)")} · 50% {v(r"50th percentile: (.*)")} · 90% {v(r"90th percentile: (.*)")} · 95% {v(r"95th percentile: (.*)")} · 99% {v(r"99th percentile: (.*)")}')
