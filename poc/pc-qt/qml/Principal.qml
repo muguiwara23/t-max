@@ -845,7 +845,7 @@ Window {
     PantallaAjustes {
         id: pantallaAjustes
         anchors.fill: parent; visible: r.capa === "ajustes"
-        aj: r.ajustes; lista: r.abierta
+        aj: r.ajustes; lista: r.abierta; cuantasListas: r.listas.length
         onSalir: { r.capa = ""; r.zona = "lista"; }
         onAjustes: (a) => r.ajustes = a
         onCambio: r.releer()

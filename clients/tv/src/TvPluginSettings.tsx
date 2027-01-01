@@ -1,5 +1,5 @@
 // T-Max TV: Ajustes → Plugins. Agregar un plugin escribiendo la dirección de su manifiesto (o desde el celular, en
-// "Configurar desde el celular" → Plugin), encenderlo, apagarlo o quitarlo. En T-MaxPro solo se ven.
+// "Desde el celular" → Plugin), encenderlo, apagarlo o quitarlo. En T-MaxPro solo se ven.
 import type { PluginManifest } from '@tmax/core';
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
@@ -49,7 +49,7 @@ export default function TvPluginSettings() {
       <T color={colors.textSecondary}>
         {IS_PRO
           ? 'Estos plugins vienen integrados en esta app.'
-          : 'Un plugin agrega contenido en la pestaña "Plugins". Escribe la dirección de su manifiesto, o mándala desde el celular ("Configurar desde el celular" → Plugin).'}
+          : 'Un plugin agrega contenido en la pestaña "Plugins". Escribe la dirección de su manifiesto, o mándala desde el celular ("Desde el celular" → Plugin).'}
       </T>
       {!IS_PRO && (
         <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>

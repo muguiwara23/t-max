@@ -816,7 +816,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
     setGuideMenu(null);
     await setChannelHidden(c.key, true).catch(() => {});
     setChannels((l) => l.filter((x) => x.key !== c.key));
-    flash(`${c.name} oculto · se vuelve a mostrar en Ajustes → Ocultos`);
+    flash(`${c.name} oculto · se vuelve a mostrar en Ajustes → Canales y grupos`);
   };
 
   // ---------- modo Mover ----------
@@ -902,7 +902,7 @@ export default function TvLive({ extVersion, nav, phone, busy, watch, onWatched 
   const hideGroup = async (g: GroupItem) => {
     setGroupMenu(null);
     await setGroupHidden(g.source_id!, g.source_group_id!, true).catch(() => {});
-    flash(`Grupo ${g.name} oculto · se vuelve a mostrar en Ajustes → Ocultos`);
+    flash(`Grupo ${g.name} oculto · se vuelve a mostrar en Ajustes → Canales y grupos`);
     setVersion((v) => v + 1);
   };
 

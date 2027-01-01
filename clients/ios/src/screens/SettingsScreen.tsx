@@ -38,6 +38,12 @@ import { refreshSource } from '../data/sync';
 import { jellyfinShares, saveJellyfin } from '../data/jellyfin';
 import { colors, font, radius } from '../theme';
 import { Button, Chip, Switch, T } from '../ui/kit';
+import Icon from '../ui/Icon';
+import Tiles, { type Tile } from '../ui/Tiles';
+import { useBack } from '../ui/back';
+import { listPlugins, onPluginsChanged } from '../data/plugins';
+import { lockCount, onLocks, parentalPin } from '../data/parental';
+import { currentProfile, onProfile } from '../data/profiles';
 import FamilySettings from './FamilySettings';
 import { SourceSettingsModal, SubStyleEditor } from './SourceSettings';
 import { useIsCompact, useIsPhone } from '../ui/layout';
@@ -48,27 +54,14 @@ import { DEVICE, SECURE_STORE } from '../platform/device';
 
 
 
-type Cat = 'sources' | 'pc' | 'family' | 'channels' | 'player' | 'vod' | 'plugins' | 'backup' | 'updates' | 'diag' | 'about';
-const CATS: { id: Cat | 'soon'; name: string }[] = [
-  { id: 'sources', name: 'Fuentes' },
-  { id: 'family', name: 'Perfiles y control parental' },
-  { id: 'channels', name: 'Canales' },
-  { id: 'player', name: 'Reproductor y subtítulos' },
-  { id: 'vod', name: 'Películas y series' },
-  { id: 'plugins', name: 'Plugins' },
-  { id: 'backup', name: 'Respaldo' },
-  { id: 'updates', name: 'Actualizaciones' },
-  { id: 'diag', name: 'Diagnóstico' },
-  { id: 'soon', name: 'Apariencia' },
-  { id: 'about', name: 'Acerca de' },
-];
+type Cat = 'sources' | 'pc' | 'channels' | 'player' | 'subs' | 'vod' | 'profiles' | 'parental' | 'plugins' | 'backup' | 'updates' | 'diag' | 'about';
 // T-MaxPro: las listas vienen puestas; no se pueden ver ni cambiar, ni respaldar, ni actualizar la app desde aquí.
-// Plugins: en Pro solo se ve si trae alguno integrado.
-const PRO_HIDDEN = new Set<Cat | 'soon'>(['sources', 'backup', 'updates', ...(PRO_PLUGINS.length ? [] : ['plugins' as const])]);
-const SHOWN_CATS = IS_PC
-  // T-Max PC: su propia sección (motor de video, teclado, exportar para la TV) y sin "Actualizaciones" del celular.
-  ? [CATS[0]!, { id: 'pc' as const, name: 'Computadora' }, ...CATS.slice(1).filter((c) => c.id !== 'updates')]
-  : IS_PRO ? CATS.filter((c) => !PRO_HIDDEN.has(c.id)) : CATS;
+// Plugins: en Pro solo se ve si trae alguno integrado. T-Max PC: su propia sección y sin "Actualizaciones" del celular.
+const HIDDEN = new Set<Cat>([
+  ...(IS_PRO ? ['sources', 'backup', 'updates'] as const : []),
+  ...(IS_PRO && !PRO_PLUGINS.length ? ['plugins'] as const : []),
+  ...(IS_PC ? ['updates'] as const : ['pc'] as const),
+]);
 
 function ago(ms: number | null): string {
   if (!ms) return 'nunca';
@@ -80,11 +73,37 @@ function ago(ms: number | null): string {
   return `hace ${Math.round(h / 24)} días`;
 }
 
+/** Quién está viendo y cuánto hay bloqueado (para los cuadros). */
+function useFamily() {
+  const [v, setV] = useState({ name: currentProfile().name, pin: false, locks: lockCount() });
+  useEffect(() => {
+    const read = () => void parentalPin().then((x) => setV({ name: currentProfile().name, pin: !!x, locks: lockCount() })).catch(() => {});
+    read();
+    const a = onLocks(read);
+    const b = onProfile(read);
+    return () => { a(); b(); };
+  }, []);
+  return v;
+}
+function usePluginCount() {
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    const read = () => void listPlugins().then((l) => setN(l.length)).catch(() => {});
+    read();
+    return onPluginsChanged(read);
+  }, []);
+  return n;
+}
+
 export default function SettingsScreen({ onDataChanged, startWithAdd, onPickProfile }: { onDataChanged: () => void; startWithAdd?: boolean; onPickProfile: () => void }) {
   const isPhone = useIsPhone();
   const isCompact = useIsCompact();
   const phone = isPhone || isCompact;
-  const [cat, setCat] = useState<Cat>(IS_PRO ? 'channels' : 'sources');
+  // null = los cuadros. Cada cuadro abre su propia pantalla.
+  const [cat, setCat] = useState<Cat | null>(startWithAdd && !IS_PRO ? 'sources' : null);
+  useBack(cat !== null, () => setCat(null));
+  const family = useFamily();
+  const plugins = usePluginCount();
   const [sources, setSources] = useState<Source[]>([]);
   const [busy, setBusy] = useState<Record<string, string>>({});
   const [editing, setEditing] = useState<Source | 'new' | null>(startWithAdd ? 'new' : null);
@@ -239,33 +258,38 @@ export default function SettingsScreen({ onDataChanged, startWithAdd, onPickProf
       },
     ]);
 
-  return (
-    <View style={{ flex: 1, gap: 12 }}>
-      <View style={styles.header}><T kind="display" weight="bold">Ajustes</T></View>
-      <View style={{ flex: 1, flexDirection: phone ? 'column' : 'row', gap: phone ? 6 : 12 }}>
-        {phone && (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }}>
-            {SHOWN_CATS.filter((c) => c.id !== 'soon').map((c) => <Chip key={c.name} label={c.name} active={c.id === cat} onPress={() => setCat(c.id as Cat)} />)}
-          </ScrollView>
-        )}
-        <View style={[styles.panel, styles.cats, phone && { display: 'none' }]}>
-          {SHOWN_CATS.map((c) => {
-            const active = c.id === cat;
-            return (
-              <Pressable key={c.name} disabled={c.id === 'soon'} onPress={() => c.id !== 'soon' && setCat(c.id)}
-                style={[styles.catRow, active && { backgroundColor: colors.hover }]}>
-                <T weight={active ? 'bold' : 'medium'} color={c.id === 'soon' ? colors.textTertiary : active ? colors.text : colors.textSecondary}>{c.name}</T>
-                {c.id === 'soon' && <T kind="caption" color={colors.textTertiary}>pronto</T>}
-              </Pressable>
-            );
-          })}
-        </View>
+  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  const bad = sources.filter((x) => x.enabled && x.lastResult === 'error').length;
+  const tiles: Tile<Cat>[] = ([
+    { id: 'sources', icon: 'list', title: 'Fuentes', sub: sources.length ? plural(sources.length, 'lista', 'listas') : 'Agrega tu lista' },
+    { id: 'pc', icon: 'keyboard', title: 'Computadora', sub: 'Motor, teclado y pasar a la TV' },
+    { id: 'channels', icon: 'live', title: 'Canales', sub: listView ? `${listView.numbering === 'group' ? 'Por grupo' : 'Número de la lista'} · ${SORT_LABEL[listView.sort].toLowerCase()}` : 'Número y orden' },
+    { id: 'player', icon: 'playCircle', title: 'Reproductor', sub: langs ? `Audio: ${AUDIO_LABEL[langs.audio].toLowerCase()}` : 'Formato y audio' },
+    { id: 'subs', icon: 'subtitles', title: 'Subtítulos', sub: langs ? `${SUB_LABEL[langs.subs]} · tamaño y color` : 'Tamaño, color y fondo' },
+    { id: 'vod', icon: 'movies', title: 'Películas y series', sub: 'Top 10, Trakt y saltar intro' },
+    { id: 'profiles', icon: 'person', title: 'Perfiles', sub: `Viendo: ${family.name}` },
+    { id: 'parental', icon: 'lock', title: 'Control parental', sub: family.pin ? `PIN puesto · ${plural(family.locks, 'bloqueo', 'bloqueos')}` : 'Sin PIN' },
+    { id: 'plugins', icon: 'puzzle', title: 'Plugins', sub: plugins ? plural(plugins, 'instalado', 'instalados') : 'Ninguno todavía' },
+    { id: 'backup', icon: 'backup', title: 'Respaldo', sub: 'Guardar y restaurar' },
+    { id: 'updates', icon: 'send', title: 'Actualizaciones', sub: 'Esta app y tu Roku' },
+    { id: 'diag', icon: 'pulse', title: 'Diagnóstico', sub: bad ? plural(bad, 'lista con error', 'listas con error') : 'Registro de lo que pasó' },
+    { id: 'about', icon: 'info', title: 'Acerca de', sub: `Versión ${APP_VERSION}` },
+  ] as Tile<Cat>[]).filter((t) => !HIDDEN.has(t.id));
+  const tile = tiles.find((t) => t.id === cat);
 
-        <ScrollView style={[styles.panel, { flex: 1 }]} contentContainerStyle={{ padding: phone ? 12 : 20, gap: 14 }}>
+  return (
+    <View style={{ flex: 1, gap: phone ? 6 : 12 }}>
+      <View style={[styles.header, phone && { height: 44 }]}>
+        {tile ? <Button compact={phone} icon="back" onPress={() => setCat(null)} style={styles.round} /> : null}
+        {tile ? <Icon name={tile.icon} size={phone ? 22 : 28} color={colors.accent} /> : null}
+        <T kind="display" weight="bold" lines={1}>{tile?.title ?? 'Ajustes'}</T>
+      </View>
+      {!tile ? <Tiles tiles={tiles} onOpen={setCat} /> : (
+        <ScrollView key={tile.id} style={[styles.panel, { flex: 1 }]} contentContainerStyle={{ padding: phone ? 12 : 20, gap: 14 }}>
           {cat === 'sources' && !IS_PRO && (
             <>
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                <T kind="title" weight="bold" style={{ flex: 1 }}>Fuentes</T>
+                <T kind="title" weight="bold" style={{ flex: 1 }}>{sources.length ? 'Tus listas' : ''}</T>
                 {sources.length > 1 && (
                   <Button icon="refresh" label="Actualizar todas" busy={Object.keys(busy).length > 0} style={{ marginRight: 10 }}
                     onPress={async () => { for (const x of sources.filter((y) => y.enabled)) await refresh(x); }} />
@@ -299,11 +323,10 @@ export default function SettingsScreen({ onDataChanged, startWithAdd, onPickProf
             </>
           )}
 
-          {cat === 'family' && <FamilySettings onPickProfile={onPickProfile} />}
+          {(cat === 'profiles' || cat === 'parental') && <FamilySettings only={cat} onPickProfile={onPickProfile} />}
 
           {cat === 'channels' && listView && (
             <>
-              <T kind="title" weight="bold">Canales</T>
               <View style={styles.card}>
                 <View style={{ flex: 1, gap: 3 }}>
                   <T weight="bold">Numeración</T>
@@ -327,7 +350,6 @@ export default function SettingsScreen({ onDataChanged, startWithAdd, onPickProf
 
           {cat === 'player' && (
             <>
-              <T kind="title" weight="bold">Reproductor</T>
               <View style={styles.card}>
                 <View style={{ flex: 1, gap: 3 }}>
                   <T weight="bold">Formato de canales en vivo (Xtream)</T>
@@ -355,17 +377,24 @@ export default function SettingsScreen({ onDataChanged, startWithAdd, onPickProf
                     </View>
                     {(['auto', 'es', 'en'] as const).map((v) => <Chip key={v} label={AUDIO_LABEL[v]} active={langs.audio === v} onPress={() => changeLangs({ ...langs, audio: v })} />)}
                   </View>
-                  <View style={[styles.card, { flexWrap: 'wrap' }]}>
-                    <View style={{ flex: 1, minWidth: 200, gap: 3 }}>
-                      <T weight="bold">Subtítulos</T>
-                      <T kind="caption" color={colors.textSecondary}>«Los del video» muestra los que vengan marcados para verse.</T>
-                    </View>
-                    {(['off', 'auto', 'es', 'en'] as const).map((v) => <Chip key={v} label={SUB_LABEL[v]} active={langs.subs === v} onPress={() => changeLangs({ ...langs, subs: v })} />)}
-                  </View>
                   <T kind="caption" color={colors.textSecondary}>El idioma es de cada perfil. Se aplica al abrir el siguiente video; dentro del reproductor puedes cambiar de pista.</T>
                 </>
               )}
-              <T kind="title" weight="bold" style={{ marginTop: 8 }}>Subtítulos</T>
+            </>
+          )}
+
+          {cat === 'subs' && (
+            <>
+              {langs && (
+                <View style={[styles.card, { flexWrap: 'wrap' }]}>
+                  <View style={{ flex: 1, minWidth: 200, gap: 3 }}>
+                    <T weight="bold">Idioma de los subtítulos</T>
+                    <T kind="caption" color={colors.textSecondary}>«Los del video» muestra los que vengan marcados para verse.</T>
+                  </View>
+                  {(['off', 'auto', 'es', 'en'] as const).map((v) => <Chip key={v} label={SUB_LABEL[v]} active={langs.subs === v} onPress={() => changeLangs({ ...langs, subs: v })} />)}
+                </View>
+              )}
+              <T kind="title" weight="bold" style={{ marginTop: 8 }}>Cómo se ven</T>
               <View style={[styles.card, { flexDirection: 'column', alignItems: 'stretch' }]}>
                 <SubStyleEditor value={subs} onChange={(v) => { setSubs(v); setGlobalSubStyle(v).catch(() => {}); invalidatePlaybackCache(); }} />
               </View>
@@ -383,7 +412,6 @@ export default function SettingsScreen({ onDataChanged, startWithAdd, onPickProf
 
           {cat === 'backup' && !IS_PRO && (
             <>
-              <T kind="title" weight="bold">Respaldo</T>
               <T color={colors.textSecondary}>
                 Guarda en un archivo todo lo que configuraste: fuentes, ajustes de cada fuente, grupos ocultos y su orden, favoritos, avance de películas y series, Mis programas, grabaciones programadas y estilo de subtítulos. Sirve para pasarlo a otro equipo (iPhone, iPad o Android) o como copia de seguridad.
               </T>
@@ -402,7 +430,6 @@ export default function SettingsScreen({ onDataChanged, startWithAdd, onPickProf
 
           {cat === 'diag' && (
             <>
-              <T kind="title" weight="bold">Diagnóstico</T>
               <T kind="label" color={colors.textSecondary}>
                 Lo que pasó al reproducir: arranques, cortes, reconexiones y sesiones de Stalker. Se guarda solo en este {DEVICE}, sin contraseñas ni MAC. Si algo falla "cada tanto", comparte este registro.
               </T>
@@ -434,7 +461,6 @@ export default function SettingsScreen({ onDataChanged, startWithAdd, onPickProf
 
           {cat === 'updates' && !IS_PRO && (
             <>
-              <T kind="title" weight="bold">Actualizaciones</T>
               <T>Tienes T-Max {APP_VERSION}.</T>
               {upd && hasAppUpdate(upd) ? (
                 <View style={{ gap: 8 }}>
@@ -478,7 +504,6 @@ export default function SettingsScreen({ onDataChanged, startWithAdd, onPickProf
           {cat === 'plugins' && <PluginSettings />}
           {cat === 'about' && (
             <>
-              <T kind="title" weight="bold">Acerca de</T>
               <T weight="bold">T-Max {APP_VERSION}</T>
               <T kind="label" color={colors.textSecondary}>Software libre · GPL-3.0 · github.com/muguiwara23/t-max</T>
               <T kind="label" color={colors.textSecondary}>
@@ -493,7 +518,7 @@ export default function SettingsScreen({ onDataChanged, startWithAdd, onPickProf
             </>
           )}
         </ScrollView>
-      </View>
+      )}
 
       <SourceSettingsModal source={tuning} onClose={() => setTuning(null)} onSaved={async () => { setTuning(null); await reload(); onDataChanged(); }} />
       <SourceForm
@@ -733,10 +758,9 @@ function SourceForm({ visible, source, onClose, onSaved }: { visible: boolean; s
 }
 
 const styles = StyleSheet.create({
-  header: { height: 56, justifyContent: 'center', paddingHorizontal: 4 },
+  header: { height: 56, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 4 },
+  round: { borderRadius: 999 },
   panel: { backgroundColor: colors.panel, borderRadius: radius.lg },
-  cats: { width: 250, padding: 10, gap: 4 },
-  catRow: { height: 48, borderRadius: radius.md, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   card: { backgroundColor: colors.raised, borderRadius: radius.md, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 12 },
   type: { minWidth: 84, height: 28, borderRadius: 8, backgroundColor: colors.hover, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 },
   input: { height: 46, borderRadius: 12, backgroundColor: colors.hover, color: colors.text, paddingHorizontal: 14, fontFamily: font.medium, fontSize: 16 },
@@ -898,7 +922,7 @@ function PcSettings() {
       <T kind="title" weight="bold" style={{ marginTop: 12 }}>Pasar la configuración a otros aparatos</T>
       <T color={colors.textSecondary}>
         Guarda un archivo con tus listas, grupos, canales, favoritos y ajustes. En la TV: abre en esta PC la página de
-        "Configurar desde el celular" de la TV y usa Restaurar. En iPhone, iPad o Android: Ajustes → Respaldo → Restaurar
+        "Desde el celular" de la TV (en sus Ajustes) y usa Restaurar. En iPhone, iPad o Android: Ajustes → Respaldo → Restaurar
         (el archivo de "Respaldo" de aquí mismo).
       </T>
       <View style={[styles.card, { flexWrap: 'wrap' }]}>

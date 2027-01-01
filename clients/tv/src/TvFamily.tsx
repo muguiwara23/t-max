@@ -19,7 +19,7 @@ function Btn({ label, onPress, on }: { label: string; onPress: () => void; on?: 
   );
 }
 
-export default function TvFamily({ askPin, onPickProfile }: { askPin: AskPin; onPickProfile: () => void }) {
+export default function TvFamily({ only, askPin, onPickProfile }: { only: 'profiles' | 'parental'; askPin: AskPin; onPickProfile: () => void }) {
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [cur, setCur] = useState(currentProfile());
   const [hasPin, setHasPin] = useState(false);
@@ -137,10 +137,8 @@ export default function TvFamily({ askPin, onPickProfile }: { askPin: AskPin; on
     });
   };
 
-  return (
-    <>
+  return only === 'profiles' ? (
       <View style={styles.card}>
-        <T kind="title" weight="bold">Perfiles</T>
         <T color={colors.textSecondary}>
           Ahora: <T weight="bold" color={colors.accent}>{cur.name}</T>
           {cur.kid ? ' (infantil)' : ''}. Cada perfil tiene sus favoritos, recientes, avance de películas, último canal e idioma.
@@ -167,9 +165,8 @@ export default function TvFamily({ askPin, onPickProfile }: { askPin: AskPin; on
           "Entrar con el último perfil" se salta la pregunta al abrir (si ese perfil tiene PIN, igual lo pide). El perfil infantil no ve nada bloqueado y pide el PIN de control parental para entrar a Ajustes o salir de él.
         </T>
       </View>
-
+  ) : (
       <View style={styles.card}>
-        <T kind="title" weight="bold">Control parental</T>
         <T color={colors.textSecondary}>
           PIN: <T weight="bold" color={colors.text}>{hasPin ? 'creado' : 'sin crear'}</T> · Bloqueados: <T weight="bold" color={colors.text}>{lockCount()}</T>
           {isUnlocked() ? ' · se están mostrando' : ''}
@@ -180,10 +177,9 @@ export default function TvFamily({ askPin, onPickProfile }: { askPin: AskPin; on
           {hasPin && lockCount() > 0 && !cur.kid ? <Btn label={isUnlocked() ? 'Volver a esconder lo bloqueado' : 'Mostrar lo bloqueado'} on={isUnlocked()} onPress={unlock} /> : null}
         </View>
         <T kind="caption" color={colors.textSecondary}>
-          Para bloquear: en la guía mantén OK sobre un grupo o un canal → "Bloquear con PIN". Películas y series: Fuentes → Opciones → Manejar grupos → "Bloquear con PIN". Lo bloqueado no aparece en ningún lado (tampoco en Buscar) hasta escribir el PIN.
+          Para bloquear: en la guía mantén OK sobre un grupo o un canal → "Bloquear con PIN". Películas y series: Ajustes → Listas → Opciones → Manejar grupos → "Bloquear con PIN". Lo bloqueado no aparece en ningún lado (tampoco en Buscar) hasta escribir el PIN.
         </T>
       </View>
-    </>
   );
 }
 

@@ -28,6 +28,8 @@ clic pausa. La pantalla se acomoda sola a lo último que se usó: mouse, o tecla
 | M / Menú | Menú. En **Ajustes → Control remoto**: ver qué manda cada botón del control y asignarlo |
 | F, A, S, Espacio, + − | Pantalla completa, audio, subtítulos, pausa, volumen |
 
+**Ajustes** es un mosaico de 15 cuadros: clic, flechas y OK, o el control; Esc o Atrás regresa al mismo cuadro y después sale.
+
 ## Cómo está hecha
 - **Usa la misma parte de datos de iPad y TV, sin cambiarla**: `clients/ios/src/data` (listas, grupos, canales, películas,
   portales, respaldos, perfiles, control parental, avisos) y, de la TV, sus opciones por lista y su respaldo. `js/cerebro.ts`

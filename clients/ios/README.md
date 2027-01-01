@@ -16,6 +16,12 @@ SideStore, Feather…). Dirección fija, siempre apunta a la última versión pu
 
 La IPA va sin firmar: la app de instalación la firma con el certificado de la persona.
 
+## v1.5.0
+
+- **Ajustes en mosaico:** cuadros (`src/ui/Tiles.tsx`) en lugar de la columna de categorías. Cada uno abre su pantalla y
+  la flecha (o Atrás en Android) regresa. Perfiles y Control parental van aparte, y también Reproductor y Subtítulos.
+  Mismas opciones de antes. La comparte T-Max PC anterior.
+
 ## v1.3.0
 
 - **Plugins:** Ajustes → Plugins → pegar la dirección del manifiesto (`.json`). Aparece la pestaña **Plugins** con

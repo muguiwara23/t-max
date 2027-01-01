@@ -14,6 +14,15 @@ App de T-Max para **Android TV** (Apple TV más adelante) con React Native TV. V
 - El botón **App Android TV (T-Max TV)** solo compila para probar; ya no le avisa a la TV.
 - Los flujos de Android reintentan una vez si Gradle falla por la red.
 
+## Estado (1.15.0)
+
+- **Ajustes en mosaico** (`src/TvSettings.tsx`, piezas en `src/TvOptions.tsx`): 15 cuadros con ícono, nombre y cómo está
+  puesto hoy. Cada uno abre su pantalla; Atrás regresa al mismo cuadro. Las opciones son las mismas de antes.
+- Las de elegir un valor son filas «‹ valor ›»: ← → cambia, OK pasa al siguiente y a la derecha se explica para qué sirve.
+- Cambió de lugar: los subtítulos (idioma y estilo) tienen su cuadro; «Listas y app» se repartió en Listas, Canales y
+  grupos, Guía, Apariencia, Desde el celular, Al encender y Espacio. Lo oculto está en Canales y grupos.
+- Sin probar todavía en dispositivo.
+
 ## Estado (1.13.0)
 
 - **Plugins** (`src/TvPlugins.tsx`): la barra muestra "Plugins" solo si hay alguno encendido. Filas con "Ver más" al

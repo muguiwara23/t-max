@@ -157,7 +157,7 @@ export function SourceSettingsModal({ source, onClose, onSaved }: { source: Sour
             <Section title="Subtítulos">
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
                 <Switch label="Estilo propio para esta fuente" value={ownSubs} onChange={setOwnSubs} />
-                <T kind="label" color={colors.textSecondary}>{ownSubs ? 'Estilo propio para esta fuente' : 'Usa el estilo general (Ajustes → Reproductor)'}</T>
+                <T kind="label" color={colors.textSecondary}>{ownSubs ? 'Estilo propio para esta fuente' : 'Usa el estilo general (Ajustes → Subtítulos)'}</T>
               </View>
               {ownSubs && <SubStyleEditor value={subs} onChange={setSubs} />}
             </Section>
