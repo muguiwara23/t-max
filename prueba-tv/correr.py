@@ -70,10 +70,13 @@ def espera(que, cond, s=20):
         if r or time.time() > fin: return r, t, e
         time.sleep(.3)
 fallas, n = [], 0
+def anota(*a):
+    x = ' '.join(str(v) for v in a); print(x, flush=True)
+    with open(out / 'resultado.txt', 'a') as f: f.write(x + '\n')
 def paso(que, cond, s=12):
     global n
     n += 1; r, t, e = espera(que, cond, s)
-    print(('✓' if r else '✗'), que, '' if r else f'· elegida: {e!r} · textos: {t[:14]}', flush=True)
+    anota('✓' if r else '✗', que, '' if r else f'· elegida: {e!r} · textos: {t[:14]}')
     if not r: fallas.append(que); foto(f'falla-{n:02}')
     return r
 def teclado():
@@ -94,7 +97,9 @@ r, t, e = espera('pin', lambda t, e: re.search(r'PIN\s*(\d{4})', ' '.join(t)), 9
 if not r: print('no abrió', t, sh('logcat -d -t 200 *:E')); sys.exit(1)
 base = 'http://10.0.2.2:%d' % srv.server_address[1]
 urllib.request.urlopen('http://127.0.0.1:8888/add', urllib.parse.urlencode({'type': 'm3u', 'name': 'Casa', 'url': base + '/lista.m3u', 'epg': base + '/guia.xml', 'pin': r[1]}).encode()).read()
-r, t, e = espera('canales', lambda t, e: any('Canal 0001' in x for x in t) or 'Canal' in (e or ''), 120); time.sleep(12); foto('01-guia')
+# La lista recién agregada aparece cerrada y la app se para en los íconos: se abre y se entra a Cine con el control.
+r, t, e = espera('la lista', lambda t, e: e and any('Este grupo no tiene canales' in x for x in t), 120); time.sleep(12); foto('01-inicio')
+key(RIGHT); time.sleep(1); key(DOWN, DOWN); time.sleep(1); foto('01-casa'); key(OK); time.sleep(3); key(DOWN); time.sleep(3); foto('01-cine'); key(RIGHT); time.sleep(3); foto('01-guia')
 
 if not medir:
     paso('la selección empieza en el primer canal', lambda t, e: e == '1 Canal 0001')
@@ -140,11 +145,11 @@ key(OK); time.sleep(6)
 a = num(ver()[0]); sh(f'dumpsys gfxinfo {PKG} reset')
 manten(108, 10); t1 = ver()[0]; time.sleep(1); t2, e2 = ver(); g = sh(f'dumpsys gfxinfo {PKG}'); foto('20-recorrido')
 v = lambda p: (re.search(p, g) or [0, '?'])[1]
-print(f'MEDIDA {"anterior" if medir else "nueva"}: de {a} a {num(t2)} en 10 s · cuadros {v(r"Total frames rendered: (.*)")} · tardados {v(r"Janky frames: (.*)")} · 50% {v(r"50th percentile: (.*)")} · 90% {v(r"90th percentile: (.*)")} · 95% {v(r"95th percentile: (.*)")} · 99% {v(r"99th percentile: (.*)")}')
-print('memoria', re.findall(r'TOTAL PSS:\s+(\d+)', sh(f'dumpsys meminfo {PKG}'))[:1], 'KB')
+anota(f'MEDIDA {"anterior" if medir else "nueva"}: de {a} a {num(t2)} en 10 s · cuadros {v(r"Total frames rendered: (.*)")} · tardados {v(r"Janky frames: (.*)")} · 50% {v(r"50th percentile: (.*)")} · 90% {v(r"90th percentile: (.*)")} · 95% {v(r"95th percentile: (.*)")} · 99% {v(r"99th percentile: (.*)")}')
+anota('memoria', re.findall(r'TOTAL PSS:\s+(\d+)', sh(f'dumpsys meminfo {PKG}'))[:1], 'KB')
 if not medir:
     paso('al soltar no sigue avanzando', lambda t, e: num(t1) == num(t2) and num(t2) and num(t2) > 60 and e2 == f'{num(t2)} Canal {num(t2):04}', 1)
     manten(103, 3); b = num(ver()[0]); time.sleep(.5); paso('y de regreso igual', lambda t, e: num(t) == b < num(t2) and e == f'{b} Canal {b:04}', 3)
 c = sh('logcat -d'); (out / 'registro.txt').write_text(c)
-if 'FATAL EXCEPTION' in c or 'Fatal signal' in c: fallas.append('se cerró'); print(c[c.find('FATAL EXCEPTION') - 200:][:4000])
-print(f'{n - len(fallas)} de {n} bien'); sys.exit(1 if fallas else 0)
+if 'FATAL EXCEPTION' in c or 'Fatal signal' in c: fallas.append('se cerró'); anota(c[c.find('FATAL EXCEPTION') - 200:][:4000])
+anota(f'{n - len(fallas)} de {n} bien'); sys.exit(1 if fallas else 0)
